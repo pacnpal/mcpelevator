@@ -231,6 +231,7 @@ class TaskRelay(ServerExtension):
     async def _submit(self, upstream, target, params, context):
         # Match ProxyTool.run's x-mcp-header mirroring on the fresh modern session.
         upstream.session._x_mcp_header_maps[target.name] = x_mcp_header_map(target.parameters)
+        turn = self.current_turn()
 
         async def send(answers, state):
             call = CallToolRequestParams(
@@ -240,7 +241,11 @@ class TaskRelay(ServerExtension):
                 input_responses=answers,
                 request_state=state,
             )
-            result = await upstream.session.send_request(CallToolRequest(params=call), _WIRE)
+            result = await upstream.session.send_request(
+                CallToolRequest(params=call),
+                _WIRE,
+                progress_callback=turn.progress if turn is not None else context.report_progress,
+            )
             if result.get("resultType") == "input_required":
                 return InputRequiredResult.model_validate(result)
             return result
@@ -251,7 +256,6 @@ class TaskRelay(ServerExtension):
         # A publisher can ask for ordinary foreground input before issuing a task.
         # Keep the original proxied request alive across those legs. The SDK owns
         # round limits, state-only backoff, refusal and concurrent input dispatch.
-        turn = self.current_turn()
         if turn is None:
             raise ToolError("Interactive task submission is unavailable")
         return await run_input_required_driver(

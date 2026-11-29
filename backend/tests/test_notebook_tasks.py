@@ -43,15 +43,15 @@ def http_transport(app, token=None, path="/mcp"):
 
 
 @asynccontextmanager
-async def remote_bridge(lab="North", add_tool=None):
+async def remote_bridge(lab="North", add_tool=None, *, json_response=True):
     notebook = publisher(lab, tasks=True)
     if add_tool:
         notebook.tool(add_tool)
-    upstream = notebook.http_app(stateless_http=True, json_response=True)
+    upstream = notebook.http_app(stateless_http=True, json_response=json_response)
     async with upstream.router.lifespan_context(upstream):
         with patch.object(host, "_build_transport", return_value=http_transport(upstream)):
             proxy = host.build_proxy({"transport": "streamable-http", "name": lab})
-        edge = proxy.http_app(stateless_http=True, json_response=True)
+        edge = proxy.http_app(stateless_http=True, json_response=json_response)
         async with edge.router.lifespan_context(edge):
             yield edge
 
@@ -161,12 +161,14 @@ async def test_two_group_callers_answer_their_own_remote_tasks_in_reverse_order(
                 repo.delete_server(db, south.id)
 
 
-async def test_negotiating_tasks_still_allows_a_foreground_tool_to_ask(tasks_sdk):
+async def test_foreground_progress_reaches_the_tasks_client_across_an_input_round_trip(tasks_sdk):
     from mcp.types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult
 
     async def confirm(ctx: Context) -> str | InputRequiredResult:
         if ctx.input_responses:
+            await ctx.report_progress(2, 2, "confirmed")
             return ctx.input_responses["units"].content["units"]
+        await ctx.report_progress(1, 2, "choosing units")
         request = ElicitRequestFormParams(
             message="Units?",
             requested_schema={
@@ -179,9 +181,16 @@ async def test_negotiating_tasks_still_allows_a_foreground_tool_to_ask(tasks_sdk
     async def seconds(*_):
         return {"units": "s"}
 
-    async with remote_bridge(add_tool=confirm) as edge:
+    progress = []
+
+    async def record_progress(value, total, message):
+        progress.append((value, total, message))
+
+    async with remote_bridge(add_tool=confirm, json_response=False) as edge:
         async with Client(http_transport(edge), elicitation_handler=seconds) as rich:
-            assert (await rich.call_tool("confirm", {})).content[0].text == "s"
+            result = await rich.call_tool_mcp("confirm", {}, progress_handler=record_progress)
+            assert result.content[0].text == "s"
+    assert progress == [(1, 2, "choosing units"), (2, 2, "confirmed")]
 
 
 async def test_task_handle_from_a_previous_bridge_returns_explicit_loss(tasks_sdk):
