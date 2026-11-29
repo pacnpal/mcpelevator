@@ -17,6 +17,7 @@ export type Definition = Blueprint & {
 	input: AuthoringInput;
 	revision: string;
 	binding_revision?: string;
+	missing_dependencies?: string[];
 	version?: string;
 	upgrade?: (Blueprint & { version: string }) | null;
 };
@@ -29,7 +30,7 @@ export function definition(id: string, serverId: string) {
 
 type ReviewedNode = WorkflowStep & { source: string; step: string; prefix: string };
 export type Plan = {
-	preview_id: string;
+	preview_id?: string;
 	title: string;
 	tools: string[];
 	resources: string[];
@@ -38,6 +39,8 @@ export type Plan = {
 	version?: string;
 	pins?: Record<string, { digest: string; grants: string[] }>;
 	workflow?: ReviewedNode[];
+	execution?: 'detached' | 'plugin-backed';
+	detached?: { runner: string; command: string; args?: string[]; required_env: string[] };
 };
 
 export const blueprints = () => request<Blueprint[]>('/blueprints?publishable=true');

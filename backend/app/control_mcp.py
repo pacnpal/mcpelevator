@@ -54,6 +54,7 @@ from app.auth import cf_access, oidc, sign_in
 from app.auth.control_plane import enforcement_enabled, is_env_admin_token
 from app.db import get_engine, repo
 from app.groups import registry
+from app.plugins.detached import Definition
 from app.registry import service
 from app.util import hash_token
 from app.runners.builtin import (
@@ -297,6 +298,16 @@ def build(app: FastAPI) -> "_Gate":
         """Commit a reviewed preview to its owned Server. A new Server starts disabled."""
         return await api("POST", f"/api/blueprints/{_seg(namespace)}/{_seg(name)}/commit",
                          json={"preview_id": preview_id})
+
+    @mcp.tool(annotations=_READ)
+    async def export_server_definition(server_id: str) -> Any:
+        """Export an owned detached Server's portable definition and required binding names."""
+        return await api("GET", f"/api/servers/{_seg(server_id)}/definition")
+
+    @mcp.tool(annotations=_ADD)
+    async def import_server_definition(definition: Definition) -> Any:
+        """Import a detached definition as a new disabled Server with fresh bindings."""
+        return await api("POST", "/api/servers/import-definition", json=definition.model_dump())
 
     @mcp.tool(annotations=_ADD)
     async def create_server(spec: ServerCreate) -> Any:

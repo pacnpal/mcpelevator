@@ -20,6 +20,7 @@ function openEditor() {
 		});
 		if (url.endsWith('/servers/mine')) return Response.json({
 			id, revision: 'v1', version: '1.0.0', input: { title: 'East' }, inputSchema: schema,
+			missing_dependencies: ['example/notes'],
 			upgrade: { id, version: '2.0.0', inputSchema: schema }
 		});
 		if (url.includes('/revisions')) return Response.json([
@@ -46,6 +47,8 @@ afterEach(async () => { await unmount(view); vi.unstubAllGlobals(); vi.clearAllM
 it('previews the approved upgrade before publishing it', async () => {
 	openEditor();
 	await vi.waitFor(() => expect(button('Upgrade to 2.0.0')).toBeDefined());
+	expect(target.querySelector('[role=status]')?.textContent).toContain('Missing pinned dependencies: example/notes');
+	expect(target.querySelector('[role=status]')?.textContent).toContain('Preview the approved upgrade');
 	button('Upgrade to 2.0.0')!.click();
 	await vi.waitFor(() => expect(button('Preview')).toBeDefined());
 	button('Preview')!.click();

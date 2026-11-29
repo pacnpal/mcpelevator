@@ -267,6 +267,8 @@ class InstanceUsage(BaseModel):
 
 
 class ServerDetail(ServerSummary):
+    execution: Literal["detached", "plugin-backed"] | None = None
+    missing_bindings: list[str] = []
     command: str
     args: list[str] = []
     # docker runner only: extra `docker run` options placed before the image

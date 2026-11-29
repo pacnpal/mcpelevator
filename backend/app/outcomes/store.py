@@ -35,6 +35,7 @@ class Event(NamedTuple):
     duration: int | None
     wait: int | None
     route: str
+    owner_generation: int | None
     incident: recent.Entry | None
 
 
@@ -73,7 +74,10 @@ def _lose(hour, key, count=1):
 
 def drop_call(server, route="direct"):
     with _lock:
-        _lose(_hour(), (server.id, server.owner_id or "", True, route))
+        _lose(
+            _hour(),
+            (server.id, server.owner_id or "", True, route, server.owner_generation),
+        )
 
 
 def record(
@@ -86,7 +90,7 @@ def record(
     wait = _bin(activation_ms)
     with _lock:
         if len(_pending) >= QUEUE_SIZE:
-            _lose(hour, (server, owner or "", bool(tool), route))
+            _lose(hour, (server, owner or "", bool(tool), route, owner_generation))
             return
         incident = None
         if tool and owner_generation is not None and (category in FAILURES or category == "unknown"):
@@ -97,7 +101,8 @@ def record(
                 recent.correlation_id(rpc_id), server, owner, owner_generation,
             )
         _pending.append(Event(
-            server, owner or "", hour, tool or "", category, duration, wait, route, incident,
+            server, owner or "", hour, tool or "", category, duration, wait, route,
+            owner_generation, incident,
         ))
 
 
@@ -122,12 +127,13 @@ def _write(events, losses, sweep):
     with closing(_connect()) as db, db:
         if not events and not losses and not sweep:
             recent.write(db, [])
-            return
+            return []
         db.execute(_SCHEMA)
         db.execute("CREATE INDEX IF NOT EXISTS outcome_hour ON outcome(hour)")
         increments = Counter()
+        export_counts = Counter()
         known = {}
-        for server, owner, hour, tool, category, duration, wait, route, _ in events:
+        for server, owner, hour, tool, category, duration, wait, route, generation, _ in events:
             scope = server, owner, hour
             if tool:
                 if scope not in known:
@@ -141,18 +147,21 @@ def _write(events, losses, sweep):
                 tools.add(tool)
             key = (*scope, tool)
             increments[(*key, _metric(route, category), 0)] += 1
+            export_counts[(server, owner, generation, hour, tool or None, route, category)] += 1
             if duration is not None:
                 increments[(*key, _metric(route, "duration_ms"), duration)] += 1
             if wait is not None:
                 increments[(*key, _metric(route, "activation_ms"), wait)] += 1
         for hour, counts in losses.items():
-            for (server, owner, was_call, route), n in counts.items():
+            for (server, owner, was_call, route, _generation), n in counts.items():
                 metric = "dropped_call" if was_call else "dropped_post"
                 increments[(server, owner, hour, "", _metric(route, metric), 0)] += n
+                export_counts[(server, owner, _generation, hour, None, route, metric)] += n
         db.executemany(_UPSERT, ((*key, n) for key, n in increments.items()))
         if sweep:
             db.execute("DELETE FROM outcome WHERE hour <= ?", (_hour() - RETENTION_DAYS * 24,))
         recent.write(db, [event.incident for event in events if event.incident is not None])
+        return list(export_counts.items())
 
 
 def flush():
@@ -164,16 +173,25 @@ def flush():
             losses, _losses = _losses, {}
         hour = _hour()
         try:
-            _write(events, losses, sweep=hour != _last_sweep)
+            persisted = _write(events, losses, sweep=hour != _last_sweep)
         except (sqlite3.Error, OSError, UnicodeError):
             with _lock:
                 for event in events:
-                    _lose(event.hour, (event.server, event.owner, bool(event.tool), event.route))
+                    _lose(event.hour, (
+                        event.server, event.owner, bool(event.tool), event.route,
+                        event.owner_generation,
+                    ))
                 for hour, counts in losses.items():
                     for key, n in counts.items():
                         _lose(hour, key, n)
         else:
             _last_sweep = hour
+            # Export is a background consumer of the persisted batch. It never
+            # runs in the serving request and has no effect when no destination
+            # is configured.
+            from app.usage import exporter
+
+            exporter.offer(persisted)
 
 
 @asynccontextmanager
@@ -247,7 +265,9 @@ def report(server, days):
                 for hour, counts in _losses.items() if hour > cutoff
                 for route in ROUTES
                 for call, kind in ((True, "dropped_call"), (False, "dropped_post"))
-                if (n := counts.get((server.id, owner, call, route)))
+                if (n := counts.get((
+                    server.id, owner, call, route, server.owner_generation,
+                )))
             ]
         history_available = True
         try:

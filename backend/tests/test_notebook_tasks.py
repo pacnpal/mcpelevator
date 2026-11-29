@@ -7,11 +7,16 @@ from urllib.parse import urlsplit
 
 import httpx2
 import pytest
+import test_group_content
 from app.bridge import host
+from conftest import mint_token
 from fastmcp import Client, Context
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp.shared.exceptions import MCPError
 from notebook_stdio_fixture import publisher
+
+group = test_group_content.group
+operator = test_group_content.operator
 
 
 @pytest.fixture(scope="module")
@@ -249,3 +254,93 @@ async def test_missing_handler_then_decline_does_not_start_the_comparison(tasks_
             assert (await resumed.result()).content[0].text == "decline"
             following = await back.call_tool("compare", {"units": "ms"})
             assert following.structured_content["sequence"] == 1
+
+
+@asynccontextmanager
+async def chart_publisher(group, tasks_sdk):
+    from types import SimpleNamespace
+
+    from fastmcp import FastMCP
+    from mcp import types
+    from test_groups import _write_groups
+
+    chart_uri = "notebook://lab/chart"
+    peer = FastMCP("west")
+    peer.add_extension(tasks_sdk.TasksExtension(url="memory://", name="west"))
+
+    @peer.tool(task=True)
+    async def plot() -> list[types.ContentBlock]:
+        return [types.ResourceLink(type="resource_link", uri=chart_uri, name="chart")]
+
+    @peer.resource(chart_uri)
+    def chart() -> str:
+        return "west chart"
+
+    edge = peer.http_app(stateless_http=True, json_response=True)
+    group.peers["up-west"] = SimpleNamespace(
+        respond=httpx2.ASGITransport(app=edge).handle_async_request
+    )
+    await group.mount(group.labs[0])
+    _write_groups({"labs": [group.labs[0].id]}, default_auth_provider="bearer")
+    async with edge.router.lifespan_context(edge):
+        yield group
+
+
+async def test_completed_group_task_chart_is_bound_to_its_caller(group, tasks_sdk):
+    async with chart_publisher(group, tasks_sdk) as chart_group:
+        async with chart_group.caller(
+            {"authorization": "Bearer " + mint_token("group:labs")}
+        ) as alice:
+            task = await tasks_sdk.call_tool_task(alice, "west_plot", {}, timeout=10)
+            uri = (await task.result()).content[0].uri
+            assert (await alice.read_resource(uri))[0].text == "west chart"
+        async with chart_group.caller(
+            {"authorization": "Bearer " + mint_token("group:labs")}
+        ) as bob:
+            with pytest.raises(MCPError, match="Resource not found|unavailable"):
+                await bob.read_resource(uri)
+
+
+async def test_group_task_cannot_issue_a_fresh_chart_grant_after_owner_transfer(
+    group, operator, tasks_sdk
+):
+    async with chart_publisher(group, tasks_sdk) as chart_group:
+        admin, _, _ = operator
+        west = chart_group.labs[0]
+        path = f"/api/servers/{west.id}"
+        user = admin.post(
+            "/api/users", json={"name": "new lab owner", "role": "member"}
+        )
+        assert user.status_code == 201, user.text
+        uid = user.json()["id"]
+        try:
+            async with chart_group.caller(
+                {"authorization": "Bearer " + mint_token("group:labs")}
+            ) as alice:
+                task = await tasks_sdk.call_tool_task(
+                    alice, "west_plot", {}, timeout=10
+                )
+                assert admin.patch(path, json={"owner_id": uid}).is_success
+                await chart_group.mount(west)
+                with pytest.raises(MCPError, match="Task lost or unavailable"):
+                    await task.result()
+        finally:
+            admin.patch(path, json={"owner_id": None})
+            admin.delete(f"/api/users/{uid}")
+
+
+async def test_saved_group_task_cannot_grant_a_chart_after_bridge_restart(group, tasks_sdk):
+    from copy import copy
+
+    async with (
+        chart_publisher(group, tasks_sdk) as chart_group,
+        chart_group.caller({"authorization": "Bearer " + mint_token("group:labs")}) as alice,
+    ):
+        task = await tasks_sdk.call_tool_task(alice, "west_plot", {}, timeout=10)
+        assert (await task.result()).content[0].uri
+        # A fresh bridge fronts the same remote notebook, which still knows the task ID.
+        chart_group.peers["up-west"] = copy(chart_group.peers["up-west"])
+        await chart_group.mount(chart_group.labs[0])
+        resumed = tasks_sdk.ToolTask(alice, "west_plot", task.create_result)
+        with pytest.raises(MCPError, match="Task lost or unavailable"):
+            await resumed.result()

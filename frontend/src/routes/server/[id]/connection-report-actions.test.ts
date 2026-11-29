@@ -34,7 +34,7 @@ afterEach(async () => {
 
 const team = { name: 'team', members: '*', url: 'https://groups.example/edge/g/team/mcp' };
 
-function showDetail(getReport: (url: URL) => object = () => report, groupOnly = false) {
+function showDetail(getReport: (url: URL) => object = () => report, groupOnly = false, verify?: () => object) {
 	location.url = new URL('http://localhost/server/fixture');
 	vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
 		if (url === '/api/auth/status') return Response.json({ user: { role: 'admin' } });
@@ -50,6 +50,9 @@ function showDetail(getReport: (url: URL) => object = () => report, groupOnly = 
 		const requested = new URL(url, window.location.origin);
 		if (requested.pathname === '/api/servers/fixture/diagnostics' && init?.method === 'POST') {
 			return Response.json(getReport(requested));
+		}
+		if (url === '/api/servers/fixture/account-setup/verify' && init?.method === 'POST' && verify) {
+			return Response.json(verify());
 		}
 		return new Response('', { status: 503 });
 	}));
@@ -222,4 +225,51 @@ it.each([
 	expect(command).toContain("endpoint='https://groups.example/edge/g/team/mcp'");
 	expect(command).toContain("Mcp-Protocol-Version: 2026-07-28");
 	expect(command).not.toMatch(/fixture-control-token|authorization|cookie|mcp-session-id/i);
+});
+
+it('shows build, MCP discovery and unchecked account independently', async () => {
+	const target = showDetail(() => ({
+		...report, readiness: { build: 'built', account: 'unchecked' },
+		stages: [{ stage: 'discovery', status: 'pass', reason: 'tools_listed',
+			evidence: '1 tool on the first page.', remedy: null, elapsed_ms: 1 }]
+	}));
+	await clickButton(target, 'Check connection');
+	await findButton(target, 'Download report');
+	expect(target.textContent).toContain('Build readiness');
+	expect(target.textContent).toContain('MCP reachability');
+	expect(target.textContent).toContain('Account readiness');
+	expect(target.textContent).toContain('Unchecked');
+	expect(target.textContent).not.toContain('Verify account');
+});
+
+
+it('lets the owner verify account explicitly from the connection result', async () => {
+	const verify = vi.fn(() => ({ state: 'sign-in-required' }));
+	const target = showDetail(() => ({
+		...report, readiness: { build: 'built', account: 'unchecked' }, can_verify_account: true
+	}), false, verify);
+	await clickButton(target, 'Check connection');
+	await findButton(target, 'Download report');
+	expect(verify).not.toHaveBeenCalled();
+	await clickButton(target, 'Verify account');
+	await vi.waitFor(() => expect(target.textContent).toContain('Sign-in required'));
+	expect(verify).toHaveBeenCalledTimes(1);
+});
+
+it('exports only readiness states after explicit verification', async () => {
+	const downloadedText = captureDownload();
+	const target = showDetail(() => ({
+		...report, readiness: { build: 'built', account: 'unchecked', username: 'private-owner' },
+		can_verify_account: true
+	}), false, () => ({
+		state: 'vault-unavailable', username: 'private-owner',
+		remedy: 'Raw CLI diagnostic https://sign-in.invalid/private'
+	}));
+	await clickButton(target, 'Check connection');
+	await clickButton(target, 'Verify account');
+	await vi.waitFor(() => expect(target.textContent).toContain('Credential store unavailable'));
+	await clickButton(target, 'Download report');
+	const text = await downloadedText();
+	expect(JSON.parse(text).readiness).toEqual({ build: 'built', account: 'vault-unavailable' });
+	expect(text).not.toMatch(/private-owner|Raw CLI diagnostic|sign-in\.invalid/);
 });

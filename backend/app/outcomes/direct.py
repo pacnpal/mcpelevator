@@ -25,7 +25,10 @@ def _json(body):
 
 def refused(server, activation_ms=None, *, route="direct"):
     # Refusal precedes the body read. Attribute a POST, never a guessed tool.
-    store.record((server.id, server.owner_id, None), "refused", activation_ms=activation_ms, route=route)
+    store.record(
+        (server.id, server.owner_id, None), "refused", activation_ms=activation_ms,
+        route=route, owner_generation=server.owner_generation,
+    )
 
 
 def dispatch_failure(exc):
@@ -39,14 +42,20 @@ def dispatch_failure(exc):
 def begin(server, body, started, activation_ms=None):
     message = _json(body) if len(body) <= MAX_PARSE_BYTES else None
     if not isinstance(message, dict):
-        store.record((server.id, server.owner_id, None), "uninspected")
+        store.record(
+            (server.id, server.owner_id, None), "uninspected",
+            owner_generation=server.owner_generation,
+        )
         return None
     if message.get("jsonrpc") != "2.0":
         return None
     if message.get("method") == "notifications/cancelled":
         params = message.get("params")
         if isinstance(params, dict) and type(params.get("requestId")) in (int, str):
-            store.record((server.id, server.owner_id, None), "cancellation_requested")
+            store.record(
+                (server.id, server.owner_id, None), "cancellation_requested",
+                owner_generation=server.owner_generation,
+            )
         return None
     if message.get("method") != "tools/call":
         return None

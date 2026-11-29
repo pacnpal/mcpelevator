@@ -16,12 +16,13 @@
 		McpServerEntry,
 		ServerCreate
 	} from '#lib/types.js';
+	import ImportDefinition from '#lib/components/ImportDefinition.svelte';
 	import BlueprintWizard from '#lib/components/BlueprintWizard.svelte';
 	import { blueprints, label, type Blueprint } from '#lib/publication.js';
 	import ServerForm from '#lib/components/ServerForm.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
 
-	type Tab = 'manual' | 'import' | 'repo' | 'blueprint';
+	type Tab = 'manual' | 'import' | 'definition' | 'repo' | 'blueprint';
 	let choices = $state<Blueprint[]>([]);
 	let selected = $state<Blueprint | null>(null);
 	let blueprintError = $state('');
@@ -321,6 +322,10 @@
 		>
 			Import JSON
 		</button>
+		<button type="button" role="tab" aria-selected={tab === 'definition'} onclick={() => (tab = 'definition')}
+			class="rounded-md px-4 py-1.5 text-sm font-medium aria-selected:bg-[var(--color-elevated)]">
+			Import definition
+		</button>
 		{#if localRunnersAllowed}
 			<button
 				type="button"
@@ -346,6 +351,8 @@
 
 	{#if tab === 'blueprint' && selected}
 		{#key selected.id}<BlueprintWizard blueprint={selected} />{/key}
+	{:else if tab === 'definition'}
+		<ImportDefinition />
 	{:else if tab === 'manual'}
 		<ServerForm
 			mode="create"

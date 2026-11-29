@@ -10,7 +10,7 @@ from pydantic import AnyUrl, ValidationError
 from app.auth.principal import Principal
 from app.db.models import Server
 
-_ARTIFACT_META = "mcpelevator.io/artifact"
+ARTIFACT_META = "mcpelevator.io/artifact"
 _KINDS = {"source", "preview", "export"}
 _HANDLE_TTL_SECONDS = 300
 MAX_RESOURCE_URI_LENGTH = 8192
@@ -75,7 +75,7 @@ def project_tool_content(
 
 def _project_link(block: dict, server: Server, principal: Principal) -> dict:
     meta = block.get("meta")
-    declared = meta.get(_ARTIFACT_META) if isinstance(meta, dict) else None
+    declared = meta.get(ARTIFACT_META) if isinstance(meta, dict) else None
     if not isinstance(declared, dict):
         declared = {}
 
