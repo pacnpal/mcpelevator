@@ -32,35 +32,42 @@ backend/.venv/bin/python scripts/qualify-mcp-referee.py --plan
 backend/.venv/bin/python scripts/qualify-mcp-referee.py --run
 ```
 
-The plan lists **every required ID** for each role and revision, including the unselected IDs. It separately emits the referee's unscored IDs and their reasons. A server case runs against both the direct and group endpoint. A client case starts a remote Server pointed at the referee and exercises it through the gateway. A passing verdict requires a successful referee exit and the scenario's own success check. For a tool call the adapter verifies the answer, and the referee must observe the sum 5 and validate the wire schema.
+The plan lists **every required ID** for each role and revision, including unselected IDs. It emits the exact routes for each selection and reports unscored IDs with their reasons. Use `--case REVISION ROLE SCENARIO TARGET` to run one route at a time.
 
-| Revision | Gateway role | Required IDs | Selected IDs and historical result | Required IDs outside selection |
+```sh
+backend/.venv/bin/python scripts/qualify-mcp-referee.py --case 2026-07-28 server tools-call-error direct
+backend/.venv/bin/python scripts/qualify-mcp-referee.py --case 2026-07-28 client request-metadata remote-bridge
+```
+
+A client case starts a real remote Server pointed at the pinned loopback referee. A passing verdict requires the referee to exit successfully and the scenario's named success checks to pass. The tool-call cases verify sum 5 upstream and exact text or `isError: true` with the expected synthetic error on the serving side.
+
+| Revision | Gateway role | Required IDs | Selected IDs and routes | Required IDs outside selection |
 | --- | --- | ---: | --- | ---: |
-| 2025-11-25 | Server | 30 | `server-initialize`, `tools-list` passed direct and grouped | 28 |
-| 2025-11-25 | Client | 18 | `initialize`, `tools_call` passed through the remote bridge | 16 |
-| 2026-07-28 | Server | 37 | `tools-list` passed direct and grouped | 36 |
-| 2026-07-28 | Client | 32 | `tools_call` failed readiness on the original gateway, then passed on integrated #411 | 31 |
+| 2025-11-25 | Server | 30 | `server-initialize`, `tools-list`, `ping` direct and grouped. `tools-call-simple-text`, `tools-call-error` direct. | 25 |
+| 2025-11-25 | Client | 18 | `initialize`, `tools_call` through the remote bridge. | 16 |
+| 2026-07-28 | Server | 37 | `tools-list` direct and grouped. `tools-call-simple-text`, `tools-call-error` direct. | 34 |
+| 2026-07-28 | Client | 32 | `tools_call`, `request-metadata` through the remote bridge. | 30 |
 
-On 2026-11-29 the repeated selection passed **9/9 route runs in one invocation** on this fixture over gateway base `eac963c9`. All nine referee processes exited 0. Eight of the original nine route runs passed on `a1b593cc`. Each row counts distinct requirement IDs, irrespective of the number of routes. The earlier runner baseline below used an SDK and contributes zero official scenarios.
+The original #414 selection passed **9/9 route runs in one invocation** on the integrated fixture and in its hosted qualification job. The earlier baseline had passed 8/9 before #411 fixed modern upstream readiness. Seven subsequent individual runs passed on gateway base `5dfb084b`. They cover both handshake `ping` routes, both revisions of each direct tool-result scenario, and modern upstream `request-metadata`. The remote metadata case passed all eight referee subchecks, including retry after version rejection. The combined record covers **16 route runs and 12 required revision/role/scenario combinations** across the two selections. The referee tool-result cases hard-code unqualified tool names, so their official coverage is direct. The separate SDK baseline exercises namespaced group tool execution.
 
 #### Applicability of the remaining requirements
 
-“Both” means each pinned revision lists the ID in that role. Prefixes denote the matching entries in the emitted plan. Conditional rows need a peer and caller advertising the relevant capability. They remain untested for gateway deployments that support it.
+“Both” means each pinned revision lists the ID in that role. Prefixes denote matching entries in the emitted plan. Conditional requirements need a peer and caller advertising the relevant capability.
 
 | Role and required IDs | Revision | Applicability and disposition |
 | --- | --- | --- |
-| Server · `ping`, `logging-set-level` | 2025 | Handshake connection or logging capability. Untested. |
-| Server · `server-stateless`, `caching` | 2026 | Modern discovery/HTTP semantics. Untested by these official cases. |
+| Server · `logging-set-level` | 2025 | Requires the legacy logging capability under test. Omitted. |
+| Server · `server-stateless`, `caching` | 2026 | Ordinary product probes covered modern discover, identity, optional clientInfo, tools and prompts capability/list agreement, invalid or absent metadata fields, version refusal and header mismatch, on both routes. The composite `server-stateless` scenario also needs dedicated callback, stream and notification fixtures. It remains unselected, with no official pass credit. Caching is untested in this selection. |
 | Server · `completion-complete`, `server-sse-multiple-streams`, `dns-rebinding-protection` | Both | Completion-capable peer, transport and gateway Host boundary respectively. Untested by the referee selection. |
-| Server · `tools-call-*` | Both, as listed per revision | Tool execution and content types apply to the serving routes. Logging, progress, sampling and elicitation depend on the negotiated peer capabilities. Only listing ran on this leg. |
-| Server · `resources-*`, `prompts-*` | Both, as listed per revision | Applicable to a Server exposing resources, templates, subscriptions or prompts. The selected stdio fixture exposes a single tool. |
+| Server · remaining `tools-call-*` | Both, as listed per revision | Requires the named tool result content or negotiated logging, progress, sampling or elicitation. Omitted. |
+| Server · `resources-*`, `prompts-*` | Both, as listed per revision | Applicable to a Server exposing resources, templates, subscriptions or prompts. Omitted in the ordinary tool selection. |
 | Server · `elicitation-sep1034-defaults`, `elicitation-sep1330-enums` | 2025 | Requires a downstream client and an upstream tool using elicitation. Untested. |
 | Server · `sep-2164-resource-not-found`, `input-required-result-*` | 2026 | Resource-capable peer or modern multi-round exchange. Untested. |
 | Client · `elicitation-sep1034-client-defaults`, `sse-retry` | 2025 | Upstream elicitation and reconnection. Untested. |
-| Client · all required `auth/*` | Both, as listed per revision | Applies to OAuth-enabled remote Servers for the corresponding registration, credential and provider configuration. Inapplicable to the anonymous peer in this selection. Gateway OAuth conformance remains untested. |
-| Client · `request-metadata`, `sep-2322-client-request-state`, `http-*-headers`, `json-schema-ref-no-deref` | 2026 | Applies to modern upstream requests, negotiated state, headers and schema processing. Untested. |
+| Client · all required `auth/*` | Both, as listed per revision | Applies to OAuth-enabled remote Servers for the corresponding registration, credential and provider configuration. Outside the anonymous peer profile. Gateway OAuth qualification remains open. |
+| Client · `sep-2322-client-request-state`, `http-*-headers`, `json-schema-ref-no-deref` | 2026 | Applicable to negotiated request state, HTTP header behavior and schema processing. Outside the observed metadata case. |
 
-The referee lists 10 unscored entries in 2025 and 20 in 2026. Its `extension` entries are optional. Its pending and added-after-release entries remain unscored. The selection skips all three categories. Authorization-server scenarios are inapplicable to the gateway's resource-server and upstream-client roles. Ordinary checks still available for separate host qualification include handshake server `ping` on each route and a direct `tools-call-simple-text` with the referee's expected fixture tool. Full revision-wide conformance remains open.
+The referee lists 10 unscored entries in 2025 and 20 in 2026. Extensions are optional. Pending and added-after-release entries remain unscored. Authorization-server scenarios are outside the gateway's two roles. The selection gives no full-revision conformance verdict.
 
 ### Modern remote tool call (#405)
 
@@ -126,6 +133,6 @@ Measured on macOS arm64 with Python 3.15.2 on the #335 fixture over base `eac963
 
 The managed command fixture measures elapsed time from the enable request to the first public Server read reporting `running`, polled every 100 ms. Each of the three Servers starts disabled with a fresh bridge. The subsequent SDK discovery and verified `pong` are outside that interval. Off-mode measured 1,528.8, 1,497.6 and 1,711.1 ms (median 1,528.8). On-mode measured 908.8, 1,371.2 and 1,121.3 ms (median 1,121.3). All six calls returned `pong`. This measures operator-observed cold readiness, including reconciliation and polling. A request held during wake can see a different wait.
 
-**Proposed budget for owner review.** On this fixture, require all expected bytes in every run, zero steady observation loss, and complete accounting under pressure (up to 44 drops per 300 calls with export held). Across the three steady pairs, the largest added p95 was 1.54 ms and the largest added traced peak was 24.8 KiB. Allow at most +2 ms for each steady p95 and +32 KiB traced peak per pair. Allow +96 KiB traced peak under held-export pressure (observed +76.3 KiB). For cold readiness allow +500 ms in the three-activation median, rounded up from the 462.4 ms within-mode spread. These thresholds apply to repeated paired measurements on comparable hardware. Owner acceptance is pending.
+**Proposed fixture budget.** On this fixture, require all expected bytes in every run, zero steady observation loss, and complete accounting under pressure (up to 44 drops per 300 calls with export held). Across the three steady pairs, the largest added p95 was 1.54 ms and the largest added traced peak was 24.8 KiB. Allow at most +2 ms for each steady p95 and +32 KiB traced peak per pair. Allow +96 KiB traced peak under held-export pressure (observed +76.3 KiB). For cold readiness allow +500 ms in the three-activation median, rounded up from the 462.4 ms within-mode spread. These thresholds apply to repeated paired measurements on comparable hardware. The proposed fixture budgets landed with #414. A production regression target remains unapproved.
 
 Personal account behavior has separate evidence gates. The anonymous loopback peer exercises transport recovery. Desktop and standard-image headless sign-in belong to #373. Two-owner direct/group reads, logout and transfer belong to #374.

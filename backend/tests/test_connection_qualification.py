@@ -177,6 +177,13 @@ def test_referee_plan_separates_required_omissions_by_revision_and_role():
     assert plan["referee"] == "96a6f9478b7f2e125cf0360a213383cf57533893"
     assert [len(plan["revisions"][rev][role]["required_unselected"])
             for rev in ("2025-11-25", "2026-07-28") for role in ("server", "client")] == [
-                28, 16, 36, 31,
+                25, 16, 34, 30,
             ]
-    assert plan["revisions"]["2026-07-28"]["client"]["selected"] == ["tools_call"]
+    legacy = plan["revisions"]["2025-11-25"]
+    modern = plan["revisions"]["2026-07-28"]
+    assert legacy["server"]["targets"]["ping"] == ["direct", "group"]
+    for revision in (legacy, modern):
+        assert revision["server"]["targets"]["tools-call-simple-text"] == ["direct"]
+        assert revision["server"]["targets"]["tools-call-error"] == ["direct"]
+    assert modern["client"]["targets"]["request-metadata"] == ["remote-bridge"]
+    assert "server-stateless" in modern["server"]["required_unselected"]
