@@ -104,6 +104,7 @@ class Settings(BaseSettings):
     # /s/mcpelevator/mcp) on boot when it's missing. MCPE_CONTROL_MCP=false skips that;
     # an existing one is left as is. Turn it off in Settings instead.
     control_mcp: bool = True
+    plugin_recovery: bool = False
     # Optional instance-wide lifecycle event destination and its dedicated credential.
     lifecycle_subscriber_url: AnyHttpUrl | None = None
     lifecycle_subscriber_token: SecretStr | None = None

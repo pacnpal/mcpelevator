@@ -80,6 +80,8 @@ def _mounted_digest(package):
 
 
 def approved(session, bindings):
+    if bindings and get_settings().plugin_recovery:
+        return False
     for binding in bindings:
         key = pin_key(*binding["package"].split("/"))
         expected = {"digest": binding["digest"], "grants": []}
