@@ -48,6 +48,8 @@ from app.db import get_engine, init_db, repo
 from app.groups import registry as group_registry
 from app.groups.hub import GroupHub
 from app.groups.route import GroupDispatch
+from app.lifecycle import delivery as lifecycle_delivery
+from app.lifecycle.router import router as lifecycle_router
 from app.proxy.router import router as proxy_router
 from app.registry import service
 from app.registry import settings as runtime_settings
@@ -250,6 +252,12 @@ async def lifespan(app: FastAPI):
     # what ever writes them (and applies their retention).
     usage_flusher = asyncio.create_task(usage.run_forever())
     tasks = [reconciler, usage_flusher]
+    lifecycle_settings = get_settings()
+    if url := lifecycle_settings.lifecycle_subscriber_url:
+        token = lifecycle_settings.lifecycle_subscriber_token
+        tasks.append(asyncio.create_task(lifecycle_delivery.run_forever(
+            str(url), token.get_secret_value() if token else "",
+        )))
     if get_settings().catalog_mirror:
         sources = catalog_registry.enabled_sources()
         tasks.append(asyncio.create_task(catalog_mirror.run_forever(sources, app.state.http)))
@@ -334,6 +342,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_api.router, prefix="/api", dependencies=gated)
     app.include_router(settings_api.router, prefix="/api", dependencies=gated)
     app.include_router(usage_api.router, prefix="/api", dependencies=gated)
+    app.include_router(lifecycle_router, prefix="/api", dependencies=gated)
     # Groups and user management are global, admin-owned surfaces (their routers
     # also declare require_admin themselves — defense in depth at include time).
     app.include_router(groups_api.router, prefix="/api", dependencies=gated)
