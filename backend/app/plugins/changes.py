@@ -9,7 +9,7 @@ from app.config import get_settings
 from app.db import get_session, repo
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.publication import caller_key
-from app.plugins.worker import invoke
+from app.plugins.worker import capacity, invoke
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field, RootModel
 from sqlalchemy import JSON, Column, text
@@ -96,10 +96,15 @@ def authorize_write(session, principal):
     return caller
 
 
-async def call(installed, method, params, model):
+async def call(installed, method, params, model, *, before_write=None):
     try:
         return await invoke(
-            installed.package.worker, installed.id, method, params, model
+            installed.package.worker,
+            method,
+            params,
+            model.model_validate,
+            request_id=method,
+            before_write=before_write,
         )
     except (ValueError, OSError, KeyError, RecursionError):
         raise HTTPException(502, "Workspace provider unavailable") from None
@@ -118,15 +123,16 @@ async def preview(
         session, principal, namespace, name, server_id
     )
     target = body.model_dump(exclude={"replacement"})
-    snapshot = await call(
-        installed,
-        "previewChange",
-        {
-            "workspace": str(directory),
-            "target": target,
-        },
-        RootModel[Inspection | Unavailable],
-    )
+    with capacity(installed.id):
+        snapshot = await call(
+            installed,
+            "previewChange",
+            {
+                "workspace": str(directory),
+                "target": target,
+            },
+            RootModel[Inspection | Unavailable],
+        )
     principal = authorize_write(session, principal)
     _, _, current_stamp = binding(session, principal, namespace, name, server_id)
     if current_stamp != stamp:
@@ -179,24 +185,62 @@ async def apply(
         raise HTTPException(404, "Edit unavailable")
     if operation.binding != stamp:
         raise HTTPException(409, "Reviewed binding changed")
-    if operation.receipt is not None:
-        return operation.receipt
-    params = {
-        "workspace": str(directory),
-        "operation_id": operation.id,
-        **operation.plan,
-    }
-    # A crash or cancellation after dispatch leaves this durable, non-replayable state.
     uncertain = {"status": "reconciliation_required"}
-    operation.receipt = uncertain
-    session.add(operation)
-    session.commit()
-    try:
-        result = await call(
-            installed, "applyChange", params, RootModel[Applied | Conflict]
-        )
-    except HTTPException:
-        return uncertain
+    if operation.receipt == uncertain:
+        # Never replay an unacknowledged write. Release the lock while the provider
+        # checks for an authoritative receipt for this exact operation.
+        session.commit()
+        with capacity(installed.id):
+            try:
+                lookup = await call(
+                    installed,
+                    "lookupChange",
+                    {"workspace": str(directory), "operation_id": operation_id},
+                    RootModel[Applied | Conflict | None],
+                )
+            except HTTPException:
+                return uncertain
+        if lookup.root is None:
+            return uncertain
+        principal = authorize_write(session, principal)
+        _, _, current = binding(session, principal, namespace, name, server_id)
+        if current != stamp:
+            raise HTTPException(409, "Reviewed binding changed")
+        result = lookup.root
+    elif operation.receipt is not None:
+        return operation.receipt
+    else:
+        params = {
+            "workspace": str(directory),
+            "operation_id": operation_id,
+            **operation.plan,
+        }
+        with capacity(installed.id):
+            # A crash or cancellation after dispatch leaves this durable, non-replayable state.
+            operation.receipt = uncertain
+            session.add(operation)
+            session.commit()
+            write_attempted = False
+
+            def mark_attempt():
+                nonlocal write_attempted
+                write_attempted = True
+
+            try:
+                result = await call(
+                    installed,
+                    "applyChange",
+                    params,
+                    RootModel[Applied | Conflict],
+                    before_write=mark_attempt,
+                )
+            except HTTPException:
+                if write_attempted:
+                    return uncertain
+                operation.receipt = None
+                session.add(operation)
+                session.commit()
+                raise
     operation.receipt = result.model_dump(exclude_none=True)
     session.add(operation)
     session.commit()

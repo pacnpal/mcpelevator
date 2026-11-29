@@ -1,3 +1,15 @@
+export interface WorkflowNode {
+  id: string;
+  source: string;
+  step: string;
+  prefix: string;
+}
+
+export interface WorkflowStepInput<Value extends string | number | boolean = string> {
+  value: Value;
+  prefix: string;
+}
+
 export interface PreviewPlan {
   title: string;
   tools: string[];
@@ -5,6 +17,7 @@ export interface PreviewPlan {
   prompts: string[];
   /** Requires the server.publish grant. Page and message keys match the preview lists. */
   publication?: {
+    workflow?: WorkflowNode[];
     pages: Record<string, string>;
     messages: Record<string, string>;
   };
@@ -21,6 +34,11 @@ export interface InspectCell {
 export type CellInspection =
   | { status: 'unavailable' }
   | { before: string; precondition: 'atomic' | 'unsupported'; expected_revision?: string | null };
+
+export interface LookupCellChange {
+  workspace: string;
+  operation_id: string;
+}
 
 export interface ApplyCell extends InspectCell {
   operation_id: string;

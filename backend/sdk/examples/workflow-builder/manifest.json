@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1, "hostApi": "^1.0.0", "version": "1.0.0",
+  "id": "org.flows", "name": "workflow-builder",
+  "requires": {"org.words/formatters": "1.0.0"},
+  "requests": ["server.publish", "workflow.invoke:org.words/format"],
+  "contributes": [{
+    "point": "server.blueprint@1", "editor": "workflow", "id": "workflow-builder",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "nodes": {"type": "array", "items": {
+          "type": "object", "properties": {
+            "id": {"type": "string"}, "source": {"type": "string"},
+            "step": {"type": "string"}, "prefix": {"type": "string"}
+          }, "required": ["id", "source", "step", "prefix"]
+        }}
+      }, "required": ["title", "nodes"]
+    }
+  }]
+}

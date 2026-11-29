@@ -29,6 +29,8 @@ def gateway(tmp_path, monkeypatch, request):
     package.parent.mkdir(parents=True)
     author = EXAMPLE / "plugin.py"
     extra = getattr(request, "param", None)
+    if callable(extra):
+        extra = extra(tmp_path)
     if isinstance(extra, tuple):
         author = tmp_path / "peer.mts"
         author.write_text(extra[1])
@@ -248,6 +250,13 @@ def test_committed_edit_with_lost_reply_requires_reconciliation(gateway, workspa
     assert apply_change(gateway, route, plan).json() == {
         "status": "reconciliation_required"
     }
+    (revision,) = editor.execute(
+        "SELECT revision FROM cells WHERE document='north'"
+    ).fetchone()
+    with editor:
+        editor.execute(
+            "UPDATE cells SET revision='rev-9', source='later work' WHERE document='north'"
+        )
     # A fresh gateway process has no worker or request-local memory from the first call.
     retry = subprocess.run(
         [
@@ -276,9 +285,13 @@ with TestClient(app, headers={"host": "127.0.0.1", "Authorization": sys.stdin.re
         check=False,
     )
     assert retry.returncode == 0, retry.stderr
-    assert retry.stdout.splitlines()[-1] == "200 reconciliation_required"
+    assert retry.stdout.splitlines()[-1] == "200 applied"
+    assert apply_change(gateway, route, plan).json() == {
+        "status": "applied",
+        "revision": revision,
+    }
     assert editor.execute("SELECT count(*) FROM deliveries").fetchone() == (1,)
-    assert preview_change(gateway, route)["before"] == "mean(samples)"
+    assert preview_change(gateway, route)["before"] == "later work"
 
 
 @pytest.mark.parametrize(
@@ -443,6 +456,109 @@ def apply_change(**params):
 def test_inconsistent_acknowledgement_requires_reconciliation(gateway, workspace):
     route, _ = workspace
     plan = preview_change(gateway, route)
+    for _ in range(2):
+        assert apply_change(gateway, route, plan).json() == {
+            "status": "reconciliation_required"
+        }
+
+
+@pytest.mark.parametrize(
+    "gateway",
+    [
+        """
+inspect_cell = preview_change
+def preview_change(workspace, target):
+    import os
+    from pathlib import Path
+    from time import sleep
+    directory = Path(workspace)
+    if (directory / "hold").exists():
+        (directory / f"active-{os.getpid()}").touch()
+        while (directory / "hold").exists():
+            sleep(0.01)
+    return inspect_cell(workspace, target)
+"""
+    ],
+    indirect=True,
+    ids=["busy-workers"],
+)
+def test_worker_capacity_leaves_same_notebook_edit_retryable(gateway, workspace):
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic, sleep
+
+    route, editor = workspace
+    plan = preview_change(gateway, route)
+    directory = Path(editor.execute("PRAGMA database_list").fetchone()[2]).parent
+    hold = directory / "hold"
+    hold.touch()
+    with ThreadPoolExecutor(4) as pool:
+        previews = [pool.submit(preview_change, gateway, route) for _ in range(4)]
+        try:
+            deadline = monotonic() + 8
+            while len(list(directory.glob("active-*"))) < 4:
+                assert monotonic() < deadline, "The four preview workers did not start"
+                sleep(0.01)
+            busy = apply_change(gateway, route, plan)
+        finally:
+            hold.unlink()
+        for pending in previews:
+            pending.result()
+    assert busy.status_code == 429, busy.text
+    assert apply_change(gateway, route, plan).json()["status"] == "applied"
+
+
+@pytest.mark.parametrize(
+    "gateway",
+    [
+        (
+            "typescript",
+            """
+import {readFileSync, writeFileSync} from 'node:fs';
+function previewChange() {
+  return {before: "old", expected_revision: "7", precondition: "atomic"};
+}
+function applyChange({workspace, operation_id}) {
+  writeFileSync(workspace + "/refusal", operation_id);
+  process.exit(1);
+}
+function lookupChange({workspace, operation_id}) {
+  return readFileSync(workspace + "/refusal", "utf8") === operation_id ? {status: "conflict"} : null;
+}
+""",
+        )
+    ],
+    indirect=True,
+    ids=["typescript"],
+)
+def test_typescript_worker_recovers_its_recorded_refusal(gateway, workspace):
+    route, _ = workspace
+    plan = preview_change(gateway, route)
     assert apply_change(gateway, route, plan).json() == {
         "status": "reconciliation_required"
     }
+    assert apply_change(gateway, route, plan).json() == {"status": "conflict"}
+
+
+@pytest.mark.parametrize(
+    "gateway",
+    [
+        lambda root: (
+            f"""
+from pathlib import Path
+if Path({str(root / "offline")!r}).exists():
+    raise SystemExit()
+"""
+        )
+    ],
+    indirect=True,
+    ids=["worker-offline"],
+)
+def test_worker_startup_failure_leaves_edit_retryable(gateway, workspace, tmp_path):
+    route, _ = workspace
+    plan = preview_change(gateway, route)
+    offline = tmp_path / "offline"
+    offline.touch()
+    failure = apply_change(gateway, route, plan)
+    offline.unlink()
+    assert failure.status_code == 502, failure.text
+    assert apply_change(gateway, route, plan).json()["status"] == "applied"

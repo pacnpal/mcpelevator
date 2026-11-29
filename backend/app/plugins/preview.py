@@ -6,7 +6,7 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
-from app.plugins import changes, publication
+from app.plugins import changes, publication, workflow
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,9 +21,14 @@ Database = Annotated[Session, Depends(get_session)]
 
 @router.get("")
 def blueprints(session: Database, publishable: bool = False):
+    approved = approved_packages(session)
     return [
-        {"id": key, "inputSchema": b.inputSchema}
-        for key, (package, b) in catalog(session).items()
+        {
+            "id": key,
+            "inputSchema": b.inputSchema,
+            **workflow.editor_metadata(b, package, approved),
+        }
+        for key, (package, b) in catalog(session, approved).items()
         if not publishable or "server.publish" in package.package.requests
     ]
 
@@ -125,8 +130,20 @@ async def preview(
         return plan.model_dump(exclude_none=True)
     if "server.publish" not in installed.package.requests:
         raise HTTPException(403, "Publication grant required")
+    graph = plan.publication.workflow
+    reviewed = {}
+    if graph is not None:
+        steps = workflow.resolve_steps(graph, installed, approved)
+        reviewed["workflow"] = [
+            {
+                **node.model_dump(),
+                "input": steps[node.step][1].input,
+                "output": steps[node.step][1].output,
+            }
+            for node in workflow.ordered_nodes(graph)
+        ]
     pins = package_pins(installed, approved)
-    return publication.save_preview(
+    receipt = publication.save_preview(
         session,
         principal,
         key,
@@ -135,7 +152,9 @@ async def preview(
         edit,
         target,
         {
+            **({"editor": "workflow"} if blueprint.editor == "workflow" else {}),
             "input": body.input,
             "inputSchema": blueprint.inputSchema.model_dump(),
         },
     )
+    return {**receipt, **reviewed}

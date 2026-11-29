@@ -37,6 +37,11 @@ def apply_change(
 ):
     uri = (Path(workspace) / "notebook.sqlite").as_uri()
     with sqlite3.connect(uri + "?mode=rw", uri=True) as db:
+        # Create the journal lazily so existing workspaces can record their next edit.
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS edit_receipts (
+            operation_id TEXT PRIMARY KEY NOT NULL, revision TEXT
+        )""")
         updated = db.execute(
             """UPDATE cells SET source=:replacement, revision=lower(hex(randomblob(16)))
                WHERE document=:document AND id=:cell AND revision=:expected AND source=:before
@@ -51,6 +56,23 @@ def apply_change(
                 "before": before,
             },
         ).fetchone()
-    if updated is None:
-        return {"status": "conflict"}
-    return {"status": "applied", "revision": updated[0]}
+        revision = updated[0] if updated else None
+        db.execute("INSERT INTO edit_receipts VALUES (?, ?)", (operation_id, revision))
+    return receipt(revision)
+
+
+def receipt(revision):
+    return (
+        {"status": "applied", "revision": revision}
+        if revision
+        else {"status": "conflict"}
+    )
+
+
+def lookup_change(workspace, operation_id):
+    uri = (Path(workspace) / "notebook.sqlite").as_uri()
+    with sqlite3.connect(uri + "?mode=ro", uri=True) as db:
+        row = db.execute(
+            "SELECT revision FROM edit_receipts WHERE operation_id=?", (operation_id,)
+        ).fetchone()
+    return receipt(row[0]) if row else None
