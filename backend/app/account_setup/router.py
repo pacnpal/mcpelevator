@@ -19,7 +19,7 @@ from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
 from .providers import approved_provider
-from .runtime import Desktop, profile_for
+from .runtime import Desktop, profile_env, profile_for
 
 router = APIRouter(prefix="/servers/{server_id}/account-setup")
 Db = Annotated[Session, Depends(get_session)]
@@ -131,13 +131,6 @@ async def exclusive_server(server: Owned):
 Exclusive = Annotated[Server, Depends(exclusive_server)]
 
 
-def profile_env(server, provider):
-    env = {provider.profile_env: profile_for(server)}
-    if provider.vault_env:
-        env[provider.vault_env] = "system"
-    return env
-
-
 def current_owner(session, principal, server_id):
     session.expire_all()
     fresh = refresh(session, principal)
@@ -183,11 +176,7 @@ async def build(request: Request, session: Db, principal: Caller, server: Exclus
 
 async def prepared_desktop(server, provider):
     desktop = Desktop.for_server(server)
-    configured = server.env or {}
-    if any(
-        key not in configured or desktop.env.get(key) != value
-        for key, value in profile_env(server, provider).items()
-    ):
+    if not desktop.profile_matches(server, provider):
         raise HTTPException(409, "Build the pinned checkout for this owner first.")
     code, sha, _ = await desktop.run(["git", "rev-parse", "HEAD"])
     if code or sha.strip() != provider.repo_ref or not desktop.built(server, provider):
@@ -208,10 +197,17 @@ async def login(session: Db, server: Exclusive):
 
 
 @router.post("/verify", response_model=SetupResult, response_model_exclude_none=True)
-async def verify(session: Db, server: Exclusive):
-    provider = required_provider(session, server).provider
-    desktop = await prepared_desktop(server, provider)
-    return await verify_account(desktop, provider)
+async def verify(session: Db, principal: Caller, server: Exclusive):
+    item = required_provider(session, server)
+    expected = binding(server, item)
+    server_id = server.id
+    session.close()
+    desktop = await prepared_desktop(server, item.provider)
+    recheck(session, server_id, principal, expected)
+    session.close()
+    result = await verify_account(desktop, item.provider)
+    recheck(session, server_id, principal, expected)
+    return result
 
 
 async def verify_account(desktop, provider):
@@ -306,8 +302,16 @@ async def disconnect(
     return {"state": "disconnected"}
 
 
+INCONCLUSIVE = {
+    "state": "inconclusive",
+    "remedy": "Check the upstream connection and verify again.",
+}
+
+
 def failure(error):
     text = error.lower()
+    if text.lstrip().startswith("unable to reach giftful:"):
+        return INCONCLUSIVE
     if "giftful rejected the saved session" in text:
         return {
             "state": "sign-in-required",
@@ -320,6 +324,8 @@ def failure(error):
             "keychain",
             "secret service",
             "credential store",
+            "stored giftful session has an unsupported or invalid format",
+            "stored giftful session is not an object",
             "vault is locked",
             "interaction is not allowed",
         )
@@ -342,7 +348,4 @@ def failure(error):
             "state": "missing-display",
             "remedy": "Use a desktop session on the serving machine or connect an authenticated desktop endpoint.",
         }
-    return {
-        "state": "inconclusive",
-        "remedy": "Check the upstream connection and verify again.",
-    }
+    return INCONCLUSIVE

@@ -30,6 +30,7 @@
 			configuration_fingerprint: report.configuration_fingerprint,
 			generation: report.generation,
 			protocol_revision: report.protocol_revision,
+			readiness: report.readiness && { build: report.readiness.build, account: report.readiness.account },
 			stages: report.stages.map(({ stage, status, reason, evidence, remedy, elapsed_ms }) => ({
 				stage, status, reason, evidence, remedy, elapsed_ms
 			}))
