@@ -97,6 +97,8 @@ def manifest(server: Server, tools: list[dict] | None = None) -> dict:
     the operator who set that policy — a local run is their own machine, talking
     to the upstream server directly, outside the elevator's enforcement.
     """
+    if server.runner == "publication":
+        raise ValueError("Published Servers require the gateway's runtime and database. Use the Server's MCP URL.")
     spec = build_spec(server)
     if spec.transport != "stdio":
         raise ValueError("only local stdio servers can be exported as .mcpb")

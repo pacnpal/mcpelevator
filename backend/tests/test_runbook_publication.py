@@ -346,3 +346,11 @@ def test_clone_directs_owner_to_create_from_blueprint(gateway, approved):
     response = gateway.post(f"/api/servers/{receipt['id']}/clone", json={})
     assert response.status_code == 400
     assert response.json()["detail"] == "Create another published Server by previewing and committing its blueprint."
+
+
+def test_publication_is_ineligible_for_mcpb_download(gateway, approved):
+    receipt = commit(gateway, preview(gateway).json()).json()
+    path = f"/api/servers/{receipt['id']}"
+    detail = gateway.get(path).json()
+    download = gateway.get(f"{path}/mcpb")
+    assert (detail["mcpb_exportable"], download.status_code) == (False, 400)
