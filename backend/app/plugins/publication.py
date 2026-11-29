@@ -8,12 +8,13 @@ from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
 from app.plugins import detached
-from app.plugins.blueprints import WireModel, approved_packages, catalog
+from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.publication_skills import effective_tools, skill_changes
 from app.plugins.workflow import Graph, editor_metadata
 from app.registry import service
 from app.util import new_id
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import Field as Limit
 from sqlalchemy import JSON, Column
 from sqlmodel import Field, Session, SQLModel, delete, select
@@ -68,12 +69,37 @@ class PublishedRevision(SQLModel, table=True):
     server_id: str | None = None
 
 
+class ReadyPublication(SQLModel, table=True):
+    server_id: str = Field(primary_key=True)
+    owner_generation: int
+    revision: str
+    recovery_generation: int = 0
+
+
+def recovery_generation(session, server):
+    ready = session.get(ReadyPublication, server.id)
+    return ready.recovery_generation if ready and ready.revision == server.command else 0
+
+
+def edit_revision(session, server):
+    # Returning to the exact last-ready binding must still invalidate open editors.
+    if generation := recovery_generation(session, server):
+        return f"{server.command}.{generation}"
+    return server.command
+
+
 def now():
     return time.time()
 
 
 def caller_key(principal):
     return principal.user_id or ("admin:" + principal.name)
+
+
+def require_restore_tool_bindings(plan, server):
+    for skill in plan.get("skills", []):
+        if effective_tools(skill["bindings"], server) != skill["bindings"]:
+            raise HTTPException(409, f"Reviewed tool names changed for skill: {skill['name']}")
 
 
 def save_preview(session, principal, key, pins, plan, edit, target, authoring):
@@ -94,7 +120,7 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
         raise HTTPException(429, "Too many pending previews")
     server = repo.get_server(session, edit["server_id"]) if edit else None
     skills = plan.get("skills", [])
-    previous = session.get(PublishedRevision, edit["revision"]) if edit else None
+    previous = server_revision(session, server) if server else None
     old_skills = previous.plan.get("skills", []) if previous else []
     changes = skill_changes(
         skills, old_skills, approved_packages(session) if old_skills else {}
@@ -121,13 +147,12 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
             for k, v in plan.items()
             if k not in {"publication", "skills"} and v is not None
         },
-        **({"skills": changes} if "skills" in plan else {}),
-        "execution": "detached"
-        if plan.get("detached") is not None
-        else "plugin-backed",
+        **({"skills": changes} if "skills" in plan or changes else {}),
         "preview_id": revision.id,
         "expires_at": revision.expires,
     }
+    if plan.get("detached") is not None:
+        return {**receipt, "execution": "detached"}
     if workspace := (plan.get("publication") or {}).get("workspace"):
         receipt["workspace"] = {
             "target": {
@@ -136,7 +161,12 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
             },
             "execution": {"location": "gateway", "native_target": "unknown"},
         }
-    return receipt
+    return {
+        **receipt,
+        "execution": "plugin-backed",
+        "version": authoring.get("version"),
+        "pins": pins,
+    }
 
 
 def editable_server(session, principal, key, server_id, expected):
@@ -145,11 +175,58 @@ def editable_server(session, principal, key, server_id, expected):
     )
     if (
         server.runner != "publication"
-        or server.command != expected
+        or edit_revision(session, server) != expected
         or server.source != key
     ):
         raise HTTPException(409, "Server revision changed")
     return server
+
+
+def require_target(session, principal, target):
+    if target:
+        source = policy.require_visible_server(
+            principal, repo.get_server(session, target["id"])
+        )
+        if (
+            source.owner_generation != target["generation"]
+            or source.name != target["name"]
+        ):
+            raise HTTPException(409, "Preview source changed")
+
+
+def missing_restore_grants(revision, approved):
+    return sorted(
+        key
+        for key, pin in revision.pins.items()
+        if key not in approved
+        or not set(pin["grants"]) <= set(approved[key].package.requests)
+    )
+
+
+def unavailable_pins(pins, approved):
+    return sorted(
+        key for key, pin in pins.items()
+        if key not in approved or approved[key].pin != pin
+    )
+
+
+def pins_are_current(pins, blueprint_pins, approved):
+    # A publication may pin independent skill packs alongside its blueprint graph.
+    return all(pins.get(key) == pin for key, pin in blueprint_pins.items()) and not (
+        unavailable_pins(pins, approved)
+    )
+
+
+def require_restore_grants(revision, installed, approved):
+    # Executable steps are dispatched only against the exact approved package graph.
+    if revision.plan["publication"].get("workflow") is not None and not pins_are_current(
+        revision.pins, package_pins(installed, approved), approved
+    ):
+        raise HTTPException(
+            409, "Restore requires the workflow's pinned packages to be approved"
+        )
+    if installed.id not in revision.pins or missing_restore_grants(revision, approved):
+        raise HTTPException(409, "Historical revision requires unavailable grants")
 
 
 class CommitRequest(WireModel):
@@ -157,44 +234,48 @@ class CommitRequest(WireModel):
 
 
 @router.post("/{namespace}/{name}/commit")
-def commit(
+async def commit(
     namespace: str,
     name: str,
     body: CommitRequest,
+    request: Request,
     session: Database,
     principal: Annotated[Principal, Depends(current_principal)],
 ):
+    receipt, activate = await run_in_threadpool(
+        commit_preview, f"{namespace}/{name}", body.preview_id, session, principal
+    )
+    if activate:
+        request.app.state.supervisor.request_activation(receipt["id"])
+    return receipt
+
+
+def commit_preview(key, preview_id, session, principal):
+    activate = False
     with service.config_write_lock():
         session.rollback()
         principal = refresh(session, principal)
         if principal is None:
             raise HTTPException(401, "Credential expired")
-        revision = session.get(PublishedRevision, body.preview_id)
+        revision = session.get(PublishedRevision, preview_id)
         if (
             revision is None
             or revision.principal != caller_key(principal)
-            or revision.blueprint != f"{namespace}/{name}"
+            or revision.blueprint != key
         ):
             raise HTTPException(404, "Preview unavailable")
         if revision.expires <= now():
             raise HTTPException(410, "Preview expired")
         approved = approved_packages(session)
         current = catalog(session, approved).get(revision.blueprint)
-        if current is None or any(
-            key not in approved or approved[key].pin != pin
-            for key, pin in revision.pins.items()
+        expected = (revision.edit or {}).get("approval", revision.pins)
+        if current is None or not pins_are_current(
+            expected, package_pins(current[0], approved), approved
         ):
             raise HTTPException(409, "Blueprint approval changed")
-        if revision.target:
-            target = revision.target
-            source = policy.require_visible_server(
-                principal, repo.get_server(session, target["id"])
-            )
-            if (
-                source.owner_generation != target["generation"]
-                or source.name != target["name"]
-            ):
-                raise HTTPException(409, "Preview source changed")
+        if (revision.edit or {}).get("restore"):
+            require_restore_grants(revision, current[0], approved)
+        require_target(session, principal, revision.target)
         if revision.server_id is None and revision.edit:
             edit = revision.edit
             server = editable_server(
@@ -206,6 +287,8 @@ def commit(
             )
             if server.owner_generation != edit["generation"]:
                 raise HTTPException(409, "Server ownership changed")
+            if edit.get("restore"):
+                require_restore_tool_bindings(revision.plan, server)
             if (
                 "skill_tools" in edit
                 and effective_tools(edit["skill_tools"], server) != edit["skill_tools"]
@@ -217,6 +300,7 @@ def commit(
             server.config_hash = service.compute_hash(server)
             session.add(revision)
             repo.save_server(session, server)
+            activate = server.enabled
         elif revision.server_id is None and revision.plan.get("detached") is not None:
             launch = detached.Launch.model_validate(revision.plan["detached"])
             server = detached.prepare(
@@ -241,7 +325,7 @@ def commit(
             server = policy.require_visible_server(
                 principal, repo.get_server(session, revision.server_id)
             )
-        return {"id": server.id, "slug": server.slug, "revision": revision.id}
+        return {"id": server.id, "slug": server.slug, "revision": revision.id}, activate
 
 
 def server_revision(session, server):
@@ -253,11 +337,12 @@ def server_revision(session, server):
     return revision
 
 
-def missing_dependencies(revision, approved):
-    return sorted(
-        package_id for package_id, pin in revision.pins.items()
-        if package_id not in approved or approved[package_id].pin != pin
-    )
+def missing_dependencies(session, server, revision, approved):
+    if revision.plan["publication"].get("workflow") is None and (
+        (revision.edit or {}).get("restore") or recovery_generation(session, server)
+    ):
+        return missing_restore_grants(revision, approved)
+    return unavailable_pins(revision.pins, approved)
 
 
 def require_dependencies(session, server):
@@ -266,7 +351,7 @@ def require_dependencies(session, server):
     revision = server_revision(session, server)
     if revision is None:
         raise HTTPException(409, "Published runtime revision is unavailable")
-    missing = missing_dependencies(revision, approved_packages(session))
+    missing = missing_dependencies(session, server, revision, approved_packages(session))
     if missing:
         raise HTTPException(409, "Missing pinned dependencies: " + ", ".join(missing))
 
@@ -286,19 +371,74 @@ def definition(
     revision = server_revision(session, server)
     if revision is None or revision.blueprint != key:
         raise HTTPException(404, "Definition unavailable")
-    metadata = {}
     approved = approved_packages(session)
-    if revision.authoring.get("editor") == "workflow":
-        selected = catalog(session, approved).get(key)
-        metadata = (
-            editor_metadata(selected[1], selected[0], approved)
-            if selected
-            else {"workflowSteps": []}
-        )
+    candidate = catalog(session, approved).get(key)
+    metadata = (
+        {"workflowSteps": []} if revision.authoring.get("editor") == "workflow" else {}
+    )
+    upgrade = None
+    if candidate:
+        installed, blueprint = candidate
+        candidate_metadata = editor_metadata(blueprint, installed, approved)
+        if metadata:
+            metadata.update(candidate_metadata)
+        if (
+            "server.publish" in installed.package.requests
+            and not pins_are_current(revision.pins, package_pins(installed, approved), approved)
+        ):
+            upgrade = {
+                "id": key,
+                "version": installed.package.version,
+                "inputSchema": blueprint.inputSchema,
+                **candidate_metadata,
+            }
     return {
         **revision.authoring,
         **metadata,
         "id": key,
-        "revision": revision.id,
-        "missing_dependencies": missing_dependencies(revision, approved),
+        "revision": edit_revision(session, server),
+        "binding_revision": revision.id,
+        "pins": revision.pins,
+        "upgrade": upgrade,
+        "missing_dependencies": missing_dependencies(session, server, revision, approved),
     }
+
+
+@router.get("/{namespace}/{name}/servers/{server_id}/revisions")
+def revision_history(
+    namespace: str,
+    name: str,
+    server_id: str,
+    session: Database,
+    principal: Annotated[Principal, Depends(current_principal)],
+    offset: int = 0,
+):
+    server = policy.require_visible_server(
+        principal, repo.get_server(session, server_id)
+    )
+    key = f"{namespace}/{name}"
+    if server.runner != "publication" or server.source != key:
+        raise HTTPException(404, "Definition unavailable")
+    rows = session.exec(
+        select(
+            PublishedRevision.id,
+            PublishedRevision.title,
+            PublishedRevision.authoring["version"].as_string(),
+        )
+        .where(
+            PublishedRevision.server_id == server_id, PublishedRevision.blueprint == key
+        )
+        .order_by(PublishedRevision.expires.desc(), PublishedRevision.id)
+        .offset(max(0, offset))
+        .limit(50)
+    )
+    current = edit_revision(session, server)
+    return [
+        {
+            "revision": revision,
+            "title": title,
+            "version": version,
+            "edit_revision": current if revision == server.command else None,
+        }
+        for revision, title, version in rows
+    ]

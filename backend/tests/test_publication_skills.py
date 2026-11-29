@@ -145,11 +145,14 @@ def test_managed_definition_retains_the_attached_pack_pin(gateway, pack):
     approve_package(gateway, PACK).raise_for_status()
     receipt = commit(gateway, preview(gateway).json()).json()
     definition = f"{API}/servers/{receipt['id']}"
+    assert gateway.get(definition).json()["upgrade"] is None
     original = pack.read_bytes()
     pack.write_bytes(original + b"\n")
     approve_package(gateway, PACK).raise_for_status()
 
-    assert gateway.get(definition).json()["missing_dependencies"] == [PACK]
+    changed = gateway.get(definition).json()
+    assert changed["missing_dependencies"] == [PACK]
+    assert changed["upgrade"]["id"] == "org.mcpelevator/runbook-studio"
     blocked = gateway.post(f"/api/servers/{receipt['id']}/enable")
     assert (blocked.status_code, blocked.json()["detail"]) == (
         409,
@@ -201,6 +204,23 @@ def test_preview_names_the_effective_tool_in_the_guide(gateway, approved):
     (skill,) = preview(gateway, edit=edit_target(receipt)).json()["skills"]
     assert skill["tools"] == ["find_guides"]
     assert "Tools: find_guides" in skill["files"]["SKILL.md"]
+
+
+def test_rollback_requires_the_guides_reviewed_tool_names(gateway, approved):
+    first = commit(gateway, preview(gateway).json()).raise_for_status().json()
+    path = "/api/servers/" + first["id"]
+    gateway.patch(
+        path, json={"tool_overrides": {"search_runbooks": {"name": "find_guides"}}}
+    ).raise_for_status()
+    edit = preview(gateway, edit=edit_target(first)).raise_for_status().json()
+    second = commit(gateway, edit).raise_for_status().json()
+    restore = {**edit_target(second), "restore": first["revision"]}
+    denied = preview(gateway, edit=restore, input={})
+    assert denied.status_code == 409, denied.text
+    assert gateway.get(path).json()["command"] == second["revision"]
+    gateway.patch(path, json={"tool_overrides": {}}).raise_for_status()
+    allowed = preview(gateway, edit=restore, input={}).raise_for_status().json()
+    commit(gateway, allowed).raise_for_status()
 
 
 def test_hidden_tool_removes_dependent_guide_from_edit(gateway, approved):
@@ -305,6 +325,36 @@ async def test_revision_binds_catalog_digest_and_file_together(gateway, approved
     second = commit(gateway, pending).json()
     assert await read(second, "West") != original
     assert await read(first, "East") == original
+
+
+async def test_pack_upgrade_and_rollback_serve_the_reviewed_guide(gateway, pack):
+    approve_package(gateway, PACK).raise_for_status()
+    first = preview(gateway).json()
+    published = commit(gateway, first)
+    published.raise_for_status()
+    modify_pack(pack, lambda p: p["contributes"][0].update(instructions="New guide"))
+    approve_package(gateway, PACK).raise_for_status()
+    upgrade = preview(gateway, edit={**edit_target(published.json()), "upgrade": True}).json()
+    second = commit(gateway, upgrade).json()
+    rollback = preview(
+        gateway, edit={**edit_target(second), "restore": first["preview_id"]}, input={}
+    ).json()
+    assert rollback["pins"] == first["pins"]
+    assert rollback["pins"][PACK] != upgrade["pins"][PACK]
+    restored = commit(gateway, rollback).json()
+    definition = gateway.get(f"{API}/servers/{restored['id']}").json()
+    assert definition["pins"] == first["pins"]
+    assert len({first["preview_id"], second["revision"], restored["revision"]}) == 3
+
+    def guide(plan):
+        return next(s["files"]["SKILL.md"] for s in plan["skills"] if s["origin"] == PACK)
+
+    assert guide(rollback) == guide(first)
+    assert guide(upgrade) != guide(first)
+    for receipt, reviewed in [(restored, first), (second, upgrade)]:
+        async with reader(receipt) as client:
+            (block,) = await client.read_resource("skill://shift-checklist/SKILL.md")
+            assert block.text == guide(reviewed)
 
 
 def test_optional_pack_with_unavailable_tool_leaves_publisher_usable(gateway, pack):

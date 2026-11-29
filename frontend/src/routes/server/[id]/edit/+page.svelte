@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { errorMessage, getAuthStatus, getServer, listUsers, updateServer } from '#lib/api.js';
 	import type { ServerCreate, ServerDetail, ServerUpdate, UserInfo } from '#lib/types.js';
-	import BlueprintWizard from '#lib/components/BlueprintWizard.svelte';
+	import PublicationEditor from '#lib/components/PublicationEditor.svelte';
 	import { definition } from '#lib/publication.js';
 	import ServerForm from '#lib/components/ServerForm.svelte';
 
@@ -195,9 +195,14 @@
 				<p class="text-sm font-medium">Plugin-backed execution · {saved.id}</p>
 				{#if saved.missing_dependencies?.length}
 					<p role="status">Missing pinned dependencies: {saved.missing_dependencies.join(', ')}.
-						Restore their approved versions to preview or start this Server.</p>
+						{#if saved.upgrade}
+							Preview the approved upgrade or restore the pinned versions to start this revision.
+						{:else}
+							Restore their approved versions to preview or start this Server.
+						{/if}
+					</p>
 				{/if}
-				<BlueprintWizard blueprint={saved} initial={saved.input} edit={{ server_id: sid, revision: saved.revision }} />
+				{#key saved.revision}<PublicationEditor {saved} serverId={sid} />{/key}
 			{:catch err}
 				<p role="alert">{errorMessage(err)}</p>
 			{/await}

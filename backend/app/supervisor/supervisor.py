@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import logging
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Awaitable, Callable, NamedTuple, Optional
 
 from sqlmodel import Session
@@ -24,6 +25,7 @@ from sqlmodel import Session
 from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import Server, utcnow
+from app.plugins.publication_activation import observe_activation
 from app.registry import service as registry_service
 from app.registry import settings as runtime_settings
 from app.runners.docker import DOCKER_BIN, LABEL_KEY
@@ -218,6 +220,7 @@ class Supervisor:
         unit = ServerUnit(
             server,
             on_state_change=self.nudge,
+            on_ready=partial(observe_activation, server, ready=True) if server.runner == "publication" else None,
             release_port=self.ports.release,
         )
         sock = self.ports.allocate()
@@ -654,7 +657,11 @@ class Supervisor:
                     restart_count=getattr(unit, "restart_count", 0),
                     last_health=getattr(unit, "last_health", None),
                 )
+                if server.runner == "publication" and unit.state == "failed" and unit.config_hash == server.config_hash:
+                    await asyncio.to_thread(observe_activation, server, ready=False)
             elif start_error is not None:
+                if server.runner == "publication":
+                    await asyncio.to_thread(observe_activation, server, ready=False)
                 self._log_start_error(server_id, server.slug, start_error)
                 # _start raised before creating a unit (port exhaustion / max_running). On the
                 # restart path _stop() doesn't write runtime, so the row still carries the prior

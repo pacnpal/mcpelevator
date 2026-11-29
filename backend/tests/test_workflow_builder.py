@@ -489,6 +489,133 @@ def test_preview_discloses_resolved_formatter_graph(gateway, mount):
     ]
 
 
+def test_upgrade_editor_offers_typed_steps_for_the_approved_builder(gateway, mount):
+    install_pair(gateway, mount)
+    server = publish(gateway, node())
+    mount("workflow-builder", "python", version="2.0.0")
+    approval(gateway, "workflow-builder").raise_for_status()
+    saved = gateway.get(API + "/servers/" + server["id"]).json()
+    assert saved["version"] == "1.0.0"
+    assert saved["upgrade"].get("workflowSteps") == [
+        {"id": "org.words/format", "input": "string", "output": "string"}
+    ]
+
+
+async def test_restored_workflow_reviews_and_runs_its_original_typed_graph(
+    gateway, mount
+):
+    install_pair(gateway, mount)
+    first = publish(gateway, node(prefix="Original "))
+    edit = {"server_id": first["id"], "revision": first["command"]}
+    changed = gateway.post(
+        API + "/preview",
+        json={
+            "edit": edit,
+            "input": {"title": "Changed", "nodes": [node(prefix="Changed ")]},
+        },
+    ).json()
+    second = gateway.post(
+        API + "/commit", json={"preview_id": changed["preview_id"]}
+    ).json()
+    restore = gateway.post(
+        API + "/preview",
+        json={
+            "edit": {
+                **edit,
+                "revision": second["revision"],
+                "restore": first["command"],
+            },
+            "input": {},
+        },
+    )
+    restore.raise_for_status()
+    plan = restore.json()
+    assert plan.get("workflow") == [
+        {**node(prefix="Original "), "input": "string", "output": "string"}
+    ]
+    gateway.post(
+        API + "/commit", json={"preview_id": plan["preview_id"]}
+    ).raise_for_status()
+    async with stock_session(
+        gateway.get("/api/servers/" + first["id"]).json()
+    ) as client:
+        result = await client.call_tool("run_workflow", {"text": "fixture"})
+        assert result.content[0].text == "Original fixture"
+
+    mount("text-formatter", "python")
+    approval(gateway, "formatters").raise_for_status()
+    denied = gateway.post("/api/servers/" + first["id"] + "/enable")
+    assert denied.status_code == 409, denied.text
+    assert denied.json()["detail"] == "Missing pinned dependencies: org.words/formatters"
+
+
+def test_rollback_reports_an_unavailable_pinned_workflow_provider(gateway, mount):
+    install_pair(gateway, mount)
+    first = publish(gateway, node())
+    mount("text-formatter", "python")
+    approval(gateway, "formatters").raise_for_status()
+    edit = {"server_id": first["id"], "revision": first["command"]}
+    upgraded = gateway.post(
+        API + "/preview",
+        json={
+            "edit": {**edit, "upgrade": True},
+            "input": {"title": "Updated", "nodes": [node()]},
+        },
+    ).json()
+    second = gateway.post(
+        API + "/commit", json={"preview_id": upgraded["preview_id"]}
+    ).json()
+    restore = gateway.post(
+        API + "/preview",
+        json={
+            "edit": {
+                **edit,
+                "revision": second["revision"],
+                "restore": first["command"],
+            },
+            "input": {},
+        },
+    )
+    assert restore.status_code == 409, restore.text
+    assert (
+        gateway.get("/api/servers/" + first["id"]).json()["command"]
+        == second["revision"]
+    )
+
+
+def test_failed_upgrade_keeps_candidate_when_workflow_checkpoint_lost_approval(
+    gateway, mount, monkeypatch
+):
+    import time
+
+    from test_publication_upgrade import enabled
+
+    install_pair(gateway, mount)
+    first = publish(gateway, node())
+    edit = {"server_id": first["id"], "revision": first["command"]}
+    with enabled(gateway, edit) as (path, _):
+        mount("text-formatter", "python")
+        approval(gateway, "formatters").raise_for_status()
+        plan = gateway.post(
+            API + "/preview",
+            json={"edit": {**edit, "upgrade": True}, "input": {"title": "V2", "nodes": [node()]}},
+        )
+        plan.raise_for_status()
+
+        def unavailable_port(host, port):
+            raise OSError("port unavailable")
+
+        monkeypatch.setattr("app.supervisor.ports.listen", unavailable_port)
+        result = gateway.post(API + "/commit", json={"preview_id": plan.json()["preview_id"]})
+        result.raise_for_status()
+        deadline = time.monotonic() + 30
+        while (server := gateway.get(path).json())["state"] != "failed":
+            assert time.monotonic() < deadline, server["state"]
+            time.sleep(0.1)
+        assert "no free port" in server["last_error"]
+        assert server["command"] == result.json()["revision"]
+
+
 async def test_workflow_with_separately_approved_skill_pack(
     gateway, mount, projects, tmp_path
 ):

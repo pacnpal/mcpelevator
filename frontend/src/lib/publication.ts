@@ -11,10 +11,19 @@ export type Blueprint = {
 	inputSchema: { properties: Record<string, Simple | Collection>; required: string[] };
 };
 export type AuthoringInput = Record<string, Scalar | Row[]>;
-export type Edit = { server_id: string; revision: string };
+export type Edit = { server_id: string; revision: string; upgrade?: boolean; restore?: string };
+
+export type Definition = Blueprint & {
+	input: AuthoringInput;
+	revision: string;
+	binding_revision?: string;
+	missing_dependencies?: string[];
+	version?: string;
+	upgrade?: (Blueprint & { version: string }) | null;
+};
 
 export function definition(id: string, serverId: string) {
-	return request<Blueprint & { input: AuthoringInput; revision: string; missing_dependencies?: string[] }>(
+	return request<Definition>(
 		`/blueprints/${id.split('/').map(encodeURIComponent).join('/')}/servers/${encodeURIComponent(serverId)}`
 	);
 }
@@ -37,6 +46,9 @@ export type Plan = {
 	tools: string[];
 	resources: string[];
 	prompts: string[];
+	input?: AuthoringInput;
+	version?: string;
+	pins?: Record<string, { digest: string; grants: string[] }>;
 	workflow?: ReviewedNode[];
 	workspace?: {
 		target: { id: string; label: string; revision: string };
@@ -53,4 +65,12 @@ export function submit<T>(id: string, action: 'preview' | 'commit', body: unknow
 	return request<T>(`/blueprints/${id.split('/').map(encodeURIComponent).join('/')}/${action}`, {
 		method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
 	});
+}
+
+export type Revision = { revision: string; version: string | null; title: string };
+
+export function history(id: string, serverId: string, offset: number) {
+	return request<Revision[]>(
+		`/blueprints/${id.split('/').map(encodeURIComponent).join('/')}/servers/${encodeURIComponent(serverId)}/revisions?offset=${offset}`
+	);
 }
