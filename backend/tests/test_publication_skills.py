@@ -206,6 +206,23 @@ def test_preview_names_the_effective_tool_in_the_guide(gateway, approved):
     assert "Tools: find_guides" in skill["files"]["SKILL.md"]
 
 
+def test_rollback_requires_the_guides_reviewed_tool_names(gateway, approved):
+    first = commit(gateway, preview(gateway).json()).raise_for_status().json()
+    path = "/api/servers/" + first["id"]
+    gateway.patch(
+        path, json={"tool_overrides": {"search_runbooks": {"name": "find_guides"}}}
+    ).raise_for_status()
+    edit = preview(gateway, edit=edit_target(first)).raise_for_status().json()
+    second = commit(gateway, edit).raise_for_status().json()
+    restore = {**edit_target(second), "restore": first["revision"]}
+    denied = preview(gateway, edit=restore, input={})
+    assert denied.status_code == 409, denied.text
+    assert gateway.get(path).json()["command"] == second["revision"]
+    gateway.patch(path, json={"tool_overrides": {}}).raise_for_status()
+    allowed = preview(gateway, edit=restore, input={}).raise_for_status().json()
+    commit(gateway, allowed).raise_for_status()
+
+
 def test_hidden_tool_removes_dependent_guide_from_edit(gateway, approved):
     first = commit(gateway, preview(gateway).json()).json()
     gateway.patch(

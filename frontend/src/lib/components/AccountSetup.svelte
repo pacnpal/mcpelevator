@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AccountViewer from './AccountViewer.svelte';
 	import { onMount } from 'svelte';
 	import { request } from '#lib/api.js';
 
@@ -8,7 +9,7 @@
 	type Action = keyof typeof labels;
 	type Outcome = { state: string; remedy?: string };
 	type Info = Outcome & {
-		machine?: string; profile?: string; commands?: Partial<Record<Action, string>>; terminal?: string
+		desktop_display?: boolean; dashboard_viewer?: boolean; machine?: string; profile?: string; commands?: Partial<Record<Action, string>>; terminal?: string
 	};
 	let { serverId }: { serverId: string } = $props();
 	let info = $state<Info>();
@@ -47,9 +48,14 @@
 			<div class="mt-3 grid gap-2">
 				{#each Object.entries(info.commands) as [action, command]}
 					<div class="flex flex-wrap items-center gap-3">
-						<button type="button" aria-label={labels[action as Action]} disabled={!!busy}
-							class="rounded border border-[var(--color-line)] px-3 py-1 text-sm disabled:opacity-50"
-							onclick={() => run(action as Action)}>{labels[action as Action]}</button>
+						{#if action === 'login' && info.dashboard_viewer}
+							<AccountViewer endpoint={endpoint + '/viewer'} />
+						{/if}
+						{#if action !== 'login' || !info.dashboard_viewer || info.desktop_display}
+							<button type="button" aria-label={labels[action as Action]} disabled={!!busy}
+								class="rounded border border-[var(--color-line)] px-3 py-1 text-sm disabled:opacity-50"
+								onclick={() => run(action as Action)}>{labels[action as Action]}</button>
+						{/if}
 						<code class="break-all text-xs">{command}</code>
 					</div>
 				{/each}

@@ -220,6 +220,12 @@ def test_failed_activation_recovers_serving_revision_and_leaves_sibling_live(
         assert current["binding_revision"] == first["revision"]
         fresh = {**first, "revision": current["revision"], "upgrade": True}
         assert preview(gateway, edit=fresh).status_code == 200
+        gateway.post(east + "/disable").raise_for_status()
+        wait_state(gateway, east, first["revision"], state="stopped")
+        restarted = gateway.post(east + "/enable")
+        assert restarted.status_code == 200, restarted.text
+        assert current["missing_dependencies"] == []
+        wait_state(gateway, east, first["revision"])
 
 
 def test_owner_can_find_revisions_for_only_their_server(gateway, approved, owners):

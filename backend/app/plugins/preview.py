@@ -116,6 +116,7 @@ async def preview(
             if body.edit.upgrade or body.target is not None or body.input:
                 raise HTTPException(422, "Restore uses the saved definition")
             publication.require_restore_grants(old, installed, approved)
+            publication.require_restore_tool_bindings(old.plan, server)
             publication.require_target(session, principal, old.target)
             graph = publication.Publication.model_validate(
                 old.plan["publication"]

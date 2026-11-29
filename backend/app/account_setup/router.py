@@ -1,8 +1,11 @@
 """Owner-facing guided setup on the machine serving a local Server."""
 
 import json
+import os
 import shlex
+import shutil
 import socket
+from contextlib import contextmanager
 from typing import Annotated, Literal
 
 from app.api.server_access import visible_server
@@ -92,6 +95,10 @@ def describe(session: Db, server: Owned):
             "profile": profile_for(server),
             "storage": p.storage,
             "login_method": p.login_method,
+            "desktop_display": bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+            "dashboard_viewer": p.login_method == "browser" and all(
+                shutil.which(tool) for tool in ("Xvfb", "import", "xdotool", "chromium")
+            ),
             "commands": commands,
             "remedy": MEMORY_HANDOFF["remedy"] if p.storage == "memory" else None,
         }
@@ -115,7 +122,8 @@ def required_provider(session, server):
 _active_profiles: set[str] = set()
 
 
-async def exclusive_server(server: Owned):
+@contextmanager
+def reserve_profile(server):
     profile = profile_for(server)
     if profile in _active_profiles:
         raise HTTPException(
@@ -126,6 +134,11 @@ async def exclusive_server(server: Owned):
         yield server
     finally:
         _active_profiles.discard(profile)
+
+
+async def exclusive_server(server: Owned):
+    with reserve_profile(server):
+        yield server
 
 
 Exclusive = Annotated[Server, Depends(exclusive_server)]

@@ -50,6 +50,10 @@ export type Plan = {
 	version?: string;
 	pins?: Record<string, { digest: string; grants: string[] }>;
 	workflow?: ReviewedNode[];
+	workspace?: {
+		target: { id: string; label: string; revision: string };
+		execution: { location: string; native_target: string };
+	};
 	execution?: 'detached' | 'plugin-backed';
 	detached?: { runner: string; command: string; args?: string[]; required_env: string[] };
 };

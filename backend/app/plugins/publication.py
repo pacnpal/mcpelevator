@@ -2,7 +2,7 @@
 
 import secrets
 import time
-from typing import Annotated
+from typing import Annotated, Literal
 
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
@@ -33,10 +33,26 @@ ResourceUri = Annotated[
 Content = Annotated[str, Limit(min_length=1, max_length=131072)]
 
 
+class PublishedArtifact(WireModel):
+    title: str = Limit(min_length=1, max_length=200)
+    citation: str = Limit(min_length=1, max_length=1024)
+    kind: Literal["source", "preview", "export"]
+
+
+class WorkspaceTarget(WireModel):
+    id: str = Limit(min_length=1, max_length=200)
+    label: str = Limit(min_length=1, max_length=200)
+    revision: str | None = Limit(default=None, min_length=1, max_length=128)
+
+
 class Publication(WireModel):
     workflow: Graph | None = None
     pages: dict[ResourceUri, Content] = Limit(max_length=128)
     messages: dict[ComponentName, Content] = Limit(max_length=128)
+    artifacts: dict[ResourceUri, PublishedArtifact] = Limit(
+        default_factory=dict, max_length=128
+    )
+    workspace: WorkspaceTarget | None = None
 
 
 class PublishedRevision(SQLModel, table=True):
@@ -60,11 +76,15 @@ class ReadyPublication(SQLModel, table=True):
     recovery_generation: int = 0
 
 
+def recovery_generation(session, server):
+    ready = session.get(ReadyPublication, server.id)
+    return ready.recovery_generation if ready and ready.revision == server.command else 0
+
+
 def edit_revision(session, server):
     # Returning to the exact last-ready binding must still invalidate open editors.
-    ready = session.get(ReadyPublication, server.id)
-    if ready and ready.revision == server.command and ready.recovery_generation:
-        return f"{server.command}.{ready.recovery_generation}"
+    if generation := recovery_generation(session, server):
+        return f"{server.command}.{generation}"
     return server.command
 
 
@@ -74,6 +94,12 @@ def now():
 
 def caller_key(principal):
     return principal.user_id or ("admin:" + principal.name)
+
+
+def require_restore_tool_bindings(plan, server):
+    for skill in plan.get("skills", []):
+        if effective_tools(skill["bindings"], server) != skill["bindings"]:
+            raise HTTPException(409, f"Reviewed tool names changed for skill: {skill['name']}")
 
 
 def save_preview(session, principal, key, pins, plan, edit, target, authoring):
@@ -127,6 +153,14 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     }
     if plan.get("detached") is not None:
         return {**receipt, "execution": "detached"}
+    if workspace := (plan.get("publication") or {}).get("workspace"):
+        receipt["workspace"] = {
+            "target": {
+                **workspace,
+                "revision": workspace.get("revision") or "unknown",
+            },
+            "execution": {"location": "gateway", "native_target": "unknown"},
+        }
     return {
         **receipt,
         "execution": "plugin-backed",
@@ -253,6 +287,8 @@ def commit_preview(key, preview_id, session, principal):
             )
             if server.owner_generation != edit["generation"]:
                 raise HTTPException(409, "Server ownership changed")
+            if edit.get("restore"):
+                require_restore_tool_bindings(revision.plan, server)
             if (
                 "skill_tools" in edit
                 and effective_tools(edit["skill_tools"], server) != edit["skill_tools"]
@@ -301,10 +337,9 @@ def server_revision(session, server):
     return revision
 
 
-def missing_dependencies(revision, approved):
-    if (
-        (revision.edit or {}).get("restore")
-        and revision.plan["publication"].get("workflow") is None
+def missing_dependencies(session, server, revision, approved):
+    if revision.plan["publication"].get("workflow") is None and (
+        (revision.edit or {}).get("restore") or recovery_generation(session, server)
     ):
         return missing_restore_grants(revision, approved)
     return unavailable_pins(revision.pins, approved)
@@ -316,7 +351,7 @@ def require_dependencies(session, server):
     revision = server_revision(session, server)
     if revision is None:
         raise HTTPException(409, "Published runtime revision is unavailable")
-    missing = missing_dependencies(revision, approved_packages(session))
+    missing = missing_dependencies(session, server, revision, approved_packages(session))
     if missing:
         raise HTTPException(409, "Missing pinned dependencies: " + ", ".join(missing))
 
@@ -365,7 +400,7 @@ def definition(
         "binding_revision": revision.id,
         "pins": revision.pins,
         "upgrade": upgrade,
-        "missing_dependencies": missing_dependencies(revision, approved),
+        "missing_dependencies": missing_dependencies(session, server, revision, approved),
     }
 
 
