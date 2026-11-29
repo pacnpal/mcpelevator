@@ -1,8 +1,11 @@
 """Owner-facing guided setup on the machine serving a local Server."""
 
 import json
+import os
 import shlex
+import shutil
 import socket
+from contextlib import contextmanager
 from typing import Annotated, Literal
 
 from app.api.server_access import visible_server
@@ -18,7 +21,7 @@ from pydantic import BaseModel
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
-from .lifecycle import run_login, setup_action
+from .lifecycle import check_transfer, run_login, setup_action
 from .providers import approved_provider
 from .runtime import Desktop, profile_env, profile_for
 
@@ -108,6 +111,10 @@ def describe(session: Db, server: Annotated[Server, Depends(visible_setup_server
             "profile": profile_for(server),
             "storage": p.storage,
             "login_method": p.login_method,
+            "desktop_display": bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+            "dashboard_viewer": p.login_method == "browser" and all(
+                shutil.which(tool) for tool in ("Xvfb", "import", "xdotool", "chromium")
+            ),
             "commands": commands,
             "remedy": MEMORY_HANDOFF["remedy"] if p.storage == "memory" else None,
         }
@@ -131,19 +138,26 @@ def required_provider(session, server):
 _active_profiles: set[str] = set()
 
 
-async def exclusive_server(server: Owned, session: Db, principal: Caller):
-    server = current_owner(session, principal, server.id)
+@contextmanager
+def reserve_profile(server):
+    check_transfer(server.id)
     profile = profile_for(server)
     if profile in _active_profiles:
         raise HTTPException(
             409, "Another setup action is in progress for this profile."
         )
-    async with setup_action(server.id):
-        _active_profiles.add(profile)
-        try:
+    _active_profiles.add(profile)
+    try:
+        yield
+    finally:
+        _active_profiles.discard(profile)
+
+
+async def exclusive_server(server: Owned, session: Db, principal: Caller):
+    server = current_owner(session, principal, server.id)
+    with reserve_profile(server):
+        async with setup_action(server.id):
             yield server
-        finally:
-            _active_profiles.discard(profile)
 
 
 Exclusive = Annotated[Server, Depends(exclusive_server)]

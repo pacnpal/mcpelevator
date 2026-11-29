@@ -57,10 +57,45 @@ export interface PreviewPlan {
     workflow?: WorkflowNode[];
     pages: Record<string, string>;
     messages: Record<string, string>;
+    /** Optional titles and citations for published page URIs. */
+    artifacts?: Record<string, {
+      title: string;
+      citation: string;
+      kind: 'source' | 'preview' | 'export';
+    }>;
+    /** The provider's selected object. Omit the revision when it cannot be observed. */
+    workspace?: { id: string; label: string; revision?: string };
   };
 }
 
 export type ReadService = (grant: 'server.name') => Promise<string>;
+
+/** The host supplies a directory scoped to the blueprint, Server and ownership generation. */
+export interface InspectCell {
+  workspace: string;
+  target: { document: string; execution_target: string; cell: string };
+}
+
+export type CellInspection =
+  | { status: 'unavailable' }
+  | { before: string; precondition: 'atomic' | 'unsupported'; expected_revision?: string | null };
+
+export interface LookupCellChange {
+  workspace: string;
+  operation_id: string;
+}
+
+export interface ApplyCell extends InspectCell {
+  operation_id: string;
+  before: string;
+  replacement: string;
+  precondition: 'atomic';
+  expected_revision: string;
+}
+
+export type CellEditResult =
+  | { status: 'conflict' }
+  | { status: 'applied'; revision?: string; undo_receipt?: string };
 
 export interface SetupProvider {
   point: 'server.setup@1';
@@ -80,4 +115,16 @@ export interface SetupProvider {
   terminal?: string[];
   vault_env?: string;
   login_method: 'browser' | 'device-code';
+}
+
+/** A skill contribution in an operator-mounted manifest. pack-skills supplies instructions. */
+export interface SkillPackContribution {
+  point: 'skill.pack@1';
+  id: string;
+  target: string;
+  description: string;
+  instructions?: string;
+  prompt?: string;
+  tools?: string[];
+  files?: Record<string, string>;
 }

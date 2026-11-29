@@ -40,4 +40,36 @@ if [ -n "${MCPE_APT_PACKAGES:-}" ]; then
     fi
 fi
 
+# A standard container has no login session to unlock Secret Service. Share one
+# Unix session bus with setup and serving processes; keep the keyring on /data.
+start_account_vault() (
+    set -e
+    umask 077
+    vault=${MCPE_DATA_DIR:-/data}/account-vault
+    mkdir -p "$vault"
+    if [ ! -f "$vault/unlock" ]; then
+        fresh=$(mktemp "$vault/.unlock.XXXXXX")
+        trap 'rm -f "$fresh"' EXIT
+        openssl rand -hex 32 > "$fresh"
+        # Publish only a complete key, including when containers start together.
+        ln "$fresh" "$vault/unlock" || test -f "$vault/unlock"
+    fi
+    runtime=$(mktemp -d "${TMPDIR:-/tmp}/mcpe-vault.XXXXXX")
+    # Keep control-plane credentials out of these long-lived processes.
+    bus=$(env -i PATH="$PATH" HOME="$vault" XDG_DATA_HOME="$vault" XDG_RUNTIME_DIR="$runtime" \
+        dbus-daemon --session --fork --print-address=1 --address="unix:path=$runtime/bus")
+    env -i PATH="$PATH" HOME="$vault" XDG_DATA_HOME="$vault" XDG_RUNTIME_DIR="$runtime" \
+        DBUS_SESSION_BUS_ADDRESS="$bus" gnome-keyring-daemon --daemonize --unlock --components=secrets \
+        < "$vault/unlock" > /dev/null
+    printf '%s' "$bus"
+)
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    account_bus=$(start_account_vault)
+    if [ -n "$account_bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="$account_bus"
+    else
+        echo "[mcpelevator] Account vault unavailable. Check access to the data directory." >&2
+    fi
+fi
+
 exec "$@"

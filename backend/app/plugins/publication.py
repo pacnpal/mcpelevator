@@ -2,13 +2,14 @@
 
 import secrets
 import time
-from typing import Annotated
+from typing import Annotated, Literal
 
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
-from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins import detached
+from app.plugins.blueprints import WireModel, approved_packages, catalog
+from app.plugins.publication_skills import effective_tools, skill_changes
 from app.plugins.workflow import Graph, editor_metadata
 from app.registry import service
 from app.util import new_id
@@ -31,10 +32,26 @@ ResourceUri = Annotated[
 Content = Annotated[str, Limit(min_length=1, max_length=131072)]
 
 
+class PublishedArtifact(WireModel):
+    title: str = Limit(min_length=1, max_length=200)
+    citation: str = Limit(min_length=1, max_length=1024)
+    kind: Literal["source", "preview", "export"]
+
+
+class WorkspaceTarget(WireModel):
+    id: str = Limit(min_length=1, max_length=200)
+    label: str = Limit(min_length=1, max_length=200)
+    revision: str | None = Limit(default=None, min_length=1, max_length=128)
+
+
 class Publication(WireModel):
     workflow: Graph | None = None
     pages: dict[ResourceUri, Content] = Limit(max_length=128)
     messages: dict[ComponentName, Content] = Limit(max_length=128)
+    artifacts: dict[ResourceUri, PublishedArtifact] = Limit(
+        default_factory=dict, max_length=128
+    )
+    workspace: WorkspaceTarget | None = None
 
 
 class PublishedRevision(SQLModel, table=True):
@@ -75,26 +92,51 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     ).all()
     if len(pending) >= 64:
         raise HTTPException(429, "Too many pending previews")
+    server = repo.get_server(session, edit["server_id"]) if edit else None
+    skills = plan.get("skills", [])
+    previous = session.get(PublishedRevision, edit["revision"]) if edit else None
+    old_skills = previous.plan.get("skills", []) if previous else []
+    changes = skill_changes(
+        skills, old_skills, approved_packages(session) if old_skills else {}
+    )
+    if edit and changes:
+        edit["skill_tools"] = effective_tools(plan["tools"], server)
     revision = PublishedRevision(
         id=secrets.token_urlsafe(18),
         blueprint=key,
         principal=caller,
         pins=pins,
         expires=now() + 600,
-        title=plan.title,
-        plan=plan.model_dump(),
+        title=plan["title"],
+        plan=plan,
         authoring=authoring,
         edit=edit,
         target=target,
     )
     session.add(revision)
     session.commit()
-    return {
-        **plan.model_dump(exclude={"publication"}, exclude_none=True),
-        "execution": "detached" if plan.detached is not None else "plugin-backed",
+    receipt = {
+        **{
+            k: v
+            for k, v in plan.items()
+            if k not in {"publication", "skills"} and v is not None
+        },
+        **({"skills": changes} if "skills" in plan else {}),
+        "execution": "detached"
+        if plan.get("detached") is not None
+        else "plugin-backed",
         "preview_id": revision.id,
         "expires_at": revision.expires,
     }
+    if workspace := (plan.get("publication") or {}).get("workspace"):
+        receipt["workspace"] = {
+            "target": {
+                **workspace,
+                "revision": workspace.get("revision") or "unknown",
+            },
+            "execution": {"location": "gateway", "native_target": "unknown"},
+        }
+    return receipt
 
 
 def editable_server(session, principal, key, server_id, expected):
@@ -138,7 +180,10 @@ def commit(
             raise HTTPException(410, "Preview expired")
         approved = approved_packages(session)
         current = catalog(session, approved).get(revision.blueprint)
-        if current is None or package_pins(current[0], approved) != revision.pins:
+        if current is None or any(
+            key not in approved or approved[key].pin != pin
+            for key, pin in revision.pins.items()
+        ):
             raise HTTPException(409, "Blueprint approval changed")
         if revision.target:
             target = revision.target
@@ -161,6 +206,11 @@ def commit(
             )
             if server.owner_generation != edit["generation"]:
                 raise HTTPException(409, "Server ownership changed")
+            if (
+                "skill_tools" in edit
+                and effective_tools(edit["skill_tools"], server) != edit["skill_tools"]
+            ):
+                raise HTTPException(409, "Reviewed tool names changed")
             revision.server_id = server.id
             server.command = revision.id
             server.name = revision.title

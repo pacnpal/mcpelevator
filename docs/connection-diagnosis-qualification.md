@@ -25,12 +25,42 @@ The command starts a disposable gateway and synthetic peers on loopback, uses a 
 
 Pin the referee source at [modelcontextprotocol/conformance@96a6f947](https://github.com/modelcontextprotocol/conformance/tree/96a6f9478b7f2e125cf0360a213383cf57533893). Its frozen YAML files are the source of truth for the required scenario IDs by role. The `2025-11-25` file reconstructs the set using the later alpha.10 referee. The installed MCP SDK also recognizes earlier handshake revisions. This qualification independently asserts `2025-11-25`; the pinned referee has no frozen sets for `2024-11-05`, `2025-03-26`, or `2025-06-18`, whose exact wire behavior is unmeasured here. [2026-07-28 requirements](https://github.com/modelcontextprotocol/conformance/blob/96a6f9478b7f2e125cf0360a213383cf57533893/requirements/2026-07-28.yaml), [2025-11-25 requirements](https://github.com/modelcontextprotocol/conformance/blob/96a6f9478b7f2e125cf0360a213383cf57533893/requirements/2025-11-25.yaml)
 
-| Referee role | Surface to qualify | Focused diagnostic scenario IDs |
-| --- | --- | --- |
-| Server, including OAuth resource-server behavior | Direct and grouped Streamable HTTP endpoints | Modern `server-stateless`; handshake `server-initialize`; both `tools-list`, `tools-call-simple-text`, `dns-rebinding-protection`. |
-| Client, including OAuth client behavior | Gateway bridge talking to the referee's upstream through the remote runner | Modern `request-metadata`; handshake `initialize`; both `tools_call`, `auth/metadata-default`, `auth/scope-from-www-authenticate`, and `auth/resource-mismatch`. The client leg needs an adapter that points a disposable remote Server at the referee and drives it via the gateway. |
+The pinned CI job runs the ordinary selection below. To reproduce, point `MCP_REFEREE` at a checkout of the pinned commit with `dist/index.js` built from its lockfile. Run from the repository root.
 
-The baseline below exercises the core discovery and tool-call paths with an installed SDK. The official referee and its client adapter were unavailable for this run. The baseline included zero official scenarios. Scenarios marked `not_scored` in the pinned files remain optional or unscored. Extension and authorization-server evidence remain outside this qualification.
+```sh
+backend/.venv/bin/python scripts/qualify-mcp-referee.py --plan
+backend/.venv/bin/python scripts/qualify-mcp-referee.py --run
+```
+
+The plan lists **every required ID** for each role and revision, including the unselected IDs. It separately emits the referee's unscored IDs and their reasons. A server case runs against both the direct and group endpoint. A client case starts a remote Server pointed at the referee and exercises it through the gateway. A passing verdict requires a successful referee exit and the scenario's own success check. For a tool call the adapter verifies the answer, and the referee must observe the sum 5 and validate the wire schema.
+
+| Revision | Gateway role | Required IDs | Selected IDs and historical result | Required IDs outside selection |
+| --- | --- | ---: | --- | ---: |
+| 2025-11-25 | Server | 30 | `server-initialize`, `tools-list` passed direct and grouped | 28 |
+| 2025-11-25 | Client | 18 | `initialize`, `tools_call` passed through the remote bridge | 16 |
+| 2026-07-28 | Server | 37 | `tools-list` passed direct and grouped | 36 |
+| 2026-07-28 | Client | 32 | `tools_call` failed readiness on the original gateway, then passed on integrated #411 | 31 |
+
+On 2026-11-29 the repeated selection passed **9/9 route runs in one invocation** on this fixture over gateway base `eac963c9`. All nine referee processes exited 0. Eight of the original nine route runs passed on `a1b593cc`. Each row counts distinct requirement IDs, irrespective of the number of routes. The earlier runner baseline below used an SDK and contributes zero official scenarios.
+
+#### Applicability of the remaining requirements
+
+“Both” means each pinned revision lists the ID in that role. Prefixes denote the matching entries in the emitted plan. Conditional rows need a peer and caller advertising the relevant capability. They remain untested for gateway deployments that support it.
+
+| Role and required IDs | Revision | Applicability and disposition |
+| --- | --- | --- |
+| Server · `ping`, `logging-set-level` | 2025 | Handshake connection or logging capability. Untested. |
+| Server · `server-stateless`, `caching` | 2026 | Modern discovery/HTTP semantics. Untested by these official cases. |
+| Server · `completion-complete`, `server-sse-multiple-streams`, `dns-rebinding-protection` | Both | Completion-capable peer, transport and gateway Host boundary respectively. Untested by the referee selection. |
+| Server · `tools-call-*` | Both, as listed per revision | Tool execution and content types apply to the serving routes. Logging, progress, sampling and elicitation depend on the negotiated peer capabilities. Only listing ran on this leg. |
+| Server · `resources-*`, `prompts-*` | Both, as listed per revision | Applicable to a Server exposing resources, templates, subscriptions or prompts. The selected stdio fixture exposes a single tool. |
+| Server · `elicitation-sep1034-defaults`, `elicitation-sep1330-enums` | 2025 | Requires a downstream client and an upstream tool using elicitation. Untested. |
+| Server · `sep-2164-resource-not-found`, `input-required-result-*` | 2026 | Resource-capable peer or modern multi-round exchange. Untested. |
+| Client · `elicitation-sep1034-client-defaults`, `sse-retry` | 2025 | Upstream elicitation and reconnection. Untested. |
+| Client · all required `auth/*` | Both, as listed per revision | Applies to OAuth-enabled remote Servers for the corresponding registration, credential and provider configuration. Inapplicable to the anonymous peer in this selection. Gateway OAuth conformance remains untested. |
+| Client · `request-metadata`, `sep-2322-client-request-state`, `http-*-headers`, `json-schema-ref-no-deref` | 2026 | Applies to modern upstream requests, negotiated state, headers and schema processing. Untested. |
+
+The referee lists 10 unscored entries in 2025 and 20 in 2026. Its `extension` entries are optional. Its pending and added-after-release entries remain unscored. The selection skips all three categories. Authorization-server scenarios are inapplicable to the gateway's resource-server and upstream-client roles. Ordinary checks still available for separate host qualification include handshake server `ping` on each route and a direct `tools-call-simple-text` with the referee's expected fixture tool. Full revision-wide conformance remains open.
 
 ### Modern remote tool call (#405)
 
@@ -66,3 +96,36 @@ The run verified **7/7 cold direct calls** (median **1,888.1 ms**) and **21/21 w
 **15/15** timed diagnoses had an actionable remedy (median **6.9 ms**). All **8/8** immediate post-remedy checks passed with verified discovery and a tool result. There were **0** missing timings among attempted samples and **1** expected unknown observation, the gateway's anonymous probe of a bearer-protected group. An independent SDK call with the scoped group token returned the expected tool result.
 
 Docker skipped in this combined run because no local image was supplied. The baseline skipped the official referee. Off-device ingress, interactive vendor clients, real OAuth accounts, and human diagnosis times remain pending. Focused repository tests cover stale/idle dispatch, group timeout, malformed/unsupported protocol, wrong scope/audience, wake authority, control MCP log ownership, and rendered export and credential labels. Those tests use controlled fixtures and are excluded from the timing counts.
+
+### Remote outage and retention during serving
+
+`backend/.venv/bin/python scripts/qualify-connection-diagnosis.py --offline-remote` starts an independent Streamable HTTP listener, verifies a direct SDK call, and closes the listener while the bridge stays running. On 2026-11-29, the gateway reported `protocol_failed` on `/s/offline-remote/mcp` and advised inspecting the activation log and upstream endpoint. Restoring the peer at its configured URL yielded `tools_listed` and the SDK received `pong` on the same route. The diagnosis identifies the failed stage. The fixture independently establishes the cause.
+
+From `backend/`, run `PYTHONPATH=.:tests .venv/bin/python ../scripts/bench-direct-outcomes.py --retention`. The Usage API initially showed one confirmed call. After the first SSE body reached the ASGI send boundary, an operator read triggered a sweep eight fixture days later. With the clock returned to its original time the API showed zero hours, proving deletion beyond simple read-window filtering. The peer released the final chunk and Usage then showed one newly confirmed call.
+
+### Paired observer measurements
+
+From `backend/`, run each mode in a fresh process. Add `--pressure` to repeat the 300-call held-export burst. For the separate managed activation check, use the same interpreter to run `../scripts/qualify-connection-diagnosis.py --activation-observer off` and then `on`.
+
+```sh
+for mode in off on on off off on; do
+  PYTHONPATH=.:tests .venv/bin/python ../scripts/bench-direct-outcomes.py --observer "$mode"
+done
+```
+
+Each process warms ten list/call pairs, flushes, then measures 100 empty `tools/list` replies and 100 two-chunk successful tool calls. The off fixture bypasses creation of a direct observation. Both modes retain ordinary proxy and Usage accounting. Discovery and end-to-end clocks enclose the ASGI request. First body is the first nonempty ASGI send. Only the call loop runs with Python allocation tracing. The peak includes the test client and gateway in one process. Process RSS, socket transit and independent upstream execution time are unmeasured.
+
+| Pair, off → on | Discovery p95 ms | First body p95 ms | End-to-end p95 ms | Peak traced KiB | On-mode dropped / served |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2.560 → 1.734 | 3.573 → 3.190 | 4.711 → 4.128 | 415.3 → 440.1 | 0/100 |
+| 2 (on ran first) | 2.480 → 2.143 | 4.573 → 3.625 | 6.125 → 4.561 | 415.4 → 438.6 | 0/100 |
+| 3 | 2.591 → 4.033 | 4.856 → 6.147 | 6.853 → 8.390 | 416.6 → 438.8 | 0/100 |
+| Held-export burst | 1.983 → 3.891 | 4.604 → 4.924 | 5.874 → 6.925 | 483.2 → 559.5 | 44/300 |
+
+Measured on macOS arm64 with Python 3.15.2 on the #335 fixture over base `eac963c9`. Every response delivered the expected bytes in both modes. The observer confirmed 300/300 steady calls. With periodic export held, it confirmed 256/300 and reported the other 44 as dropped. Off-mode has no outcome denominator. The earlier single-run benchmark remains in ADR 0005.
+
+The managed command fixture measures elapsed time from the enable request to the first public Server read reporting `running`, polled every 100 ms. Each of the three Servers starts disabled with a fresh bridge. The subsequent SDK discovery and verified `pong` are outside that interval. Off-mode measured 1,528.8, 1,497.6 and 1,711.1 ms (median 1,528.8). On-mode measured 908.8, 1,371.2 and 1,121.3 ms (median 1,121.3). All six calls returned `pong`. This measures operator-observed cold readiness, including reconciliation and polling. A request held during wake can see a different wait.
+
+**Proposed budget for owner review.** On this fixture, require all expected bytes in every run, zero steady observation loss, and complete accounting under pressure (up to 44 drops per 300 calls with export held). Across the three steady pairs, the largest added p95 was 1.54 ms and the largest added traced peak was 24.8 KiB. Allow at most +2 ms for each steady p95 and +32 KiB traced peak per pair. Allow +96 KiB traced peak under held-export pressure (observed +76.3 KiB). For cold readiness allow +500 ms in the three-activation median, rounded up from the 462.4 ms within-mode spread. These thresholds apply to repeated paired measurements on comparable hardware. Owner acceptance is pending.
+
+Personal account behavior has separate evidence gates. The anonymous loopback peer exercises transport recovery. Desktop and standard-image headless sign-in belong to #373. Two-owner direct/group reads, logout and transfer belong to #374.

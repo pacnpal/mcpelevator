@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 1,
+  "hostApi": "^1.0.0",
+  "id": "org.mcpelevator",
+  "name": "research-shelf",
+  "version": "1.0.0",
+  "requires": {},
+  "requests": ["server.publish"],
+  "contributes": [{
+    "id": "research-shelf",
+    "point": "server.blueprint@1",
+    "inputSchema": {
+      "type": "object",
+      "properties": {"collection": {"type": "string"}},
+      "required": ["collection"]
+    }
+  }]
+}

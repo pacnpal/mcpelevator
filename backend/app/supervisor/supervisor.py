@@ -108,6 +108,7 @@ class Supervisor:
         # Fired after each reconcile pass so a dependent (the group hub) can
         # converge on the new topology. The supervisor stays group-unaware.
         self.on_converged: Optional[Callable[[], Awaitable[None]]] = None
+        self.cancel_account_viewer: Optional[Callable[[str], Awaitable[bool]]] = None
         # The last start refusal logged per server (forbidden docker, max_running, no
         # free port). Reconcile re-derives these every pass; logging each once until it
         # changes or clears keeps the log readable.
@@ -347,6 +348,9 @@ class Supervisor:
         async with self._lock_unit(server_id):
             if authorized is not None:
                 authorized()
+            if self.cancel_account_viewer and await self.cancel_account_viewer(server_id):
+                if authorized is not None:
+                    authorized()
             await self._stop(server_id)
             if authorized is not None:
                 authorized()

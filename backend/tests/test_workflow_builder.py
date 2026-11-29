@@ -487,3 +487,39 @@ def test_preview_discloses_resolved_formatter_graph(gateway, mount):
             "output": "string",
         },
     ]
+
+
+async def test_workflow_with_separately_approved_skill_pack(
+    gateway, mount, projects, tmp_path
+):
+    install_pair(gateway, mount)
+    example = SDK / "examples/shift-checklist"
+    manifest = json.loads((example / "manifest.json").read_text())
+    manifest["requires"] = {"org.flows/workflow-builder": "1.0.0"}
+    manifest["contributes"][0].update(
+        target="org.flows/workflow-builder", tools=["run_workflow"]
+    )
+    source = tmp_path / "checklist.json"
+    source.write_text(json.dumps(manifest))
+    path = tmp_path / "plugins/org.shift/checklist.json"
+    path.parent.mkdir()
+    path.write_bytes(
+        subprocess.check_output(
+            [
+                projects / "typescript/node_modules/.bin/mcpe-recipe",
+                "pack-skills",
+                source,
+                example / "guide.md",
+            ]
+        )
+    )
+    approval(gateway, "checklist").raise_for_status()
+
+    async with stock_session(publish(gateway, node())) as client:
+        guide = await client.read_resource("skill://shift-checklist/SKILL.md")
+        assert "run_workflow" in guide.contents[0].text
+        result = await client.call_tool("run_workflow", {"text": "  sample  "})
+        assert result.content[0].text == "Reviewed sample"
+        gateway.delete(PLUGINS + "/org.shift/checklist/approval").raise_for_status()
+        result = await client.call_tool("run_workflow", {"text": "  next  "})
+        assert result.content[0].text == "Reviewed next"

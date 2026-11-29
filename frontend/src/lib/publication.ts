@@ -19,14 +19,29 @@ export function definition(id: string, serverId: string) {
 	);
 }
 
+export type SkillChange = {
+	name: string;
+	origin: string;
+	grants: string[];
+	tools: string[];
+	change: 'added' | 'modified' | 'removed' | 'unchanged';
+	files: Record<string, string>;
+	previous_files: Record<string, string>;
+};
+
 type ReviewedNode = WorkflowStep & { source: string; step: string; prefix: string };
 export type Plan = {
-	workflow?: ReviewedNode[];
+	skills?: SkillChange[];
 	preview_id?: string;
 	title: string;
 	tools: string[];
 	resources: string[];
 	prompts: string[];
+	workflow?: ReviewedNode[];
+	workspace?: {
+		target: { id: string; label: string; revision: string };
+		execution: { location: string; native_target: string };
+	};
 	execution?: 'detached' | 'plugin-backed';
 	detached?: { runner: string; command: string; args?: string[]; required_env: string[] };
 };

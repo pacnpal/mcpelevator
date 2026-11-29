@@ -58,6 +58,7 @@ class PreviewPlan(WireModel):
         if (
             self.resources != list(self.publication.pages)
             or self.prompts != list(self.publication.messages)
+            or not self.publication.artifacts.keys() <= self.publication.pages.keys()
             or len(self.tools) > 1
             or any(
                 not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", name)
@@ -68,10 +69,12 @@ class PreviewPlan(WireModel):
         return self
 
 
-async def send(proc, frame):
+async def send(proc, frame, *, before_write=None):
     data = json.dumps({"jsonrpc": "2.0", **frame}, allow_nan=False).encode() + b"\n"
     if len(data) > FRAME:
         raise HTTPException(413, "Preview frame too large")
+    if before_write is not None:
+        before_write()
     proc.stdin.write(data)
     await proc.stdin.drain()
 
@@ -123,7 +126,36 @@ async def dispatch(
     validate=PreviewPlan.model_validate,
     method="dispatch",
 ):
-    with capacity(blueprint), TemporaryDirectory() as directory:
+    params = (
+        {"step": blueprint, "input": inputs}
+        if method == "workflow.invoke"
+        else {"blueprint": blueprint, "input": inputs, "handles": handles}
+    )
+    with capacity(blueprint):
+        return await invoke(
+            worker,
+            method,
+            params,
+            validate,
+            request_id="preview",
+            read_handle=read_handle,
+            fields=fields,
+        )
+
+
+async def invoke(
+    worker,
+    method,
+    params,
+    validate,
+    *,
+    request_id,
+    before_write=None,
+    read_handle=None,
+    fields=(),
+):
+    """Run one request in the worker slot the caller has reserved."""
+    with TemporaryDirectory() as directory:
         if worker.runtime == "python":
             command = [sys.executable, "-I", "-u", "-c"]
         else:
@@ -155,25 +187,18 @@ async def dispatch(
                 )
                 if await reply(proc, "init") != {"version": VERSION}:
                     raise ValueError("Unsupported worker version")
-            pending = "preview"
+            pending = request_id
             async with asyncio.timeout(15):
                 await send(
                     proc,
                     {
-                        "id": "preview",
+                        "id": request_id,
                         "method": method,
-                        "params": (
-                            {"step": blueprint, "input": inputs}
-                            if method == "workflow.invoke"
-                            else {
-                                "blueprint": blueprint,
-                                "input": inputs,
-                                "handles": handles,
-                            }
-                        ),
+                        "params": params,
                     },
+                    before_write=before_write,
                 )
-                plan = validate(await reply(proc, "preview", read_handle, fields))
+                plan = validate(await reply(proc, request_id, read_handle, fields))
                 pending = None
             return plan
         except TimeoutError:

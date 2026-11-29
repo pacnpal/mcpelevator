@@ -664,7 +664,7 @@ def test_historical_null_owner_token_cannot_open_a_personal_server(client, deskt
 
 @pytest.mark.parametrize("desktop", ["unowned"], indirect=True)
 def test_unowned_setup_requires_assignment_before_provisioning(client, desktop):
-    for action in ("build", "login", "start"):
+    for action in ("build", "login", "start", "viewer"):
         response = client.post(f"{desktop}/{action}")
         assert response.status_code == 409
         assert "named owner" in response.json()["detail"]

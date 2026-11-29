@@ -10,6 +10,14 @@ On a default local installation, open Settings, generate an admin control token,
 
 The Python SDK exports the manifest type as `mcpe_recipe.setup.SetupProvider`. The TypeScript package exports `SetupProvider`. The host runs the listed argument vectors in the Server checkout. Structured verification returns boolean `authenticated` and `validated` fields. Mark providers whose credentials expire with their process as `storage: "memory"`; sign-in for those providers must happen in the serving process.
 
+### Standard Docker and Unraid image
+
+After building the approved Server, choose **Sign in here** on Server detail. Click in the displayed browser and type your credentials. Reopen the same Server within ten minutes to reconnect. **Cancel sign-in** closes the browser. After sign-in, choose **Verify account** and **Start Server**.
+
+The bundled Chromium uses a temporary display accessible through the authenticated dashboard. Only the dashboard port needs publishing. The viewer accepts clicks and individual keys and keeps no recording. The image's Chromium policy blocks file selection, downloads, clipboard APIs and screen sharing.
+
+The container starts a private Secret Service session for setup and serving processes when no session bus is supplied. Keep the data volume private. Its `account-vault/` directory contains the encrypted keyring and its mode-0600 unlock key, which lets the serving OS account open the same keyring after a container restart.
+
 ### Reading a signed-in account
 
 While signed in as the named owner, open Tokens and mint a token scoped to this Server. Older tokens issued without a user identity cannot authorize personal reads, even when scoped to this Server. Use it as the bearer credential for direct MCP reads. When a route already requires a separate credential, keep that credential in `Authorization` and send the personal Server token in `X-MCPE-Owner-Token`. A group request uses the group's usual credential plus the token for the personal member being read.

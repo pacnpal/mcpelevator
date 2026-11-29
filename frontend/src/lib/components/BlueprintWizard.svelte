@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PublicationSkills from './PublicationSkills.svelte';
 	import WorkflowGraph from './WorkflowGraph.svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -116,12 +117,21 @@
 		{:else if plan.execution === 'plugin-backed'}
 			<p class="text-sm font-medium">Plugin-backed execution · {blueprint.id}</p>
 		{/if}
+		{#if plan.workspace}
+			<dl class="grid gap-2 text-sm sm:grid-cols-2">
+				<div><dt class="font-medium">Target</dt><dd>{plan.workspace.target.label} ({plan.workspace.target.id})</dd></div>
+				<div><dt class="font-medium">Revision</dt><dd>{plan.workspace.target.revision}</dd></div>
+				<div><dt class="font-medium">Execution location</dt><dd>{plan.workspace.execution.location}</dd></div>
+				<div><dt class="font-medium">Native execution target</dt><dd>{plan.workspace.execution.native_target}</dd></div>
+			</dl>
+		{/if}
 		{#each [['Tools', plan.tools], ['Resources', plan.resources], ['Prompts', plan.prompts]] as [heading, items]}
 			{#if Array.isArray(items) && items.length}
 				<h3 class="text-sm font-medium">{heading}</h3>
 				<ul>{#each items as item}<li class="break-all font-mono text-sm">{item}</li>{/each}</ul>
 			{/if}
 		{/each}
+		<PublicationSkills skills={plan.skills ?? []} />
 		{#if plan.workflow}
 			<h3 class="text-sm font-medium">Reviewed workflow</h3>
 			<ol aria-label="Reviewed workflow" class="grid gap-2">
