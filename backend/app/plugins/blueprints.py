@@ -114,9 +114,10 @@ class Package(WireModel):
     id: Namespace
     name: Name
     version: Version
-    requests: list[Literal["server.name", "server.publish", "server.plan"] | InvokeGrant] = Field(
-        max_length=32
-    )
+    requests: list[
+        Literal["server.name", "server.publish", "server.plan", "workspace.change"]
+        | InvokeGrant
+    ] = Field(max_length=32)
     requires: dict[str, Version] = Field(max_length=16)
     worker: Worker
     contributes: list[Blueprint | WorkflowStep] = Field(min_length=1, max_length=32)
