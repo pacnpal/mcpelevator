@@ -327,3 +327,20 @@ async def test_group_task_cannot_issue_a_fresh_chart_grant_after_owner_transfer(
         finally:
             admin.patch(path, json={"owner_id": None})
             admin.delete(f"/api/users/{uid}")
+
+
+async def test_saved_group_task_cannot_grant_a_chart_after_bridge_restart(group, tasks_sdk):
+    from copy import copy
+
+    async with (
+        chart_publisher(group, tasks_sdk) as chart_group,
+        chart_group.caller({"authorization": "Bearer " + mint_token("group:labs")}) as alice,
+    ):
+        task = await tasks_sdk.call_tool_task(alice, "west_plot", {}, timeout=10)
+        assert (await task.result()).content[0].uri
+        # A fresh bridge fronts the same remote notebook, which still knows the task ID.
+        chart_group.peers["up-west"] = copy(chart_group.peers["up-west"])
+        await chart_group.mount(chart_group.labs[0])
+        resumed = tasks_sdk.ToolTask(alice, "west_plot", task.create_result)
+        with pytest.raises(MCPError, match="Task lost or unavailable"):
+            await resumed.result()

@@ -5,13 +5,20 @@ import hmac
 import json
 import logging
 import secrets
+from dataclasses import dataclass, field
 
 import httpx2
 from fastmcp.exceptions import NotFoundError
 from fastmcp.resources import ResourceContent, ResourceResult
+from fastmcp.resources.base import InputRequiredResourceResult
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.extensions import MethodBinding, ServerExtension
 from fastmcp.server.middleware import Middleware
+from fastmcp.server.providers.proxy import (
+    ProxyClient,
+    _relay_read_resource,
+    _stash_proxy_request_context,
+)
 from fastmcp.skills.models import (
     GetSkillParams,
     GetSkillResult,
@@ -19,7 +26,7 @@ from fastmcp.skills.models import (
     ListSkillsResult,
 )
 from mcp.shared.exceptions import MCPError
-from mcp.types import ResourceLink, TextResourceContents
+from mcp.types import InputRequiredResult, ResourceLink, TextResourceContents
 from mcp_types import INVALID_PARAMS
 
 from app.api.tool_artifacts import ARTIFACT_META, _uri
@@ -61,20 +68,48 @@ def scoped_skill(member, entry):
     )
 
 
+@dataclass(frozen=True)
+class ContentMember:
+    upstream: ProxyClient
+    address: str
+    process: object
+    owner_generation: int
+    activation: str = field(default_factory=lambda: secrets.token_hex(16))
+
+
 class GroupSkills(ServerExtension):
     identifier = SKILLS
 
-    def __init__(self):
-        self.members = {}
+    def __init__(self, live_process):
+        self.live_process = live_process
+        self.members: dict[str, ContentMember] = {}
         self.link_key = secrets.token_bytes(32)
 
-    def chart_reference(self, member, uri, owner_generation):
+    def bind(self, member, address, upstream, generation, process):
+        """Keep issued grants across group changes while their publisher is still mounted."""
+        previous = self.members.get(member)
+        if (
+            previous
+            and previous.process is process
+            and previous.address == address
+            and previous.owner_generation == generation
+        ):
+            return previous
+        return ContentMember(upstream, address, process, generation)
+
+    def current(self, member):
+        mounted = self.members.get(member)
+        if mounted is None or mounted.process is not self.live_process(member):
+            raise NotFoundError("Group member unavailable")
+        return mounted
+
+    def chart_reference(self, member, uri, activation):
         headers = get_http_request().headers
         binding = json.dumps(
             [
                 member,
                 uri,
-                owner_generation,
+                activation,
                 headers.get("authorization"),
                 headers.get(CF_ASSERTION),
             ]
@@ -84,14 +119,10 @@ class GroupSkills(ServerExtension):
         return f"{prefix}{member}/{signature}/{uri}"
 
     def project_member_result(self, transport, result):
-        mounted = self.members.get(transport.server_id)
-        if (
-            mounted is None
-            or mounted[1] != transport.owner_generation
-            or mounted[0].transport.url != transport.transport.url
-        ):
+        mounted = self.current(transport.server_id)
+        if mounted.activation != transport.activation:
             raise NotFoundError("Group member unavailable")
-        links = MemberLinks(self, transport.server_id, transport.owner_generation)
+        links = MemberLinks(self, transport.server_id, mounted.activation)
         return links.project_result(result)
 
     def methods(self):
@@ -104,8 +135,7 @@ class GroupSkills(ServerExtension):
         member, _ = origin(params.uri)
         mounted = self.members.get(member)
         if params.uri.startswith(_SKILL) and mounted is not None:
-            upstream, _ = mounted
-            async with upstream.new() as client:
+            async with mounted.upstream.new() as client:
                 for entry in await visible_skills(client):
                     if reference(member, entry.uri) == params.uri:
                         return GetSkillResult(
@@ -117,9 +147,9 @@ class GroupSkills(ServerExtension):
 
     async def list_page(self, context, params):
         skills = []
-        for member, (upstream, _) in self.members.items():
+        for member, mounted in self.members.items():
             try:
-                async with upstream.new() as client:
+                async with mounted.upstream.new() as client:
                     entries = await visible_skills(client)
                     skills.extend(scoped_skill(member, entry) for entry in entries)
             except (MCPError, httpx2.HTTPError, OSError, RuntimeError, ValueError):
@@ -129,13 +159,13 @@ class GroupSkills(ServerExtension):
 
 
 class MemberLinks(Middleware):
-    def __init__(self, skills, member, owner_generation):
+    def __init__(self, skills, member, activation):
         self.skills = skills
         self.member = member
-        self.owner_generation = owner_generation
+        self.activation = activation
 
     def link(self, uri):
-        return self.skills.chart_reference(self.member, str(uri), self.owner_generation)
+        return self.skills.chart_reference(self.member, str(uri), self.activation)
 
     async def on_list_tools(self, context, call_next):
         tools = await call_next(context)
@@ -195,16 +225,13 @@ class ContentReads(Middleware):
             is_link = False
         else:
             return await call_next(context)
-        mounted = self.skills.members.get(member)
-        if mounted is None:
-            raise NotFoundError("Group resource unavailable")
-        upstream, generation = mounted
+        mounted = self.skills.current(member)
         if is_link and not hmac.compare_digest(
             uri.encode(),
-            self.skills.chart_reference(member, original, generation).encode(),
+            self.skills.chart_reference(member, original, mounted.activation).encode(),
         ):
             raise NotFoundError("Group resource unavailable")
-        async with upstream.new() as client:
+        async with mounted.upstream.new() as client:
             if not is_link:
                 entries = await visible_skills(client)
                 if not any(
@@ -216,7 +243,16 @@ class ContentReads(Middleware):
                     for entry in entries
                 ):
                     raise NotFoundError("Group resource unavailable")
-            blocks = await client.read_resource(original)
+            if self.skills.current(member) is not mounted:
+                raise NotFoundError("Group member unavailable")
+            ctx = context.fastmcp_context
+            _stash_proxy_request_context(client, ctx)
+            result = await _relay_read_resource(client, original, ctx)
+            if self.skills.current(member) is not mounted:
+                raise NotFoundError("Group member unavailable")
+            if isinstance(result, InputRequiredResult):
+                return InputRequiredResourceResult(result)
+            blocks = result.contents
             if blocks and all(str(block.uri) == original for block in blocks):
                 return ResourceResult(
                     [

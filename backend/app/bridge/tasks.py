@@ -117,8 +117,9 @@ class _Target:
     def identity(self) -> list[str | int | None]:
         identity: list[str | int | None] = [self.member, self.url, self.name]
         if isinstance(self.client.transport, MemberTransport):
-            # A transfer keeps the bridge address but changes who owns its results.
-            return [*identity, self.client.transport.owner_generation]
+            # Restarts and owner transfers can both reuse the same bridge address.
+            transport = self.client.transport
+            return [*identity, transport.owner_generation, transport.activation]
         return identity
 
 

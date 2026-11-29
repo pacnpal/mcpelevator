@@ -39,6 +39,7 @@ class Lab:
         self.chart_listed = True
         self.visible_to = visible_to
         self.catalog_unavailable = False
+        self.require_consent = False
         self.tasks = False
 
     async def respond(self, request):
@@ -134,6 +135,38 @@ class Lab:
             }
         elif method == "resources/read":
             uri = msg["params"]["uri"]
+            if self.require_consent:
+                if "requestState" not in msg["params"]:
+                    return httpx2.Response(
+                        200,
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": msg["id"],
+                            "result": {
+                                "resultType": "input_required",
+                                "requestState": "consent-pending",
+                                "inputRequests": {
+                                    "consent": {
+                                        "method": "elicitation/create",
+                                        "params": {
+                                            "mode": "form",
+                                            "message": "Read lab resource?",
+                                            "requestedSchema": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "allow": {"type": "boolean"}
+                                                },
+                                            },
+                                        },
+                                    }
+                                },
+                            },
+                        },
+                    )
+                assert msg["params"]["requestState"] == "consent-pending"
+                assert msg["params"]["inputResponses"]["consent"]["content"] == {
+                    "allow": True
+                }
             if uri == CURRENT:
                 files[CURRENT] = label + " current notebook"
             result = {
@@ -182,12 +215,22 @@ async def group():
     )
     app = Starlette(routes=[Mount("/g", GroupDispatch(hub))])
 
+    ports = {lab.id: 49000 + i for i, lab in enumerate(labs)}
+
     async def mount(*members):
         app.state.supervisor = _endpoints(*members)
+        app.state.supervisor.units = {
+            member.id: SimpleNamespace(proc=peers["up-" + member.slug])
+            for member in members
+        }
+        app.state.supervisor.running_endpoints = lambda: [
+            (member.id, member.slug, "up-" + member.slug, ports.get(member.id, 49100))
+            for member in members
+        ]
         _write_groups({"labs": [lab.id for lab in members]})
         await hub.sync(app.state.supervisor)
 
-    def caller(headers=None, *, tasks=False):
+    def caller(headers=None, *, tasks=False, **kwargs):
         extensions = [SkillsClientExtension()]
         if tasks:
             extensions.append(advertise("io.modelcontextprotocol/tasks"))
@@ -196,12 +239,13 @@ async def group():
                 "http://localhost/g/labs/mcp", httpx2.ASGITransport(app=app), headers
             ),
             extensions=extensions,
+            **kwargs,
         )
 
     try:
         await mount(*labs)
         yield SimpleNamespace(
-            labs=labs, mount=mount, caller=caller, peers=peers, app=app
+            labs=labs, mount=mount, caller=caller, peers=peers, app=app, ports=ports
         )
     finally:
         await hub.close()
@@ -441,3 +485,48 @@ async def test_group_reads_a_paginated_stdio_skill_through_its_bridge(group):
         )
         guide = next(file for file in skill.resources if file.uri.endswith("units.bin"))
         assert (await client.read_resource(guide.uri))[0].blob == "AP8NCg=="
+
+
+@pytest.mark.parametrize("port_change", [False, True], ids=["reused-port", "new-port"])
+async def test_saved_chart_expires_when_its_publishing_process_is_replaced(
+    group, port_change
+):
+    west = group.labs[0]
+    async with group.caller() as client:
+        uri = (await client.call_tool("west_plot", {})).content[0].uri
+        assert (await client.read_resource(uri))[0].text == "west chart"
+        group.peers["up-west"] = Lab("replacement")
+        group.app.state.supervisor.units[west.id].proc = group.peers["up-west"]
+        with pytest.raises(MCPError, match="Resource not found|unavailable"):
+            await client.read_resource(uri)
+        if port_change:
+            group.ports[west.id] += 100
+        await group.mount(*group.labs)
+        with pytest.raises(MCPError, match="Resource not found|unavailable"):
+            await client.read_resource(uri)
+        fresh = (await client.call_tool("west_plot", {})).content[0].uri
+        assert (await client.read_resource(fresh))[0].text == "replacement chart"
+
+
+@pytest.mark.parametrize("resource", ["chart", "guide"])
+async def test_scoped_read_relays_the_publishers_consent_question(group, resource):
+    questions = []
+
+    async def consent(message, *_):
+        questions.append(message)
+        return {"allow": True}
+
+    group.peers["up-west"].require_consent = True
+    async with group.caller(elicitation_handler=consent) as client:
+        if resource == "chart":
+            uri = (await client.call_tool("west_plot", {})).content[0].uri
+        else:
+            west = next(
+                s
+                for s in await client.list_skills()
+                if s.frontmatter.description == "west"
+            )
+            uri = west.resources[1].uri
+        (block,) = await client.read_resource(uri)
+        assert questions == ["Read lab resource?"]
+        assert block.text == ("west chart" if resource == "chart" else "west units")

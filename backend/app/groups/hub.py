@@ -313,6 +313,10 @@ class GroupHub:
                 return entry[2], entry[3]
         return None
 
+    def _live_process(self, server_id):
+        unit = getattr(self._supervisor, "units", {}).get(server_id)
+        return getattr(unit, "proc", None)
+
     async def sync(self, supervisor) -> None:
         """Converge every group's mounted set to (registry x running units). Called
         after every reconcile pass; serialized so overlapping syncs can't race a
@@ -337,6 +341,7 @@ class GroupHub:
                 builtin = {s.id for s in rows if s.runner == BUILTIN_RUNNER}
 
             running = supervisor.running_endpoints()
+            processes = {sid: self._live_process(sid) for sid, *_ in running}
 
             for name in list(self._instances):
                 if name not in groups:  # group removed from the registry
@@ -387,11 +392,15 @@ class GroupHub:
                     ("owner", sid, owners[sid]) for sid in mounted.values()
                     if owners[sid] != (None, 0)
                 )
+                key |= frozenset(
+                    ("process", sid, id(processes[sid])) for sid in mounted.values()
+                    if processes[sid] is not None
+                )
                 current = self._instances.get(name)
                 if current is not None and current.key == key:
                     continue  # topology unchanged — keep the live instance
                 try:
-                    await self._swap(name, entries, key, mounted, builtin, aliases, owners)
+                    await self._swap(name, entries, key, processes, mounted, builtin, aliases, owners)
                 except Exception:
                     # Isolate per group: one group's build/start failure must not abort the
                     # whole pass and starve every group after it in iteration order (the
@@ -410,6 +419,7 @@ class GroupHub:
         url: str,
         forward: bool = False,
         server_id: str | None = None,
+        activation: str | None = None,
         aliases: tuple = (),
         owner: tuple[str | None, int] = (None, 0),
     ) -> FastMCP:
@@ -423,7 +433,7 @@ class GroupHub:
         # as the caller and so needs the caller's own credential.
         transport = self._transport_factory(url)
         if server_id is not None:
-            transport = MemberTransport(transport, server_id, *owner)
+            transport = MemberTransport(transport, server_id, *owner, activation=activation)
         client = _TurnAwareProxyClient(
             transport, roots=_forward_roots, forward_incoming_headers=forward
         )
@@ -438,6 +448,7 @@ class GroupHub:
         name: str,
         entries: list[tuple[str, str, str, int]],
         key: frozenset,
+        processes: dict[str, object],
         members: dict[str, str] | None = None,
         forward: set[str] | None = None,
         aliases: dict[str, tuple] | None = None,
@@ -471,7 +482,8 @@ class GroupHub:
                 extensions=[SkillsClientExtension()],
                 forward_incoming_headers=forward_headers,
             )
-            content_members[server_id] = (upstream, owner[1])
+            member = instance.skills.bind(server_id, url, upstream, owner[1], processes[server_id])
+            content_members[server_id] = member
             proxy = self._make_proxy(
                 slug,
                 url,
@@ -479,8 +491,9 @@ class GroupHub:
                 server_id=server_id,
                 aliases=(aliases or {}).get(server_id, ()),
                 owner=owner,
+                activation=member.activation,
             )
-            proxy.add_middleware(MemberLinks(instance.skills, server_id, owner[1]))
+            proxy.add_middleware(MemberLinks(instance.skills, server_id, member.activation))
             members_provider.add_provider(proxy, namespace=slug)
         self._install(instance, members_provider)
         instance.skills.members = content_members
@@ -551,7 +564,7 @@ class GroupHub:
 
     async def _build(self, name: str, parked: dict) -> _Instance:
         bundle = FastMCP(f"mcpelevator-{name}", request_state_security=self._request_state)
-        skills = GroupSkills()
+        skills = GroupSkills(self._live_process)
         bundle.add_extension(
             TaskRelay(_CURRENT_TURN.get, project_member_result=skills.project_member_result)
         )
