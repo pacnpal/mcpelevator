@@ -542,6 +542,12 @@ async def test_restored_workflow_reviews_and_runs_its_original_typed_graph(
         result = await client.call_tool("run_workflow", {"text": "fixture"})
         assert result.content[0].text == "Original fixture"
 
+    mount("text-formatter", "python")
+    approval(gateway, "formatters").raise_for_status()
+    denied = gateway.post("/api/servers/" + first["id"] + "/enable")
+    assert denied.status_code == 409, denied.text
+    assert denied.json()["detail"] == "Missing pinned dependencies: org.words/formatters"
+
 
 def test_rollback_reports_an_unavailable_pinned_workflow_provider(gateway, mount):
     install_pair(gateway, mount)

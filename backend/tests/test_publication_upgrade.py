@@ -107,6 +107,20 @@ def test_rollback_reviews_exact_v1_definition_and_retains_v2_edit(gateway, appro
     assert gateway.get(path).json()["input"] == inputs(body="New pager")
 
 
+def test_restored_static_publication_can_enable_with_current_grants(gateway, approved):
+    first = publish(gateway)
+    enable_v2(gateway, approved)
+    second = publish(gateway, edit={**first, "upgrade": True})
+    publish(gateway, edit={**second, "restore": first["revision"]}, input={})
+
+    path = "/servers/" + first["server_id"]
+    response = gateway.post("/api" + path + "/enable")
+    assert response.status_code == 200, response.text
+    assert response.json()["enabled"] is True
+    gateway.post("/api" + path + "/disable").raise_for_status()
+    assert gateway.get(API + path).json()["missing_dependencies"] == []
+
+
 def test_upgrade_rechecks_original_service_binding_at_commit(gateway, mounted):
     from conftest import create_server
 

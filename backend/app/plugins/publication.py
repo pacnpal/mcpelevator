@@ -145,6 +145,15 @@ def require_target(session, principal, target):
             raise HTTPException(409, "Preview source changed")
 
 
+def missing_restore_grants(revision, approved):
+    return sorted(
+        key
+        for key, pin in revision.pins.items()
+        if key not in approved
+        or not set(pin["grants"]) <= set(approved[key].package.requests)
+    )
+
+
 def require_restore_grants(revision, installed, approved):
     # Executable steps are dispatched only against the exact approved package graph.
     if revision.plan["publication"].get(
@@ -153,11 +162,7 @@ def require_restore_grants(revision, installed, approved):
         raise HTTPException(
             409, "Restore requires the workflow's pinned packages to be approved"
         )
-    if installed.id not in revision.pins or any(
-        key not in approved
-        or not set(pin["grants"]) <= set(approved[key].package.requests)
-        for key, pin in revision.pins.items()
-    ):
+    if installed.id not in revision.pins or missing_restore_grants(revision, approved):
         raise HTTPException(409, "Historical revision requires unavailable grants")
 
 
@@ -261,6 +266,11 @@ def server_revision(session, server):
 
 
 def missing_dependencies(revision, approved):
+    if (
+        (revision.edit or {}).get("restore")
+        and revision.plan["publication"].get("workflow") is None
+    ):
+        return missing_restore_grants(revision, approved)
     return sorted(
         package_id for package_id, pin in revision.pins.items()
         if package_id not in approved or approved[package_id].pin != pin
