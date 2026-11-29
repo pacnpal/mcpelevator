@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastmcp import Client
+from mcp.shared.exceptions import MCPError
 
 from app.bridge.host import UPSTREAM_META_KEY
 from app.bridge.spec import (
@@ -945,7 +946,39 @@ class ServerUnit:
     async def _probe(self, url: str, timeout: float):
         async with asyncio.timeout(timeout):
             async with Client(url, timeout=timeout) as client:
-                return await client.list_tools()
+                capabilities = client.server_capabilities
+                tools = []
+                failure = None
+                discovered = False
+                if capabilities is None or capabilities.tools is not None:
+                    try:
+                        tools = await client.list_tools()
+                        discovered = True
+                    except MCPError as exc:
+                        failure = exc
+                    if tools:
+                        return tools
+
+                # A bridge can have a useful catalog with zero tools. Check resource
+                # templates independently of resources, since either list may be absent.
+                probes = []
+                if capabilities is None or capabilities.resources is not None:
+                    probes.extend((client.list_resources, client.list_resource_templates))
+                if capabilities is None or capabilities.prompts is not None:
+                    probes.append(client.list_prompts)
+                for probe in probes:
+                    try:
+                        entries = await probe()
+                    except MCPError as exc:
+                        if failure is None:
+                            failure = exc
+                    else:
+                        if entries:
+                            return tools
+                        discovered = True
+                if failure is not None and not discovered:
+                    raise failure
+                return tools
 
     async def _wait_for_bridge_exit(self, stable_s: float) -> tuple[bool, int]:
         assert self.proc is not None
