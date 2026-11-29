@@ -12,6 +12,7 @@
 	const controller = new AbortController();
 	const signal = controller.signal;
 	let inputQueue = Promise.resolve();
+	let inputFailure: { attempt: string; error: ApiError } | undefined;
 
 	function failed(error: unknown) {
 		if (signal.aborted) return;
@@ -22,6 +23,7 @@
 
 	async function connect(start: boolean) {
 		busy = true;
+		inputFailure = undefined;
 		try {
 			const result = await request<Status>(endpoint, { method: start ? 'POST' : 'GET', cache: 'no-store', signal });
 			disconnected = false;
@@ -56,6 +58,10 @@
 				if (!active) return;
 				retryingFrame = false;
 				if (result.state === 'opening' || result.state === 'open') {
+					if (inputFailure?.attempt === id) {
+						failed(inputFailure.error);
+						return;
+					}
 					frame = result.jpeg ?? '';
 					message = frame ? 'Click the browser, then type to sign in.' : 'Opening private browser…';
 					timer = setTimeout(poll, 350);
@@ -99,11 +105,20 @@
 	function send(event: { click: [number, number] } | { key: string }) {
 		const id = attempt;
 		inputQueue = inputQueue.then(async () => {
-			if (id !== attempt || disconnected || signal.aborted) return;
+			if (id !== attempt || disconnected || signal.aborted || inputFailure?.attempt === id) return;
 			await request(`${endpoint}/${id}/input`, {
 				method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event), signal
 			});
-		}).catch(failed);
+		}).catch(error => {
+			if (id !== attempt || signal.aborted) return;
+			if (error instanceof ApiError && (error.status === 409 || error.status === 503)) {
+				// Closing the browser can interrupt input. Let the frame poll read
+				// this attempt's receipt before showing an error. Never replay input.
+				inputFailure = { attempt: id, error };
+				return;
+			}
+			failed(error);
+		});
 	}
 
 	function click(event: MouseEvent) {

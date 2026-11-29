@@ -52,11 +52,16 @@ it('keeps serving-desktop sign-in available when both displays are present', asy
 	}
 });
 
-it('shows the named owner’s sign-in receipt after a transient frame failure on reconnect', async () => {
+it.each([
+	{ inputStatus: 204, completed: true },
+	{ inputStatus: 409, completed: true },
+	{ inputStatus: 503, completed: true },
+	{ inputStatus: 503, completed: false }
+])('checks the same attempt after input $inputStatus with completion $completed', async ({ inputStatus, completed }) => {
 	const { default: Viewer } = await import('#lib/components/AccountViewer.svelte');
 	const { setToken, clearToken } = await import('#lib/auth.js');
 	const endpoint = '/servers/desktop/account-setup/viewer';
-	let input = false;
+	let inputCount = 0;
 	let failedFrame = false;
 	setToken('fixture-owner');
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -64,11 +69,11 @@ it('shows the named owner’s sign-in receipt after a transient frame failure on
 		if (url === '/api/auth/status') return Response.json({authenticated: true});
 		if (url === '/api' + endpoint && init?.method === 'GET') return Response.json({attempt: 'one', state: 'open'});
 		if (url.endsWith('/one/input') && init?.method === 'POST') {
-			input = true;
-			return new Response(null, {status: 204});
+			inputCount++;
+			return new Response(null, {status: inputStatus});
 		}
 		if (url.endsWith('/one/frame')) {
-			if (!input) return Response.json({state: 'open', jpeg: 'YWJj'});
+			if (!inputCount || !completed) return Response.json({state: 'open', jpeg: 'YWJj'});
 			if (!failedFrame) {
 				failedFrame = true;
 				return Response.json({detail: 'Private display unavailable.'}, {status: 503});
@@ -82,8 +87,14 @@ it('shows the named owner’s sign-in receipt after a transient frame failure on
 	try {
 		await vi.waitFor(() => expect(target.querySelector('img')?.getAttribute('src')).toBe('data:image/jpeg;base64,YWJj'));
 		target.querySelector('button[aria-label="Interact with private browser"]')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
-		await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toBe('signed in'), {timeout: 2500});
-		expect(failedFrame).toBe(true);
+		if (completed) {
+			await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toBe('signed in'), {timeout: 2500});
+			expect(failedFrame).toBe(true);
+		} else {
+			await vi.waitFor(() => expect(target.querySelector('button')?.textContent).toBe('Reconnect'));
+			expect(target.querySelector('[role="status"]')?.textContent).toContain('503');
+		}
+		expect(inputCount).toBe(1);
 	} finally {
 		await unmount(component);
 		clearToken();

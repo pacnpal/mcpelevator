@@ -335,6 +335,7 @@ def test_viewer_smoke_bootstraps_named_server_owner(client):
         server = (
             client.post(
                 "/servers",
+                headers={"Authorization": f"Bearer {dashboard_token}"},
                 json={
                     "name": "Synthetic browser",
                     "runner": "command",
