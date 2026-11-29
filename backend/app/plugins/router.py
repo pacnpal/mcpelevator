@@ -5,6 +5,7 @@ from typing import Annotated
 from app.api.util import copy_base_url
 from app.auth import policy
 from app.auth.principal import Principal, admin_now, current_principal, require_admin
+from app.catalog.contributed import CatalogPackage, packages as catalog_packages
 from app.db import get_session, repo
 from app.groups import registry
 from app.plugins.blueprints import Installed, packages, validate_activation
@@ -20,7 +21,10 @@ router = APIRouter(prefix="/settings/plugins")
 
 @router.get("", dependencies=[Depends(require_admin)])
 def inventory(session: Annotated[Session, Depends(get_session)]):
-    return [bundle.review(session) for bundle in [*discover(), *packages()]]
+    return [
+        bundle.review(session)
+        for bundle in [*discover(), *packages(), *catalog_packages()]
+    ]
 
 
 class Approval(BaseModel):
@@ -39,7 +43,8 @@ def approve(
 ):
     with service.config_write_lock():
         installed = packages()
-        for bundle in [*discover(), *installed]:
+        catalogs = catalog_packages()
+        for bundle in [*discover(), *installed, *catalogs]:
             if bundle.pin_key != pin_key(namespace, name):
                 continue
             expected = bundle.pin
@@ -51,6 +56,8 @@ def approve(
                 )
             if isinstance(bundle, Installed):
                 validate_activation(bundle, installed, session)
+            if isinstance(bundle, CatalogPackage):
+                bundle.validate_activation(catalogs, session)
             write_pin(session, principal, bundle.pin_key, expected)
             return
         raise HTTPException(404, "Package not found")
