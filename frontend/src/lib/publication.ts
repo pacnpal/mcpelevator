@@ -17,7 +17,17 @@ export function definition(id: string, serverId: string) {
 	);
 }
 
-export type Plan = { preview_id: string; title: string; tools: string[]; resources: string[]; prompts: string[] };
+export type Plan = {
+	preview_id: string;
+	title: string;
+	tools: string[];
+	resources: string[];
+	prompts: string[];
+	workspace?: {
+		target: { id: string; label: string; revision: string };
+		execution: { location: string; native_target: string };
+	};
+};
 
 export const blueprints = () => request<Blueprint[]>('/blueprints?publishable=true');
 export const label = (name: string) => name.split(/[-_]/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');

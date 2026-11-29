@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 
 from fastmcp import FastMCP
+from fastmcp.tools import ToolResult
+from mcp.types import ResourceLink, TextContent
 
 
 def constant(text):
@@ -26,6 +28,7 @@ def serve(database, server_id, revision):
     plan = json.loads(row[0])
     mcp = FastMCP(plan["title"])
     pages = plan["publication"]["pages"]
+    artifacts = plan["publication"].get("artifacts", {})
 
     def search(query: str) -> list[str]:
         """Find published pages containing the query. Read a result URI for the full text."""
@@ -36,10 +39,42 @@ def serve(database, server_id, revision):
             if needle in uri.casefold() or needle in body.casefold()
         ]
 
+    def find_artifacts(query: str) -> ToolResult:
+        """Find published passages by title, citation or resource URI."""
+        needle = query.casefold()
+        blocks = []
+        for uri, artifact in artifacts.items():
+            title = artifact["title"]
+            citation = artifact["citation"]
+            if not any(needle in value.casefold() for value in (uri, title, citation)):
+                continue
+            blocks.append(TextContent(type="text", text=f"{citation}\n{uri}"))
+            blocks.append(
+                ResourceLink(
+                    type="resource_link",
+                    uri=uri,
+                    name=uri,
+                    title=title,
+                    description=citation,
+                    mimeType="text/markdown",
+                    _meta={"mcpelevator.io/artifact": {"kind": artifact["kind"]}},
+                )
+            )
+        return ToolResult(
+            content=blocks or [TextContent(type="text", text="No matching passages.")]
+        )
+
     for name in plan["tools"]:
-        mcp.tool(search, name=name)
+        mcp.tool(find_artifacts if artifacts else search, name=name)
     for uri, body in pages.items():
-        mcp.resource(uri, name=uri, mime_type="text/markdown")(constant(body))
+        artifact = artifacts.get(uri, {})
+        mcp.resource(
+            uri,
+            name=uri,
+            title=artifact.get("title"),
+            description=artifact.get("citation"),
+            mime_type="text/markdown",
+        )(constant(body))
     for name, message in plan["publication"]["messages"].items():
         mcp.prompt(constant(message), name=name)
     mcp.run(transport="stdio")
