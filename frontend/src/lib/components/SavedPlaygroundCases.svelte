@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { errorMessage } from '#lib/api.js';
+	import CaseContractNotice from './CaseContractNotice.svelte';
 	import {
-		deleteCase, listCases, reconcileCase, runCase, saveCase,
-		type CaseInput, type CaseResult, type SavedCase
+		checkCaseContracts, deleteCase, listCases, reconcileCase, runCase, saveCase,
+		type CaseContractComparison, type CaseInput, type CaseResult, type SavedCase
 	} from '#lib/playground-cases.js';
 
 	let { serverId, route, toolNames, runnable, requiresToken }: {
@@ -21,6 +22,7 @@
 	let error = $state('');
 	let token = $state('');
 	let result = $state<{ id: string; run: CaseResult } | null>(null);
+	let contracts = $state<Record<string, CaseContractComparison>>({});
 	let draft = $state<{
 		id: string; label: string; name: string; argumentsText: string; assertionsText: string; timeout: number;
 	} | null>(null);
@@ -86,7 +88,16 @@
 				timeout_s: editing.timeout
 			};
 			await saveCase(serverId, editing.id, input, token.trim());
+			delete contracts[editing.id];
 			draft = null;
+		});
+		token = '';
+	}
+
+	async function compareContracts() {
+		contracts = {};
+		await act(async () => {
+			contracts = (await checkCaseContracts(serverId, token.trim())).cases;
 		});
 		token = '';
 	}
@@ -104,8 +115,14 @@
 	class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h2 class="text-sm font-semibold text-[var(--color-ink)]">Saved verification cases</h2>
-		<button type="button" class={buttonClass} onclick={() => openDraft()}
-			disabled={loading || busy || !runnable || !toolNames.length}>New case</button>
+		<div class="flex flex-wrap gap-1.5">
+			{#if cases.length}
+				<button type="button" class={buttonClass} onclick={compareContracts}
+					disabled={loading || busy || !runnable}>Check contracts</button>
+			{/if}
+			<button type="button" class={buttonClass} onclick={() => openDraft()}
+				disabled={loading || busy || !runnable || !toolNames.length}>New case</button>
+		</div>
 	</div>
 	{#if error}<p role="alert" class="text-xs text-[var(--color-state-failed)]">{error}</p>{/if}
 	{#if loading}
@@ -171,7 +188,10 @@
 								onclick={() => window.confirm(`Delete ${saved.label}?`) && act(() => deleteCase(serverId, saved.id))}>Delete</button>
 						</div>
 					</div>
-					{#if result?.id === saved.id}
+				{#if contracts[saved.id]}
+					<CaseContractNotice report={contracts[saved.id]} />
+				{/if}
+				{#if result?.id === saved.id}
 						<p role="status" class="text-[var(--color-ink-muted)]">
 							{result.run.status === 'unknown' ? 'Unknown outcome' : result.run.status === 'passed' ? 'Passed' : 'Failed'}
 							{#if result.run.failure} · {result.run.failure}{/if}

@@ -58,3 +58,45 @@ it('authors synthetic inputs and sends them only when explicitly saved', async (
 		await unmount(component);
 	}
 });
+
+it('shows a contract change on the affected case without running it', async () => {
+	const cases = '/api/servers/srv-1/playground/cases';
+	const requested: string[] = [];
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/auth/status') return Response.json({ required: false });
+		requested.push(`${init?.method ?? 'GET'} ${url}`);
+		if (url === cases) return Response.json([{
+			id: 'case-1', label: 'Echo sample', tool_name: 'echo', route: '/s/lab/mcp',
+			contract_revision: 'revision-1', upstream_name: 'echo', pending_run_id: null
+		}]);
+		if (url === `${cases}/contract-check`) return Response.json({ cases: {
+			'case-1': {
+				status: 'rerun', upstream_name: 'echo', saved_name_available: true,
+				changes: [{
+					field: 'outputSchema', source: 'tools/list',
+					before: { type: 'string' }, after: { type: 'integer' }
+				}]
+			}
+		} });
+		throw new Error(`Unexpected request ${url}`);
+	});
+	const component = mount(SavedPlaygroundCases, {
+		target: document.body,
+		props: {
+			serverId: 'srv-1', route: '/s/lab/mcp', toolNames: ['echo'],
+			runnable: true, requiresToken: false
+		}
+	});
+	try {
+		const check = () => [...document.querySelectorAll('button')]
+			.find((element) => element.textContent?.trim() === 'Check contracts');
+		await vi.waitFor(() => expect(check()?.disabled).toBe(false));
+		check()?.click();
+		await vi.waitFor(() => expect(document.querySelector('li')?.textContent).toContain('Rerun recommended'));
+		expect(document.querySelector('li')?.textContent).toContain('Output schema');
+		expect(document.querySelector('li')?.textContent).toContain('integer');
+		expect(requested.filter((entry) => entry.startsWith('POST'))).toEqual([`POST ${cases}/contract-check`]);
+	} finally {
+		await unmount(component);
+	}
+});

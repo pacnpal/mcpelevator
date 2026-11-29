@@ -13,6 +13,7 @@ class SavedPlaygroundCase(SQLModel, table=True):
     route: str
     upstream_name: str
     contract_revision: str
+    contract_snapshot: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     definition: dict = Field(sa_column=Column(JSON, nullable=False))
     # Durable dispatch gate. A crash leaves a marker, with no upstream result or error.
     pending_run_id: str | None = None
