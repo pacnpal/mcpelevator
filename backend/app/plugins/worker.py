@@ -109,6 +109,20 @@ async def reply(proc, request_id, read_handle=None, fields=()):
 
 
 async def dispatch(worker, blueprint, inputs, handles, read_handle, fields):
+    return await invoke(
+        worker,
+        blueprint,
+        "dispatch",
+        {"blueprint": blueprint, "input": inputs, "handles": handles},
+        PreviewPlan,
+        read_handle,
+        fields,
+    )
+
+
+async def invoke(
+    worker, blueprint, method, params, result_type, read_handle=None, fields=()
+):
     with capacity(blueprint), TemporaryDirectory() as directory:
         if worker.runtime == "python":
             command = [sys.executable, "-I", "-u", "-c"]
@@ -141,22 +155,18 @@ async def dispatch(worker, blueprint, inputs, handles, read_handle, fields):
                 )
                 if await reply(proc, "init") != {"version": VERSION}:
                     raise ValueError("Unsupported worker version")
-            pending = "preview"
+            pending = method
             async with asyncio.timeout(15):
                 await send(
                     proc,
                     {
-                        "id": "preview",
-                        "method": "dispatch",
-                        "params": {
-                            "blueprint": blueprint,
-                            "input": inputs,
-                            "handles": handles,
-                        },
+                        "id": method,
+                        "method": method,
+                        "params": params,
                     },
                 )
-                plan = PreviewPlan.model_validate(
-                    await reply(proc, "preview", read_handle, fields)
+                plan = result_type.model_validate(
+                    await reply(proc, method, read_handle, fields)
                 )
                 pending = None
             return plan

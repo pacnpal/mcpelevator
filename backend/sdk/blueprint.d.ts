@@ -11,3 +11,25 @@ export interface PreviewPlan {
 }
 
 export type ReadService = (grant: 'server.name') => Promise<string>;
+
+/** The host supplies a directory scoped to the blueprint, Server and ownership generation. */
+export interface InspectCell {
+  workspace: string;
+  target: { document: string; execution_target: string; cell: string };
+}
+
+export type CellInspection =
+  | { status: 'unavailable' }
+  | { before: string; precondition: 'atomic' | 'unsupported'; expected_revision?: string | null };
+
+export interface ApplyCell extends InspectCell {
+  operation_id: string;
+  before: string;
+  replacement: string;
+  precondition: 'atomic';
+  expected_revision: string;
+}
+
+export type CellEditResult =
+  | { status: 'conflict' }
+  | { status: 'applied'; revision?: string; undo_receipt?: string };

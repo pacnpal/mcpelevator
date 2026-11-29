@@ -17,6 +17,10 @@ def _serve(preview_fn):
             return
         if method == "initialize" and "blueprint/1" in request["params"]["versions"]:
             result = {"version": "blueprint/1"}
+        elif method == "applyChange":
+            result = globals()["apply_change"](**request["params"])
+        elif method == "previewChange":
+            result = globals()["preview_change"](**request["params"])
         elif method == "dispatch":
             params = request["params"]
 

@@ -12,6 +12,10 @@ for (;;) {
   if (method === 'shutdown' || method === 'cancel') break;
   if (method === 'initialize' && params.versions.includes('blueprint/1')) {
     writeFrame({id, result: {version: 'blueprint/1'}});
+  } else if (method === 'applyChange') {
+    writeFrame({id, result: await applyChange(params)});
+  } else if (method === 'previewChange') {
+    writeFrame({id, result: await previewChange(params)});
   } else if (method === 'dispatch') {
     const read = async service => {
       writeFrame({id: 'service', method: 'service.read', params: {handle: params.handles[service]}});

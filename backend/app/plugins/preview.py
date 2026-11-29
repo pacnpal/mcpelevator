@@ -6,7 +6,7 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
-from app.plugins import publication
+from app.plugins import changes, publication
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,6 +15,7 @@ from sqlmodel import Session
 
 router = APIRouter(prefix="/blueprints")
 router.include_router(publication.router)
+router.include_router(changes.router)
 Database = Annotated[Session, Depends(get_session)]
 
 
