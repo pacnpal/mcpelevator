@@ -4,7 +4,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 import pytest
-from app.api import library, tool_artifacts
+from app.api import library_access, tool_artifacts
 from app.api import servers as servers_api
 from app.main import app
 from conftest import LOOPBACK, create_server, mint_token
@@ -32,7 +32,7 @@ def _wire_bridge(monkeypatch, upstream):
             return await bridge.call_tool(name, arguments, timeout=timeout)
 
     monkeypatch.setattr(servers_api, "_call_bridge_tool", call_at_bridge_boundary)
-    monkeypatch.setattr(library, "Client", lambda *_args, **_kwargs: Client(upstream))
+    monkeypatch.setattr(library_access, "Client", lambda *_args, **_kwargs: Client(upstream))
 
 
 def _mark_running(client, server_id, headers):
@@ -107,6 +107,10 @@ def test_new_owner_cannot_redeem_previous_owners_tool_result_handle(monkeypatch)
             authorized = client.post(read, headers=first, json=handle)
             assert authorized.status_code == 200, authorized.text
             assert authorized.json()["contents"][0]["text"] == "Revision 7 chart"
+
+            with monkeypatch.context() as previous_activation:
+                previous_activation.setattr(units[server_id], "config_hash", "previous-config")
+                assert client.post(read, headers=first, json=handle).status_code == 404
 
             expired_at = monotonic() + 301
             with monkeypatch.context() as clock:
