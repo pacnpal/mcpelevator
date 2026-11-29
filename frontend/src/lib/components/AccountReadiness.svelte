@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { verifyAccount, type AccountStatus, type ConnectionReport } from '#lib/diagnostics.js';
+	import VerificationDetails from './VerificationDetails.svelte';
+	import { verifyAccount, type AccountCheck, type AccountStatus, type ConnectionReport } from '#lib/diagnostics.js';
 
 	let { serverId, report, onverified }: {
 		serverId: string;
 		report: ConnectionReport;
-		onverified: (checked: ConnectionReport, status: AccountStatus) => void;
+		onverified: (checked: ConnectionReport, result: AccountCheck) => void;
 	} = $props();
 	let verifying = $state(false);
 	const labels: Record<AccountStatus, string> = {
@@ -19,7 +20,7 @@
 		try {
 			onverified(checked, await verifyAccount(serverId));
 		} catch {
-			onverified(checked, 'inconclusive');
+			onverified(checked, { account: 'inconclusive' });
 		} finally {
 			verifying = false;
 		}
@@ -32,6 +33,9 @@
 	<dt>MCP reachability</dt><dd>{discovery?.status === 'pass' ? 'Discovery passed' : discovery?.evidence ?? 'Unchecked'}</dd>
 	<dt>Account readiness</dt><dd aria-live="polite">{labels[report.readiness?.account ?? 'unchecked']}</dd>
 </dl>
+{#if report.readiness?.observation}
+	<VerificationDetails observation={report.readiness.observation} />
+{/if}
 
 {#if report.can_verify_account}
 	<button type="button" class="self-start rounded border border-[var(--color-line)] px-3 py-1.5 text-sm"

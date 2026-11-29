@@ -20,6 +20,7 @@
 	function downloadReport() {
 		// The gateway supplies sanitized stage text. Project only its evidence fields
 		// so additions to the API response aren't implicitly included in the download.
+		const observation = report.readiness?.observation;
 		const evidence = {
 			route: report.route,
 			checked_at: report.checked_at,
@@ -30,7 +31,15 @@
 			configuration_fingerprint: report.configuration_fingerprint,
 			generation: report.generation,
 			protocol_revision: report.protocol_revision,
-			readiness: report.readiness && { build: report.readiness.build, account: report.readiness.account },
+			readiness: report.readiness && {
+				build: report.readiness.build,
+				account: report.readiness.account,
+				observation: observation && {
+					observed_at: observation.observed_at,
+					machine_ref: observation.machine_ref,
+					profile_ref: observation.profile_ref
+				}
+			},
 			stages: report.stages.map(({ stage, status, reason, evidence, remedy, elapsed_ms }) => ({
 				stage, status, reason, evidence, remedy, elapsed_ms
 			}))

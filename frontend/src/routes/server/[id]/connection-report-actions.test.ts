@@ -22,6 +22,12 @@ const report = {
 	stages: [{ stage: 'route', status: 'unknown', reason: 'client_authentication_untested',
 		evidence: 'The route refused the anonymous probe.', remedy: 'Check with your client.', elapsed_ms: 10 }]
 };
+const observation = {
+	observed_at: '2026-11-29T12:07:00Z',
+	machine_ref: 'machine-1234567890abcdef',
+	profile_ref: 'mcpe-0123456789abcdef0123456789abcdef'
+};
+
 let detail: ReturnType<typeof mount> | undefined;
 
 afterEach(async () => {
@@ -256,13 +262,14 @@ it('lets the owner verify account explicitly from the connection result', async 
 	expect(verify).toHaveBeenCalledTimes(1);
 });
 
-it('exports only readiness states after explicit verification', async () => {
+it('exports only the allowlisted account observation after explicit verification', async () => {
 	const downloadedText = captureDownload();
 	const target = showDetail(() => ({
 		...report, readiness: { build: 'built', account: 'unchecked', username: 'private-owner' },
 		can_verify_account: true
 	}), false, () => ({
 		state: 'vault-unavailable', username: 'private-owner',
+		observation: { ...observation, cli: 'Raw CLI diagnostic', login_url: 'https://sign-in.invalid/private' },
 		remedy: 'Raw CLI diagnostic https://sign-in.invalid/private'
 	}));
 	await clickButton(target, 'Check connection');
@@ -270,6 +277,22 @@ it('exports only readiness states after explicit verification', async () => {
 	await vi.waitFor(() => expect(target.textContent).toContain('Credential store unavailable'));
 	await clickButton(target, 'Download report');
 	const text = await downloadedText();
-	expect(JSON.parse(text).readiness).toEqual({ build: 'built', account: 'vault-unavailable' });
+	const exported = JSON.parse(text);
+	expect(exported.checked_at).toBe('2026-11-29T12:00:00Z');
+	expect(exported.readiness).toEqual({ build: 'built', account: 'vault-unavailable', observation });
 	expect(text).not.toMatch(/private-owner|Raw CLI diagnostic|sign-in\.invalid/);
+});
+
+it('shows the account observation beside its own time and serving references', async () => {
+	const target = showDetail(() => ({
+		...report, readiness: { build: 'built', account: 'unchecked' }, can_verify_account: true
+	}), false, () => ({ state: 'verified', observation }));
+	await clickButton(target, 'Check connection');
+	await clickButton(target, 'Verify account');
+	await vi.waitFor(() => expect(target.textContent).toContain('Verified'));
+	const section = target.querySelector('[aria-label="Connection diagnosis"]')!;
+	expect(Array.from(section.querySelectorAll('time'), time => time.dateTime))
+		.toEqual(['2026-11-29T12:00:00Z', '2026-11-29T12:07:00Z']);
+	expect(section.textContent).toContain(observation.machine_ref);
+	expect(section.textContent).toContain(observation.profile_ref);
 });

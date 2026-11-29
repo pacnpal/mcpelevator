@@ -10,6 +10,12 @@ On a default local installation, open Settings, generate an admin control token,
 
 The Python SDK exports the manifest type as `mcpe_recipe.setup.SetupProvider`. The TypeScript package exports `SetupProvider`. The host runs the listed argument vectors in the Server checkout. Structured verification returns boolean `authenticated` and `validated` fields. Mark providers whose credentials expire with their process as `storage: "memory"`; sign-in for those providers must happen in the serving process.
 
+### Reading a Verify result
+
+**Check connection** leaves account readiness unchecked. Choose **Verify account** to check the approved serving profile. The result shows the time the gateway observed the account status, a fingerprint of the serving hostname and the owner-bound setup profile reference. You can compare the profile reference with the profile under Account setup.
+
+When you verify from Connection diagnosis, **Download report** includes the original connection time in `checked_at`. The later account check appears under `readiness.observation` with `observed_at`, `machine_ref` and `profile_ref`. Running Check connection again starts a fresh report. [Ref #335](https://github.com/pacnpal/mcpelevator/issues/335)
+
 ### Standard Docker and Unraid image
 
 After building the approved Server, choose **Sign in here** on Server detail. Click in the displayed browser and type your credentials. Reopen the same Server within ten minutes to reconnect. **Cancel sign-in** closes the browser. After sign-in, choose **Verify account** and **Start Server**.

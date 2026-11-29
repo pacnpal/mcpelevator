@@ -263,7 +263,7 @@ def test_second_action_cannot_overlap_same_profile_login(
 def test_verify_reports_only_validated_account_state(client, built):
     assert client.post(built + "/verify").json().get("state") == "sign-in-required"
     client.post(built + "/login").raise_for_status()
-    assert client.post(built + "/verify").json() == {"state": "verified"}
+    assert client.post(built + "/verify").json()["state"] == "verified"
 
 
 def test_start_requires_verification_and_queues_existing_server(client, built):
@@ -314,7 +314,9 @@ def test_missing_browser_identifies_install_remedy(client, built, monkeypatch):
 
 def test_verify_locked_vault_identifies_unlock_remedy(client, built, monkeypatch):
     monkeypatch.setenv("FIXTURE_ERROR", "The keyring is locked")
-    assert client.post(built + "/verify").json() == {
+    result = client.post(built + "/verify").raise_for_status().json()
+    assert set(result.pop("observation")) == {"observed_at", "machine_ref", "profile_ref"}
+    assert result == {
         "state": "vault-unavailable",
         "remedy": "Unlock or enable the OS credential vault for the serving OS account, then retry.",
     }
@@ -578,7 +580,7 @@ def test_verify_uses_sealed_serving_profile(client, built):
     client.post(built + "/login").raise_for_status()
     client.patch(server, json={"secret_env": ["LISTS_PROFILE"]}).raise_for_status()
     assert client.get(server).json()["env"]["LISTS_PROFILE"] == "<hidden>"
-    assert client.post(built + "/verify").json() == {"state": "verified"}
+    assert client.post(built + "/verify").json()["state"] == "verified"
 
 
 @pytest.mark.parametrize("desktop", ["pausable-build"], indirect=True)

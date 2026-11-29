@@ -120,7 +120,7 @@ def test_unreadable_saved_session_is_storage_failure_and_can_be_verified_after_r
     assert response["state"] == "vault-unavailable"
     assert "PRIVATE-UPSTREAM-DATA" not in str(response)
     monkeypatch.delenv("FIXTURE_ERROR")
-    assert client.post(built + "/verify").json() == {"state": "verified"}
+    assert client.post(built + "/verify").json()["state"] == "verified"
 
 
 def test_offline_verification_keeps_valid_session_even_when_transport_mentions_keychain(
@@ -131,9 +131,94 @@ def test_offline_verification_keeps_valid_session_even_when_transport_mentions_k
         "FIXTURE_ERROR",
         "Unable to reach Giftful: getaddrinfo ENOTFOUND keychain.proxy.invalid",
     )
-    assert client.post(built + "/verify").json() == {
+    result = client.post(built + "/verify").raise_for_status().json()
+    assert set(result.pop("observation")) == {
+        "observed_at",
+        "machine_ref",
+        "profile_ref",
+    }
+    assert result == {
         "state": "inconclusive",
         "remedy": "Check the upstream connection and verify again.",
     }
     monkeypatch.delenv("FIXTURE_ERROR")
-    assert client.post(built + "/verify").json() == {"state": "verified"}
+    assert client.post(built + "/verify").json()["state"] == "verified"
+
+
+def test_verify_observation_uses_its_own_clock_after_passive_diagnosis(
+    client, built, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from app.db import models
+
+    now = datetime(2026, 11, 29, 12, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(models, "datetime", Clock)
+    report = diagnosis(client, built)
+    assert datetime.fromisoformat(report["checked_at"]) == now
+    assert "observation" not in report["readiness"]
+    now = datetime(2026, 11, 29, 12, 7, tzinfo=UTC)
+    result = client.post(built + "/verify").raise_for_status().json()
+    assert datetime.fromisoformat(result["observation"]["observed_at"]) == now
+
+
+def test_verify_identifies_the_serving_machine_and_current_setup_profile(
+    client, built, monkeypatch
+):
+    import re
+    import socket
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "private-owner-laptop")
+    profile = client.get(built).raise_for_status().json()["profile"]
+    client.post(built + "/login").raise_for_status()
+    result = client.post(built + "/verify").raise_for_status().json()
+    observation = result["observation"]
+    assert set(result) == {"state", "observation"}
+    assert set(observation) == {"observed_at", "machine_ref", "profile_ref"}
+    assert observation["profile_ref"] == profile
+    assert re.fullmatch(r"machine-[0-9a-f]{16}", observation["machine_ref"])
+    assert (
+        client.post(built + "/verify").json()["observation"]["machine_ref"]
+        == observation["machine_ref"]
+    )
+    monkeypatch.setattr(socket, "gethostname", lambda: "second-serving-machine")
+    assert (
+        client.post(built + "/verify").json()["observation"]["machine_ref"]
+        != observation["machine_ref"]
+    )
+
+
+def test_observation_follows_reassigned_owner_and_rejects_stale_profile(client, built):
+    from test_ownership import _reset, _setup
+
+    server = built.removesuffix("/account-setup")
+    old_profile = (
+        client.post(built + "/verify")
+        .raise_for_status()
+        .json()["observation"]["profile_ref"]
+    )
+    old_env = client.get(server).raise_for_status().json()["env"]
+    try:
+        admin, member, owner_id = _setup(client, local_runners=True)
+        client.patch(
+            server, headers=admin, json={"owner_id": owner_id}
+        ).raise_for_status()
+        assert client.post(built + "/verify", headers=admin).status_code == 403
+        client.post(built + "/build", headers=member).raise_for_status()
+        profile = client.get(built, headers=member).raise_for_status().json()["profile"]
+        result = (
+            client.post(built + "/verify", headers=member).raise_for_status().json()
+        )
+        assert result["observation"]["profile_ref"] == profile != old_profile
+        client.patch(server, headers=admin, json={"env": old_env}).raise_for_status()
+        rejected = client.post(built + "/verify", headers=member)
+        assert rejected.status_code == 409
+        assert "observation" not in rejected.json()
+    finally:
+        _reset()
