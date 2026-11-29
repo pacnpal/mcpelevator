@@ -142,7 +142,7 @@ async def preview(
             raise HTTPException(
                 409, "Preview an explicit upgrade to change the plugin binding"
             )
-        if saved.target and target_id is None:
+        if saved.target and target_id is None and "server.name" in installed.package.requests:
             target_id = saved.target["id"]
     blueprint.inputSchema.check(body.input)
     target = None

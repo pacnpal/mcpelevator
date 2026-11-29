@@ -583,6 +583,39 @@ def test_rollback_reports_an_unavailable_pinned_workflow_provider(gateway, mount
     )
 
 
+def test_failed_upgrade_keeps_candidate_when_workflow_checkpoint_lost_approval(
+    gateway, mount, monkeypatch
+):
+    import time
+
+    from test_publication_upgrade import enabled
+
+    install_pair(gateway, mount)
+    first = publish(gateway, node())
+    edit = {"server_id": first["id"], "revision": first["command"]}
+    with enabled(gateway, edit) as (path, _):
+        mount("text-formatter", "python")
+        approval(gateway, "formatters").raise_for_status()
+        plan = gateway.post(
+            API + "/preview",
+            json={"edit": {**edit, "upgrade": True}, "input": {"title": "V2", "nodes": [node()]}},
+        )
+        plan.raise_for_status()
+
+        def unavailable_port(host, port):
+            raise OSError("port unavailable")
+
+        monkeypatch.setattr("app.supervisor.ports.listen", unavailable_port)
+        result = gateway.post(API + "/commit", json={"preview_id": plan.json()["preview_id"]})
+        result.raise_for_status()
+        deadline = time.monotonic() + 30
+        while (server := gateway.get(path).json())["state"] != "failed":
+            assert time.monotonic() < deadline, server["state"]
+            time.sleep(0.1)
+        assert "no free port" in server["last_error"]
+        assert server["command"] == result.json()["revision"]
+
+
 async def test_workflow_with_separately_approved_skill_pack(
     gateway, mount, projects, tmp_path
 ):

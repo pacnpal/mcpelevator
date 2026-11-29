@@ -136,6 +136,29 @@ def test_upgrade_rechecks_original_service_binding_at_commit(gateway, mounted):
     assert commit(gateway, plan).status_code == 404
 
 
+def test_upgrade_drops_inherited_source_when_service_grant_is_removed(gateway, mounted):
+    from conftest import create_server
+
+    manifest = json.loads(mounted.read_text())
+    manifest["requests"].append("server.name")
+    mounted.write_text(json.dumps(manifest))
+    approve(gateway)
+    source = create_server(gateway, name="Selected source")
+    first = publish(gateway, target=source["id"])
+
+    manifest["requests"].remove("server.name")
+    mounted.write_text(json.dumps(manifest))
+    enable_v2(gateway, mounted)
+    upgrade = {**first, "upgrade": True}
+    assert preview(gateway, edit=upgrade, target=source["id"]).status_code == 403
+    plan = preview(gateway, edit=upgrade)
+    assert plan.status_code == 200, plan.text
+    gateway.delete("/api/servers/" + source["id"]).raise_for_status()
+    committed = commit(gateway, plan.json())
+    committed.raise_for_status()
+    assert committed.json()["id"] == first["server_id"]
+
+
 def wait_state(client, path, revision, headers=None, state="running"):
 
     until = time.monotonic() + 60

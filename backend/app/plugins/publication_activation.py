@@ -1,8 +1,14 @@
 """Remember the exact publication that passed readiness for each Server owner."""
 
 from app.db import get_engine, repo
-from app.plugins.publication import PublishedRevision, ReadyPublication
+from app.plugins.blueprints import approved_packages, catalog
+from app.plugins.publication import (
+    PublishedRevision,
+    ReadyPublication,
+    require_restore_grants,
+)
 from app.registry import service
+from fastapi import HTTPException
 from sqlmodel import Session
 
 
@@ -44,6 +50,14 @@ def observe_activation(snapshot, *, ready):
                 and prior.server_id == server.id
                 and prior.blueprint == server.source
             ):
+                approved = approved_packages(session)
+                current = catalog(session, approved).get(prior.blueprint)
+                if current is None:
+                    return
+                try:
+                    require_restore_grants(prior, current[0], approved)
+                except HTTPException:
+                    return
                 server.command = prior.id
                 server.name = prior.title
                 server.config_hash = service.compute_hash(server)
