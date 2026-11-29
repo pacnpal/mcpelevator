@@ -87,6 +87,7 @@ class InputSchema(ObjectFields):
 
 
 class Blueprint(WireModel):
+    editor: Literal["workflow"] | None = None
     id: Name
     point: Literal["server.blueprint@1"]
     inputSchema: InputSchema
@@ -103,23 +104,42 @@ class SkillPack(WireModel):
     tools: list[str] = Field(default_factory=list, max_length=16)
 
 
+class WorkflowStep(WireModel):
+    id: Name
+    point: Literal["workflow.step@1"]
+    input: Literal["string", "integer", "boolean"]
+    output: Literal["string", "integer", "boolean"]
+
+
+InvokeGrant = Annotated[
+    str,
+    Field(
+        pattern=r"^workflow\.invoke:[a-z][a-z0-9.-]*/[a-z][a-z0-9-]*$", max_length=180
+    ),
+]
+
+
 class Package(WireModel):
     manifestVersion: Literal[1]
     hostApi: Literal["^1.0.0"]
     id: Namespace
     name: Name
     version: Version
-    requests: list[Literal["server.name", "server.publish"]] = Field(max_length=2)
+    requests: list[Literal["server.name", "server.publish"] | InvokeGrant] = Field(
+        max_length=32
+    )
     requires: dict[str, Version] = Field(max_length=16)
     worker: Worker | None = None
-    contributes: list[Blueprint | SkillPack] = Field(min_length=1, max_length=32)
+    contributes: list[Blueprint | WorkflowStep | SkillPack] = Field(
+        min_length=1, max_length=32
+    )
 
     @model_validator(mode="after")
-    def blueprint_worker(self):
+    def requires_executable_worker(self):
         if self.worker is None and any(
-            isinstance(b, Blueprint) for b in self.contributes
+            not isinstance(b, SkillPack) for b in self.contributes
         ):
-            raise ValueError("Blueprint requires a worker")
+            raise ValueError("Blueprints and workflow steps require a worker")
         return self
 
 
@@ -138,6 +158,14 @@ class Installed:
             f"{self.package.id}/{b.id}"
             for b in self.package.contributes
             if isinstance(b, Blueprint)
+        ]
+
+    @property
+    def contribution_ids(self):
+        return [
+            f"{self.package.id}/{entry.id}"
+            for entry in self.package.contributes
+            if not isinstance(entry, SkillPack)
         ]
 
     @property
@@ -162,9 +190,10 @@ class Installed:
 MAX_PACKAGE_BYTES = 131_072
 
 
-def packages(manifest_type=Package) -> list[Installed]:
+def packages(manifest_type=Package, *, root=None) -> list[Installed]:
     found = []
-    root = get_settings().data_dir / "plugins"
+    if root is None:
+        root = get_settings().data_dir / "plugins"
     for path in sorted(root.glob("*/*.json")):
         if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             continue
@@ -182,7 +211,7 @@ def packages(manifest_type=Package) -> list[Installed]:
 
 
 def collisions(entries):
-    counts = Counter(key for item in entries for key in item.blueprint_ids)
+    counts = Counter(key for item in entries for key in item.contribution_ids)
     return {key for key, count in counts.items() if count > 1}
 
 
@@ -216,9 +245,15 @@ def validate_activation(candidate, installed, session):
     for dep in dependencies(candidate, {item.id: item for item in installed}).values():
         if dep.id not in approved:
             raise HTTPException(409, f"Unapproved dependency: {dep.id}")
-        for key in dep.blueprint_ids:
-            if key in ambiguous:
-                raise HTTPException(409, f"Duplicate blueprint: {key}")
+        for contribution in dep.package.contributes:
+            key = f"{dep.package.id}/{contribution.id}"
+            if not isinstance(contribution, SkillPack) and key in ambiguous:
+                kind = (
+                    "workflow step"
+                    if isinstance(contribution, WorkflowStep)
+                    else "blueprint"
+                )
+                raise HTTPException(409, f"Duplicate {kind}: {key}")
 
 
 def dependencies(candidate, by_id):
@@ -246,10 +281,12 @@ def dependencies(candidate, by_id):
     return resolved
 
 
-def approved_packages(session):
-    approved = {p.id: p for p in packages() if p.review(session)["enabled"]}
+def approved_packages(session, root=None):
+    approved = {p.id: p for p in packages(root=root) if p.review(session)["enabled"]}
     ambiguous = collisions(approved.values())
-    return {k: p for k, p in approved.items() if ambiguous.isdisjoint(p.blueprint_ids)}
+    return {
+        k: p for k, p in approved.items() if ambiguous.isdisjoint(p.contribution_ids)
+    }
 
 
 def package_pins(installed, approved):

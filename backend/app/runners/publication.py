@@ -19,7 +19,7 @@ def build(server: Server) -> ProcessSpec:
             str(get_settings().resolved_db_path.resolve()),
             server.id,
             server.command,
-            str((get_settings().data_dir / "plugins").resolve()),
+            str(get_settings().data_dir.resolve() / "plugins"),
         ],
         minimal_env=True,
         disabled_tools=list(server.disabled_tools or []),

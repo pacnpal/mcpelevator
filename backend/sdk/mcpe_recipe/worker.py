@@ -4,7 +4,7 @@ import json
 import sys
 
 
-def _serve(preview_fn):
+def _serve(preview_fn, invoke_fn=None):
     lines = iter(sys.stdin)
 
     def write(frame):
@@ -17,6 +17,9 @@ def _serve(preview_fn):
             return
         if method == "initialize" and "blueprint/1" in request["params"]["versions"]:
             result = {"version": "blueprint/1"}
+        elif method == "workflow.invoke":
+            params = request["params"]
+            result = invoke_fn(params["step"], params["input"])
         elif method == "dispatch":
             params = request["params"]
 

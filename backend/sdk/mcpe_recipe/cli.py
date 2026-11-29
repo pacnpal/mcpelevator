@@ -103,7 +103,10 @@ def main():
             adapter = Path(__file__).with_name("worker.py").read_text(encoding="utf-8")
             document["worker"] = {
                 "runtime": "python",
-                "source": source + "\n" + adapter + "\n_serve(preview)\n",
+                "source": source
+                + "\n"
+                + adapter
+                + "\n_serve(globals().get('preview'), globals().get('invoke'))\n",
             }
             print(json.dumps(document, sort_keys=True, separators=(",", ":")))
             return
