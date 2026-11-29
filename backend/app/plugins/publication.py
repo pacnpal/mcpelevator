@@ -1,0 +1,204 @@
+"""An authored revision keeps the owner's authoring input separate from published content."""
+
+import secrets
+import time
+from typing import Annotated
+
+from app.auth import policy
+from app.auth.principal import Principal, current_principal, refresh
+from app.db import get_session, repo
+from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.registry import service
+from app.util import new_id
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import Field as Limit
+from sqlalchemy import JSON, Column
+from sqlmodel import Field, Session, SQLModel, delete, select
+
+router = APIRouter()
+Database = Annotated[Session, Depends(get_session)]
+
+ComponentName = Annotated[str, Limit(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]
+ResourceUri = Annotated[
+    str,
+    Limit(
+        pattern=r"^[a-z][a-z0-9+.-]*://[a-zA-Z0-9.-]+(/[a-zA-Z0-9._~-]+)*$",
+        max_length=512,
+    ),
+]
+Content = Annotated[str, Limit(min_length=1, max_length=131072)]
+
+
+class Publication(WireModel):
+    pages: dict[ResourceUri, Content] = Limit(max_length=128)
+    messages: dict[ComponentName, Content] = Limit(max_length=128)
+
+
+class PublishedRevision(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    blueprint: str
+    principal: str
+    pins: dict = Field(sa_column=Column(JSON))
+    expires: float
+    title: str
+    authoring: dict = Field(sa_column=Column(JSON))
+    plan: dict = Field(sa_column=Column(JSON))
+    target: dict | None = Field(default=None, sa_column=Column(JSON))
+    edit: dict | None = Field(default=None, sa_column=Column(JSON))
+    server_id: str | None = None
+
+
+def now():
+    return time.time()
+
+
+def caller_key(principal):
+    return principal.user_id or ("admin:" + principal.name)
+
+
+def save_preview(session, principal, key, pins, plan, edit, target, authoring):
+    session.exec(
+        delete(PublishedRevision).where(
+            PublishedRevision.server_id.is_(None), PublishedRevision.expires <= now()
+        )
+    )
+    caller = caller_key(principal)
+    pending = session.exec(
+        select(PublishedRevision.id)
+        .where(
+            PublishedRevision.server_id.is_(None), PublishedRevision.principal == caller
+        )
+        .limit(64)
+    ).all()
+    if len(pending) >= 64:
+        raise HTTPException(429, "Too many pending previews")
+    revision = PublishedRevision(
+        id=secrets.token_urlsafe(18),
+        blueprint=key,
+        principal=caller,
+        pins=pins,
+        expires=now() + 600,
+        title=plan.title,
+        plan=plan.model_dump(),
+        authoring=authoring,
+        edit=edit,
+        target=target,
+    )
+    session.add(revision)
+    session.commit()
+    return {
+        **plan.model_dump(exclude={"publication"}),
+        "preview_id": revision.id,
+        "expires_at": revision.expires,
+    }
+
+
+def editable_server(session, principal, key, server_id, expected):
+    server = policy.require_visible_server(
+        principal, repo.get_server(session, server_id)
+    )
+    if (
+        server.runner != "publication"
+        or server.command != expected
+        or server.source != key
+    ):
+        raise HTTPException(409, "Server revision changed")
+    return server
+
+
+class CommitRequest(WireModel):
+    preview_id: str
+
+
+@router.post("/{namespace}/{name}/commit")
+def commit(
+    namespace: str,
+    name: str,
+    body: CommitRequest,
+    session: Database,
+    principal: Annotated[Principal, Depends(current_principal)],
+):
+    with service.config_write_lock():
+        session.rollback()
+        principal = refresh(session, principal)
+        if principal is None:
+            raise HTTPException(401, "Credential expired")
+        revision = session.get(PublishedRevision, body.preview_id)
+        if (
+            revision is None
+            or revision.principal != caller_key(principal)
+            or revision.blueprint != f"{namespace}/{name}"
+        ):
+            raise HTTPException(404, "Preview unavailable")
+        if revision.expires <= now():
+            raise HTTPException(410, "Preview expired")
+        approved = approved_packages(session)
+        current = catalog(session, approved).get(revision.blueprint)
+        if current is None or package_pins(current[0], approved) != revision.pins:
+            raise HTTPException(409, "Blueprint approval changed")
+        if revision.target:
+            target = revision.target
+            source = policy.require_visible_server(
+                principal, repo.get_server(session, target["id"])
+            )
+            if (
+                source.owner_generation != target["generation"]
+                or source.name != target["name"]
+            ):
+                raise HTTPException(409, "Preview source changed")
+        if revision.server_id is None and revision.edit:
+            edit = revision.edit
+            server = editable_server(
+                session,
+                principal,
+                revision.blueprint,
+                edit["server_id"],
+                edit["revision"],
+            )
+            if server.owner_generation != edit["generation"]:
+                raise HTTPException(409, "Server ownership changed")
+            revision.server_id = server.id
+            server.command = revision.id
+            server.name = revision.title
+            server.config_hash = service.compute_hash(server)
+            session.add(revision)
+            repo.save_server(session, server)
+        elif revision.server_id is None:
+            server = service.published_server(
+                session,
+                server_id=new_id(),
+                title=revision.title,
+                owner_id=principal.user_id,
+                blueprint=revision.blueprint,
+                revision=revision.id,
+            )
+            revision.server_id = server.id
+            session.add(revision)
+            repo.create_server(session, server)
+        else:
+            server = policy.require_visible_server(
+                principal, repo.get_server(session, revision.server_id)
+            )
+        return {"id": server.id, "slug": server.slug, "revision": revision.id}
+
+
+@router.get("/{namespace}/{name}/servers/{server_id}")
+def definition(
+    namespace: str,
+    name: str,
+    server_id: str,
+    session: Database,
+    principal: Annotated[Principal, Depends(current_principal)],
+):
+    server = policy.require_visible_server(
+        principal, repo.get_server(session, server_id)
+    )
+    key = f"{namespace}/{name}"
+    revision = (
+        session.get(PublishedRevision, server.command)
+        if server.runner == "publication"
+        else None
+    )
+    if revision is None or revision.server_id != server.id or revision.blueprint != key:
+        raise HTTPException(404, "Definition unavailable")
+    return {**revision.authoring, "id": key, "revision": revision.id}

@@ -1,0 +1,29 @@
+import { request } from './api';
+
+export type Scalar = string | number | boolean;
+export type Row = Record<string, Scalar>;
+export type Simple = { type: 'string' | 'integer' | 'boolean' };
+type Collection = { type: 'array'; items: { properties: Record<string, Simple>; required: string[] } };
+export type Blueprint = {
+	id: string;
+	inputSchema: { properties: Record<string, Simple | Collection>; required: string[] };
+};
+export type AuthoringInput = Record<string, Scalar | Row[]>;
+export type Edit = { server_id: string; revision: string };
+
+export function definition(id: string, serverId: string) {
+	return request<Blueprint & { input: AuthoringInput; revision: string }>(
+		`/blueprints/${id.split('/').map(encodeURIComponent).join('/')}/servers/${encodeURIComponent(serverId)}`
+	);
+}
+
+export type Plan = { preview_id: string; title: string; tools: string[]; resources: string[]; prompts: string[] };
+
+export const blueprints = () => request<Blueprint[]>('/blueprints?publishable=true');
+export const label = (name: string) => name.split(/[-_]/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+
+export function submit<T>(id: string, action: 'preview' | 'commit', body: unknown) {
+	return request<T>(`/blueprints/${id.split('/').map(encodeURIComponent).join('/')}/${action}`, {
+		method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+	});
+}

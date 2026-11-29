@@ -39,7 +39,7 @@ class Property(WireModel):
     type: Literal["string", "integer", "boolean"]
 
 
-class InputSchema(WireModel):
+class ObjectFields(WireModel):
     type: Literal["object"]
     properties: dict[FieldName, Property] = Field(max_length=64)
     required: list[FieldName] = Field(max_length=64)
@@ -58,11 +58,32 @@ class InputSchema(WireModel):
             prop = self.properties.get(key)
             if prop is None:
                 raise HTTPException(422, {"code": "unknown_field"})
+            if isinstance(prop, ObjectList):
+                if not isinstance(value, list) or len(value) > 128:
+                    raise HTTPException(
+                        422, {"field": key, "code": "expected_bounded_list"}
+                    )
+                for item in value:
+                    if not isinstance(item, dict):
+                        raise HTTPException(
+                            422, {"field": key, "code": "expected_object"}
+                        )
+                    prop.items.check(item)
+                continue
             expected = {"string": str, "integer": int, "boolean": bool}[prop.type]
             if type(value) is not expected:
                 raise HTTPException(
                     422, {"field": key, "code": f"expected_{prop.type}"}
                 )
+
+
+class ObjectList(WireModel):
+    type: Literal["array"]
+    items: ObjectFields
+
+
+class InputSchema(ObjectFields):
+    properties: dict[FieldName, Property | ObjectList] = Field(max_length=64)
 
 
 class Blueprint(WireModel):
@@ -77,7 +98,7 @@ class Package(WireModel):
     id: Namespace
     name: Name
     version: Version
-    requests: list[Literal["server.name"]] = Field(max_length=1)
+    requests: list[Literal["server.name", "server.publish"]] = Field(max_length=2)
     requires: dict[str, Version] = Field(max_length=16)
     worker: Worker
     contributes: list[Blueprint] = Field(min_length=1, max_length=32)
@@ -174,3 +195,27 @@ def dependencies(candidate, by_id):
 
     visit(candidate, ())
     return resolved
+
+
+def approved_packages(session):
+    approved = {p.id: p for p in packages() if p.review(session)["enabled"]}
+    ambiguous = collisions(approved.values())
+    return {k: p for k, p in approved.items() if ambiguous.isdisjoint(p.blueprint_ids)}
+
+
+def package_pins(installed, approved):
+    return {k: p.pin for k, p in dependencies(installed, approved).items()}
+
+
+def catalog(session, approved=None):
+    if approved is None:
+        approved = approved_packages(session)
+    entries = {}
+    for item in approved.values():
+        try:
+            dependencies(item, approved)
+        except HTTPException:
+            continue
+        for blueprint in item.package.contributes:
+            entries[f"{item.package.id}/{blueprint.id}"] = (item, blueprint)
+    return entries

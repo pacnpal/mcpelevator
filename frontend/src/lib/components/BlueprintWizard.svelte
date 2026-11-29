@@ -1,0 +1,103 @@
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { errorMessage } from '#lib/api.js';
+	import { label, submit, type AuthoringInput, type Edit, type Blueprint, type Plan, type Row, type Scalar, type Simple } from '#lib/publication.js';
+
+	let { blueprint, initial = {}, edit }: { blueprint: Blueprint; initial?: AuthoringInput; edit?: Edit } = $props();
+	let values = $state<AuthoringInput>(untrack(() => structuredClone($state.snapshot(initial))));
+	let plan = $state<Plan | null>(null);
+	let busy = $state(false);
+	let error = $state('');
+
+	function rows(key: string): Row[] {
+		const value = values[key];
+		return Array.isArray(value) ? value : [];
+	}
+
+	function addRow(key: string, properties: Record<string, Simple>) {
+		const row = Object.fromEntries(Object.entries(properties).map(([name, rule]) =>
+			[name, rule.type === 'boolean' ? false : rule.type === 'integer' ? 0 : '']
+		));
+		values[key] = [...rows(key), row];
+		plan = null;
+	}
+
+	async function review() {
+		if (busy) return;
+		busy = true;
+		error = '';
+		plan = null;
+		try {
+			plan = await submit<Plan>(blueprint.id, 'preview', { input: values, edit });
+		} catch (err) {
+			error = errorMessage(err);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function create() {
+		if (busy || !plan) return;
+		busy = true;
+		error = '';
+		try {
+			const result = await submit<{ id: string }>(blueprint.id, 'commit', { preview_id: plan.preview_id });
+			await goto(`/server/${result.id}`);
+		} catch (err) {
+			error = errorMessage(err);
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+{#snippet field(name: string, rule: Simple, value: Scalar | undefined, change: (v: Scalar) => void)}
+	<label class="grid gap-1 text-sm">
+		{label(name)}
+		{#if rule.type === 'boolean'}
+			<input type="checkbox" checked={value === true} onchange={(e) => { change(e.currentTarget.checked); plan = null; }} />
+		{:else if rule.type === 'integer'}
+			<input class="rounded border p-2" type="number" step="1" value={Number(value ?? 0)}
+				oninput={(e) => { change(e.currentTarget.valueAsNumber); plan = null; }} />
+		{:else}
+			<textarea class="rounded border p-2" rows="2" value={String(value ?? '')}
+				oninput={(e) => { change(e.currentTarget.value); plan = null; }}></textarea>
+		{/if}
+	</label>
+{/snippet}
+
+<section class="space-y-4 rounded-xl border border-[var(--color-line)] p-5">
+	<fieldset disabled={busy} class="grid gap-4">
+		{#each Object.entries(blueprint.inputSchema.properties) as [key, rule] (key)}
+			{#if rule.type === 'array'}
+				<fieldset class="grid gap-3">
+					<legend class="font-semibold">{label(key)}</legend>
+					{#each rows(key) as row, i (row)}
+						<div class="grid gap-2 rounded-lg border border-[var(--color-line)] p-3">
+							{#each Object.entries(rule.items.properties) as [name, prop] (name)}
+								{@render field(name, prop, row[name], v => { row[name] = v; })}
+							{/each}
+							<button onclick={() => { values[key] = rows(key).filter((_, n) => n !== i); plan = null; }}>Remove item</button>
+						</div>
+					{/each}
+					<button class="justify-self-start rounded border px-3 py-1" onclick={() => addRow(key, rule.items.properties)}>Add item</button>
+				</fieldset>
+			{:else}
+				{@render field(key, rule, values[key] as Scalar, v => { values[key] = v; })}
+			{/if}
+		{/each}
+		<button class="justify-self-start rounded border px-3 py-1" onclick={review}>Preview</button>
+	</fieldset>
+	{#if plan}
+		<h2 class="font-semibold">{plan.title}</h2>
+		{#each [['Tools', plan.tools], ['Resources', plan.resources], ['Prompts', plan.prompts]] as [heading, items]}
+			{#if Array.isArray(items) && items.length}
+				<h3 class="text-sm font-medium">{heading}</h3>
+				<ul>{#each items as item}<li class="break-all font-mono text-sm">{item}</li>{/each}</ul>
+			{/if}
+		{/each}
+		<button class="rounded border px-3 py-2" disabled={busy} onclick={create}>{edit ? 'Publish changes' : 'Create Server'}</button>
+	{/if}
+	{#if error}<p role="alert">{error}</p>{/if}
+</section>
