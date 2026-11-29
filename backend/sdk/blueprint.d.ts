@@ -1,3 +1,38 @@
+export interface DetachedLaunch {
+  runner: 'npx' | 'uvx' | 'command' | 'docker' | 'remote' | 'openapi' | 'graphql';
+  command: string;
+  args?: string[];
+  run_args?: string[];
+  cwd?: string | null;
+  setup_script?: string;
+  repo_url?: string;
+  repo_ref?: string;
+  post_clone_script?: string;
+  openapi_document?: string;
+  graphql_schema?: string;
+  pin_mcp1?: boolean;
+  mcp_http?: boolean;
+  rest_openapi?: boolean;
+  auth_provider?: 'inherit' | 'none' | 'bearer' | 'oauth';
+  disabled_tools?: string[];
+  tool_overrides?: Record<string, { name?: string; description?: string; aliases?: string[] }>;
+  normalize_schema_dialect?: boolean;
+  serialize_client_requests?: boolean;
+  attach_stderr_on_error?: boolean;
+  oauth?: boolean;
+  oauth_scopes?: string;
+  oauth_client_mode?: 'inherit' | 'auto' | 'cimd' | 'dcr';
+  idle_timeout_s?: number | null;
+  start_timeout_s?: number | null;
+  repo_build_timeout_s?: number | null;
+  health_check_tool?: string | null;
+  health_check_arguments?: Record<string, unknown> | null;
+  health_check_command?: string | null;
+  health_check_interval_s?: number | null;
+  /** Required environment variables or upstream headers. Declare names here. */
+  required_env?: string[];
+}
+
 export interface WorkflowNode {
   id: string;
   source: string;
@@ -15,6 +50,8 @@ export interface PreviewPlan {
   tools: string[];
   resources: string[];
   prompts: string[];
+  /** Requires the server.plan grant. Commit uses an existing runner. */
+  detached?: DetachedLaunch;
   /** Requires the server.publish grant. Page and message keys match the preview lists. */
   publication?: {
     workflow?: WorkflowNode[];

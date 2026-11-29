@@ -14,13 +14,22 @@ export type AuthoringInput = Record<string, Scalar | Row[]>;
 export type Edit = { server_id: string; revision: string };
 
 export function definition(id: string, serverId: string) {
-	return request<Blueprint & { input: AuthoringInput; revision: string }>(
+	return request<Blueprint & { input: AuthoringInput; revision: string; missing_dependencies?: string[] }>(
 		`/blueprints/${id.split('/').map(encodeURIComponent).join('/')}/servers/${encodeURIComponent(serverId)}`
 	);
 }
 
 type ReviewedNode = WorkflowStep & { source: string; step: string; prefix: string };
-export type Plan = { workflow?: ReviewedNode[]; preview_id: string; title: string; tools: string[]; resources: string[]; prompts: string[] };
+export type Plan = {
+	workflow?: ReviewedNode[];
+	preview_id?: string;
+	title: string;
+	tools: string[];
+	resources: string[];
+	prompts: string[];
+	execution?: 'detached' | 'plugin-backed';
+	detached?: { runner: string; command: string; args?: string[]; required_env: string[] };
+};
 
 export const blueprints = () => request<Blueprint[]>('/blueprints?publishable=true');
 export const label = (name: string) => name.split(/[-_]/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');

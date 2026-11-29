@@ -115,7 +115,8 @@ class Package(WireModel):
     name: Name
     version: Version
     requests: list[
-        Literal["server.name", "server.publish", "workspace.change"] | InvokeGrant
+        Literal["server.name", "server.publish", "server.plan", "workspace.change"]
+        | InvokeGrant
     ] = Field(max_length=32)
     requires: dict[str, Version] = Field(max_length=16)
     worker: Worker

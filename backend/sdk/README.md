@@ -75,3 +75,29 @@ The SDK uses newline-delimited JSON-RPC 2.0. The host sends `initialize` with `v
 One short-lived worker serves each preview. The host allows four concurrent previews per contribution and sixteen per gateway process. A full slot returns 429. Handshake and dispatch have five- and fifteen-second deadlines. Frames are limited to 1 MiB and packages to 128 KiB. The host sends a shutdown notification on success or a cancel notification with the pending request ID on failure. It allows 200 ms for exit and reaps the process group when the preview ends. Worker faults return sanitized 502 responses and deadlines return 504.
 
 Run `bash backend/sdk/tests/blueprints/external.sh` with a writable uv cache to build both SDKs offline and reverse the provider and consumer languages over a real authenticated gateway socket.
+
+### Create a detached Server
+
+Request `server.plan` and return a `detached` launch plan alongside the title and preview catalog. For example, a remote runner plan can use:
+
+```json
+{
+  "title": "Research library",
+  "tools": [],
+  "resources": [],
+  "prompts": [],
+  "detached": {
+    "runner": "remote",
+    "command": "https://library.example/mcp",
+    "required_env": ["Authorization"]
+  }
+}
+```
+
+Declare credential names in `required_env`. The owner fills those bindings under Headers or Environment in the Server editor. The host seals the values and requires them before Start. Keep credentials in bindings and keep launch fields such as command lines and repository URLs credential-free.
+
+Detached previews report the effective runner and are committed through the same `/{namespace}/{name}/commit` endpoint as plugin-backed publications. Approval of the wizard and its required packages is checked again at commit. Detached Servers start disabled and run independently of the wizard after commit. Plugin-backed publications retain their saved definition and report missing pinned dependencies in Edit.
+
+**Export definition** downloads the versioned launch configuration and binding names. Import that JSON in **Add a server → Import definition** or use `POST /api/servers/import-definition`. Use **Clone** to create another disabled Server with fresh bindings from the same definition. The control MCP offers `export_server_definition` and `import_server_definition`.
+
+A Server with a bound tool policy can be cloned on the same gateway. The clone retains the pinned policy. Portable export returns a conflict for policy-bound Servers.

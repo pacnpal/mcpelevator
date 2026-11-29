@@ -1165,16 +1165,28 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
         try:
             with anyio.fail_after(timeout):
                 async with lock:
-                    if self.mode == "auto" and self.session.protocol_version is None and not self.transport.legacy_only:
+                    if (
+                        self.mode == "auto"
+                        and self.session.protocol_version is None
+                        and not self.transport.legacy_only
+                    ):
                         rc = fastmcp_request_ctx.get()
-                        # A remote peer can publish Skills alongside tools that need
-                        # a handshake for task metadata or server-initiated requests.
-                        remote_tools = (
-                            isinstance(self.transport, StreamableHttpTransport)
-                            and rc is not None
-                            and rc._srctx.method in ("tools/list", "tools/call")
+                        remote = isinstance(self.transport, StreamableHttpTransport)
+                        method = rc._srctx.method if rc is not None else None
+                        # Preserve handshake-era tool fields for legacy clients
+                        # and a push channel for callers that can supply input.
+                        legacy_caller = (
+                            rc is not None and rc.protocol_version not in MODERN_PROTOCOL_VERSIONS
                         )
-                        await negotiate_direct(self.session, remote_tools=remote_tools)
+                        can_supply_input = rc is not None and method in _INTERACTIVE and any(
+                            rc.session.check_client_capability(capability)
+                            for capability, _, _ in _INPUT_KINDS.values()
+                        )
+                        await negotiate_direct(
+                            self.session,
+                            prefer_handshake=not remote or legacy_caller or can_supply_input,
+                            remote_tools=remote and method in ("tools/list", "tools/call"),
+                        )
                     await super()._negotiate(timeout)
         except TimeoutError as e:
             raise RuntimeError("Failed to initialize server session") from e

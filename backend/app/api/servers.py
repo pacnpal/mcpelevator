@@ -63,6 +63,7 @@ from app.runners import repo as repo_checkout
 from app.groups import registry as group_registry
 from app.outcomes.calls import observe
 from app.plugins.serving_policy import visible_tools
+from app.plugins import detached, publication
 from app.registry import service
 from app.registry import settings as runtime_settings
 
@@ -211,9 +212,12 @@ def _set_enabled_visible(
     is reentrant, so set_enabled's own acquisition is a no-op)."""
     with service.config_write_lock():
         session.expire_all()  # re-reads must see state committed while we waited
-        policy.require_visible_server(
-            _fresh(session, principal), repo.get_server(session, server_id)
-        )
+        fresh = _fresh(session, principal)
+        server = policy.require_visible_server(fresh, repo.get_server(session, server_id))
+        if enabled:
+            publication.require_dependencies(session, server)
+            if server.required_env is not None:
+                policy.require_runner_allowed(fresh, service.effective_runner(server.runner, server.command))
         return service.set_enabled(session, server_id, enabled)
 
 
@@ -285,8 +289,15 @@ def _detail(
     live = _live_state(server, sup, session)
     summary = _summary(server, sup, session, base, live)
     tools = live[4]
+    execution = None
+    if server.required_env is not None:
+        execution = "detached"
+    elif server.runner == "publication":
+        execution = "plugin-backed"
     return ServerDetail(
         **summary.model_dump(),
+        execution=execution,
+        missing_bindings=service.missing_bindings(server),
         command=server.command,
         args=server.args,
         run_args=server.run_args or [],
@@ -340,6 +351,39 @@ async def list_servers(
     base = copy_base_url(request)
     servers = policy.visible_servers(principal, repo.list_servers(session))
     return [_summary(s, sup, session, base) for s in servers]
+
+
+@router.get("/servers/{server_id}/definition", response_model=detached.Definition)
+def export_detached_definition(
+    server_id: str,
+    session: Session = Depends(get_session),
+    principal: Principal = Depends(current_principal),
+):
+    server = _visible(principal, session, server_id)
+    if server.required_env is None:
+        raise HTTPException(404, "Detached definition unavailable")
+    if server.tool_policies:
+        raise HTTPException(409, "Definitions with instance-bound tool policies cannot be exported")
+    try:
+        return detached.definition(server)
+    except ValueError:
+        raise HTTPException(422, "The saved launch configuration cannot be exported") from None
+
+
+@router.post("/servers/import-definition", response_model=ServerSummary, status_code=201)
+def import_detached_definition(
+    payload: detached.Definition,
+    request: Request,
+    session: Session = Depends(get_session),
+    principal: Principal = Depends(current_principal),
+):
+    with service.config_write_lock():
+        session.rollback()
+        server = detached.prepare(
+            session, _fresh(session, principal), payload.launch, name=payload.name, source="definition"
+        )
+        repo.create_server(session, server)
+    return _summary(server, request.app.state.supervisor, session, copy_base_url(request))
 
 
 @router.post("/servers", response_model=ServerSummary, status_code=201)

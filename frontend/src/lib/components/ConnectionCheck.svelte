@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AccountReadiness from './AccountReadiness.svelte';
 	import GroupCheckTarget from './GroupCheckTarget.svelte';
 	import { errorMessage } from '#lib/api.js';
 	import type { GroupInfo } from '#lib/types.js';
@@ -53,6 +54,11 @@
 			{#if report.protocol_revision} · MCP {report.protocol_revision}{/if}
 			{#if report.generation} · Run <code>{report.generation}</code>{/if}
 		</p>
+		{#if !group && report.readiness}
+			<AccountReadiness {serverId} {report} onverified={(checked, status) => {
+				if (checked === report && report.readiness) report.readiness.account = status;
+			}} />
+		{/if}
 		<ol class="divide-y divide-[var(--color-line)] text-sm">
 			{#each report.stages as stage (stage.stage)}
 				<li class="py-2">

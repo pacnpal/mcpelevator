@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 
 from app.plugins.blueprints import WireModel
+from app.plugins.detached import Launch
 from app.plugins.publication import Publication
 from fastapi import HTTPException
 from pydantic import Field, model_validator
@@ -42,6 +43,7 @@ def capacity(blueprint):
 
 class PreviewPlan(WireModel):
     publication: Publication | None = None
+    detached: Launch | None = None
     title: str = Field(min_length=1, max_length=200)
     tools: list[str] = Field(max_length=128)
     resources: list[str] = Field(max_length=128)
@@ -49,6 +51,8 @@ class PreviewPlan(WireModel):
 
     @model_validator(mode="after")
     def matches_publication(self):
+        if self.publication is not None and self.detached is not None:
+            raise ValueError("Choose one execution mode")
         if self.publication is None:
             return self
         if (
