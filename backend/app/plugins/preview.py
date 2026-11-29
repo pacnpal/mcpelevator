@@ -134,7 +134,6 @@ async def preview(
                 409, "Preview an explicit upgrade to change the plugin binding"
             )
         if saved.target and target_id is None:
-            publication.require_target(session, principal, saved.target)
             target_id = saved.target["id"]
     blueprint.inputSchema.check(body.input)
     target = None

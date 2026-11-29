@@ -329,3 +329,22 @@ def test_a_sibling_revision_cannot_supply_a_rollback(gateway, approved, owners):
         gateway, headers=ada, edit={**first, "restore": other["revision"]}, input={}
     )
     assert denied.status_code == 404
+
+
+def test_edit_refreshes_an_inherited_source_after_rename(gateway, mounted):
+    from conftest import create_server
+
+    manifest = json.loads(mounted.read_text())
+    manifest["requests"].append("server.name")
+    mounted.write_text(json.dumps(manifest))
+    approve(gateway)
+    source = create_server(gateway, name="Original source")
+    edit = publish(gateway, target=source["id"])
+    path = "/api/servers/" + source["id"]
+
+    gateway.patch(path, json={"name": "Renamed source"}).raise_for_status()
+    reviewed = preview(gateway, edit=edit)
+    assert reviewed.status_code == 200, reviewed.text
+    gateway.patch(path, json={"name": "Final name"}).raise_for_status()
+    assert commit(gateway, reviewed.json()).status_code == 409
+    assert publish(gateway, edit=edit)["server_id"] == edit["server_id"]
