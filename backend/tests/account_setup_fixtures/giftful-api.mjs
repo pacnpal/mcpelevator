@@ -1,6 +1,12 @@
 // Offline GraphQL boundary for the pinned upstream CLI and its stock stdio peer.
+import { appendFileSync } from 'node:fs';
+
 globalThis.fetch = async (_url, options) => {
   const {query, variables} = JSON.parse(options.body);
+  if (process.env.FIXTURE_REQUEST_LOG) {
+    appendFileSync(process.env.FIXTURE_REQUEST_LOG, query.match(/(?:query|mutation) (\w+)/)?.[1] + '\n');
+  }
+  if (process.env.FIXTURE_OFFLINE) throw new Error('Synthetic upstream offline');
   const user = {id: 42, username: 'fixture-owner'};
   const session = {user, accessToken: 'synthetic-access'};
   let data;

@@ -30,7 +30,15 @@ Pin the referee source at [modelcontextprotocol/conformance@96a6f947](https://gi
 | Server, including OAuth resource-server behavior | Direct and grouped Streamable HTTP endpoints | Modern `server-stateless`; handshake `server-initialize`; both `tools-list`, `tools-call-simple-text`, `dns-rebinding-protection`. |
 | Client, including OAuth client behavior | Gateway bridge talking to the referee's upstream through the remote runner | Modern `request-metadata`; handshake `initialize`; both `tools_call`, `auth/metadata-default`, `auth/scope-from-www-authenticate`, and `auth/resource-mismatch`. The client leg needs an adapter that points a disposable remote Server at the referee and drives it via the gateway. |
 
-The focused qualification below exercises the core discovery and tool-call paths with an installed SDK. The official referee and its client adapter were unavailable for this run. All required referee scenarios are pending, with no known-failure baseline. Scenarios marked `not_scored` in the pinned files remain optional or unscored. Extension and authorization-server evidence remain outside this qualification.
+The baseline below exercises the core discovery and tool-call paths with an installed SDK. The official referee and its client adapter were unavailable for this run. The baseline included zero official scenarios. Scenarios marked `not_scored` in the pinned files remain optional or unscored. Extension and authorization-server evidence remain outside this qualification.
+
+### Modern remote tool call (#405)
+
+The pinned referee's `2026-07-28` **client** scenario `tools_call` exercises the gateway as the upstream MCP client for a remote Server. On gateway base `81686bf7`, the referee accepted discovery and rejected the subsequent unversioned `initialize` with HTTP 400 and MCP error `-32020`. The stock client control returned “The sum of 2 and 3 is 5”.
+
+On November 29, 2026, the same referee ran against the #405 gateway over loopback. The remote Server reached readiness on its first Startup attempt. A stock MCP client negotiated `2026-07-28` at `/s/referee-2026-07-28-tools-call/mcp`, listed `add_numbers`, and received “The sum of 2 and 3 is 5”. The referee exited 0 with `tool-add-numbers` and `wire-schema-valid` both successful.
+
+This rerun covered **1 of 32 required modern client scenarios**. It skipped the other 31, all 37 modern server scenarios, the handshake revision, and the optional and unscored scenarios. Legacy backchannel and Tasks regression checks use separate fixtures and are outside those counts. [Pinned requirement set](https://github.com/modelcontextprotocol/conformance/blob/96a6f9478b7f2e125cf0360a213383cf57533893/requirements/2026-07-28.yaml)
 
 ## Measurements
 
@@ -57,4 +65,4 @@ The run verified **7/7 cold direct calls** (median **1,888.1 ms**) and **21/21 w
 
 **15/15** timed diagnoses had an actionable remedy (median **6.9 ms**). All **8/8** immediate post-remedy checks passed with verified discovery and a tool result. There were **0** missing timings among attempted samples and **1** expected unknown observation, the gateway's anonymous probe of a bearer-protected group. An independent SDK call with the scoped group token returned the expected tool result.
 
-Docker skipped in this combined run because no local image was supplied. Official referee runs, off-device ingress, interactive vendor clients, real OAuth accounts, and human diagnosis times remain pending. Focused repository tests cover stale/idle dispatch, group timeout, malformed/unsupported protocol, wrong scope/audience, wake authority, control MCP log ownership, and rendered export and credential labels. Those tests use controlled fixtures and are excluded from the timing counts.
+Docker skipped in this combined run because no local image was supplied. The baseline skipped the official referee. Off-device ingress, interactive vendor clients, real OAuth accounts, and human diagnosis times remain pending. Focused repository tests cover stale/idle dispatch, group timeout, malformed/unsupported protocol, wrong scope/audience, wake authority, control MCP log ownership, and rendered export and credential labels. Those tests use controlled fixtures and are excluded from the timing counts.

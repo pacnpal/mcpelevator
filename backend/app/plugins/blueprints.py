@@ -125,7 +125,7 @@ class Package(WireModel):
     id: Namespace
     name: Name
     version: Version
-    requests: list[Literal["server.name", "server.publish"] | InvokeGrant] = Field(
+    requests: list[Literal["server.name", "server.publish", "server.plan"] | InvokeGrant] = Field(
         max_length=32
     )
     requires: dict[str, Version] = Field(max_length=16)

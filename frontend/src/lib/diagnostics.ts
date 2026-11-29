@@ -9,7 +9,11 @@ interface Stage {
 	elapsed_ms: number;
 }
 
+export type AccountStatus = 'unchecked' | 'verified' | 'sign-in-required' | 'vault-unavailable' | 'inconclusive';
+
 export interface ConnectionReport {
+	readiness?: { build: 'built' | 'build-required'; account: AccountStatus };
+	can_verify_account?: boolean;
 	can_wake?: boolean;
 	route: string;
 	probe_location: string;
@@ -27,4 +31,18 @@ export function checkConnection(serverId: string, group = '', revision = '2026-0
 	return request<ConnectionReport>(`/servers/${encodeURIComponent(serverId)}/diagnostics${query}`, {
 		method: 'POST'
 	});
+}
+
+export async function verifyAccount(serverId: string): Promise<AccountStatus> {
+	const { state } = await request<{ state: string }>(
+		`/servers/${encodeURIComponent(serverId)}/account-setup/verify`, { method: 'POST' }
+	);
+	switch (state) {
+		case 'verified':
+		case 'sign-in-required':
+		case 'vault-unavailable':
+			return state;
+		default:
+			return 'inconclusive';
+	}
 }

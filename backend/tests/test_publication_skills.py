@@ -16,6 +16,7 @@ from mcp.shared.exceptions import MCPError
 from skill_pack_sdk import EXAMPLE, skill_cli
 from test_blueprints import approve as approve_package
 from test_runbook_publication import (
+    API,
     PACKAGE,
     approved,
     commit,
@@ -138,6 +139,25 @@ def test_revoking_pack_invalidates_its_uncommitted_preview(gateway, pack):
     plan = preview(gateway).json()
     gateway.delete("/api/settings/plugins/" + PACK + "/approval").raise_for_status()
     assert commit(gateway, plan).status_code == 409
+
+
+def test_managed_definition_retains_the_attached_pack_pin(gateway, pack):
+    approve_package(gateway, PACK).raise_for_status()
+    receipt = commit(gateway, preview(gateway).json()).json()
+    definition = f"{API}/servers/{receipt['id']}"
+    original = pack.read_bytes()
+    pack.write_bytes(original + b"\n")
+    approve_package(gateway, PACK).raise_for_status()
+
+    assert gateway.get(definition).json()["missing_dependencies"] == [PACK]
+    blocked = gateway.post(f"/api/servers/{receipt['id']}/enable")
+    assert (blocked.status_code, blocked.json()["detail"]) == (
+        409,
+        f"Missing pinned dependencies: {PACK}",
+    )
+    pack.write_bytes(original)
+    approve_package(gateway, PACK).raise_for_status()
+    assert gateway.get(definition).json()["missing_dependencies"] == []
 
 
 @pytest.mark.parametrize("change", ["disable", "replace"])

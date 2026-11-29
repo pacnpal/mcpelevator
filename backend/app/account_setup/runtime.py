@@ -18,6 +18,13 @@ def profile_for(server):
     return "mcpe-" + hashlib.sha256(identity.encode()).hexdigest()[:32]
 
 
+def profile_env(server, provider):
+    env = {provider.profile_env: profile_for(server)}
+    if provider.vault_env:
+        env[provider.vault_env] = "system"
+    return env
+
+
 @dataclass
 class Desktop:
     root: Path
@@ -82,6 +89,12 @@ class Desktop:
                     408, "Setup timed out on the serving machine."
                 ) from None
             raise
+
+    def profile_matches(self, server, provider):
+        return all(
+            key in (server.env or {}) and self.env.get(key) == value
+            for key, value in profile_env(server, provider).items()
+        )
 
     def built(self, server, provider):
         stamp = checkout.stamp_path(get_settings().data_dir, server.id)
