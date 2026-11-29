@@ -382,3 +382,35 @@ def test_transfer_retires_open_viewer_before_logout_completes(
             logout.unlink(missing_ok=True)
         transfer.result().raise_for_status()
     assert client.get(held, headers=member).json() == {"state": "idle"}
+
+
+def test_completed_viewer_returns_receipt_while_display_is_closing(
+    client, built, tmp_path, monkeypatch
+):
+    import sys
+
+    from test_personal_accounts import wait_for_file
+
+    install_display(tmp_path, monkeypatch)
+    closing, release = tmp_path / "closing", tmp_path / "release"
+    (tmp_path / "Xvfb").write_text(
+        f"#!{sys.executable}\nimport pathlib, signal, time\n"
+        "def stop(*args):\n"
+        f" pathlib.Path({str(closing)!r}).touch()\n"
+        f" while not pathlib.Path({str(release)!r}).exists(): time.sleep(.01)\n"
+        " raise SystemExit\n"
+        "signal.signal(signal.SIGTERM, stop)\nprint(101, flush=True)\nsignal.pause()\n"
+    )
+    capture = tmp_path / "import"
+    capture.write_text("#!/bin/sh\nexit 1\n")
+    capture.chmod(0o755)
+    viewer = built + "/viewer"
+    attempt = client.post(viewer).raise_for_status().json()["attempt"]
+    try:
+        wait_for_file(closing)
+        assert client.get(viewer).raise_for_status().json()["state"] == "signed-in"
+        assert client.get(f"{viewer}/{attempt}/frame").raise_for_status().json() == {
+            "state": "signed-in"
+        }
+    finally:
+        release.touch()

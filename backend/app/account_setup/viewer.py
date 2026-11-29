@@ -42,18 +42,20 @@ class Attempt:
     async def run(self, desktop, provider, authorize):
         try:
             async with asyncio.timeout(ATTEMPT_SECONDS), private_display() as env:
-                self.display = env
-                self.result = {"state": "open"}
                 desktop = replace(desktop, env={**desktop.env, **env})
                 await run_in_threadpool(authorize)
                 login = asyncio.create_task(
                     desktop.run(provider.login, timeout=ATTEMPT_SECONDS + 1)
                 )
+                self.display = env
+                self.result = {"state": "open"}
                 try:
                     while not (await asyncio.wait({login}, timeout=0.5))[0]:
                         await run_in_threadpool(authorize)
                     code, _, err = login.result()
                 finally:
+                    # Retire the capture/input target before Xvfb starts shutting down.
+                    self.display = None
                     login.cancel()
                     await asyncio.gather(login, return_exceptions=True)
                 self.result = failure(err) if code else {"state": "signed-in"}
@@ -64,8 +66,6 @@ class Attempt:
                 "state": "unavailable",
                 "remedy": "Check the browser and private display on the serving machine.",
             }
-        finally:
-            self.display = None
 
 
 attempts: dict[str, Attempt] = {}

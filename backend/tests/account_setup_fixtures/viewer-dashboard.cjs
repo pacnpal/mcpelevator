@@ -34,8 +34,16 @@ async function exercise() {
     const done = page.getByRole('status').filter({hasText: /^signed in$/});
     for (let i = 0; i < 30 && !(await done.isVisible()); i++) {
       if (await viewer.isVisible()) {
-        const bounds = await viewer.boundingBox();
-        if (bounds) await viewer.click({position: {x: bounds.width / 3, y: bounds.height / 3}});
+        try {
+          const bounds = await viewer.boundingBox({timeout: 1500});
+          if (bounds) await viewer.click({
+            position: {x: bounds.width / 3, y: bounds.height / 3}, timeout: 1500
+          });
+        } catch (error) {
+          // The signed-in receipt replaces the frame while Playwright is preparing a click.
+          if (error.name === 'TimeoutError' && await done.isVisible()) return;
+          throw error;
+        }
       }
       await page.waitForTimeout(500);
     }
