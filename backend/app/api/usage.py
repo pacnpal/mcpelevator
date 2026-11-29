@@ -10,19 +10,139 @@ whole-instance number leaked through an aggregate.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from sqlmodel import Session
 
-from app import usage
+from app import sealed, usage
 from app.api.schemas import InstanceUsage
 from app.auth import policy
 from app.auth import principal as principal_mod
-from app.auth.principal import Principal, current_principal
+from app.auth.principal import Principal, current_principal, require_admin
 from app.db import get_engine, repo
 from app.outcomes import recent, store
+from app.usage import exporter
 
-router = APIRouter(lifespan=store.lifespan)
+
+@asynccontextmanager
+async def _lifespan(app):
+    async with store.lifespan(app), exporter.lifespan(app):
+        yield
+
+
+router = APIRouter(lifespan=_lifespan)
+
+
+class ExportUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=2048)
+    bearer_token: SecretStr | None = Field(default=None, max_length=4096)
+
+    @field_validator("url")
+    @classmethod
+    def valid_destination(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("destination URL has an invalid port") from exc
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError(
+                "destination must be an HTTP(S) URL without embedded credentials or query data"
+            )
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def protect_bearer_token(self):
+        if (
+            self.bearer_token
+            and self.bearer_token.get_secret_value()
+            and urlsplit(self.url).scheme != "https"
+        ):
+            raise ValueError("bearer credentials require an HTTPS destination")
+        return self
+
+
+@router.get("/usage/export")
+def get_usage_export(
+    response: Response,
+    principal: Principal = Depends(current_principal),
+):
+    with Session(get_engine()) as session:
+        fresh = principal_mod.refresh(session, principal)
+        if fresh is None:
+            raise HTTPException(401, "control-plane auth required")
+        if not fresh.is_admin:
+            raise HTTPException(403, "admin role required")
+        url = repo.setting_get(session, "usage_export_url")
+        token = repo.setting_get(session, "usage_export_token")
+    response.headers["Cache-Control"] = "no-store"
+    return {"url": url, "has_bearer": bool(token), **exporter.status()}
+
+
+@router.put("/usage/export")
+def put_usage_export(
+    payload: ExportUpdate,
+    principal: Principal = Depends(require_admin),
+):
+    with Session(get_engine()) as session:
+        fresh = principal_mod.refresh(session, principal)
+        if fresh is None or not fresh.is_admin:
+            raise HTTPException(403, "admin role required")
+        old_url = repo.setting_get(session, "usage_export_url")
+        old_token = repo.setting_get(session, "usage_export_token")
+        if "bearer_token" in payload.model_fields_set:
+            bearer = payload.bearer_token.get_secret_value() if payload.bearer_token else ""
+            token = sealed.seal(bearer) if bearer else None
+        else:
+            token = old_token if old_url == payload.url else None
+        values = {
+            "usage_export_url": payload.url,
+            "usage_export_token": token,
+        }
+
+        def guard(s):
+            if not principal_mod.admin_now(s, principal):
+                raise HTTPException(403, "admin role required")
+
+        repo.setting_set_many(session, values, guard=guard)
+    return {"url": payload.url}
+
+
+@router.delete("/usage/export", status_code=204)
+def delete_usage_export(principal: Principal = Depends(require_admin)):
+    with Session(get_engine()) as session:
+        fresh = principal_mod.refresh(session, principal)
+        if fresh is None or not fresh.is_admin:
+            raise HTTPException(403, "admin role required")
+
+        def guard(s):
+            if not principal_mod.admin_now(s, principal):
+                raise HTTPException(403, "admin role required")
+
+        repo.setting_set_many(session, {
+            "usage_export_url": None,
+            "usage_export_token": None,
+        }, guard=guard)
+    exporter.disable()
+    return Response(status_code=204)
 
 
 @router.get("/usage", response_model=InstanceUsage)

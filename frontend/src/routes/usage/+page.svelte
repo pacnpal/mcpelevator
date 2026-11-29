@@ -20,6 +20,7 @@
 		type UsageView
 	} from '#lib/usage.js';
 	import DirectOutcomes from '#lib/components/DirectOutcomes.svelte';
+	import UsageExportStatus from '#lib/components/UsageExportStatus.svelte';
 	import UsageChart from '#lib/components/UsageChart.svelte';
 	import UsageHeatmap from '#lib/components/UsageHeatmap.svelte';
 	import UsageRows from '#lib/components/UsageRows.svelte';
@@ -176,6 +177,7 @@
 		</div>
 
 		<DirectOutcomes servers={usage.servers} {days} />
+		<UsageExportStatus />
 
 		<!-- Series -->
 		<div
