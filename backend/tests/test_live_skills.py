@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -76,6 +77,16 @@ async def test_lookup_by_root_includes_unlisted_skill():
 async def test_resource_client_reads_unlisted_supporting_file_byte_exact():
     async with direct_client(skills=False) as client:
         blocks = await client.read_resource("skill://lab/appendix/units.bin")
+        assert blocks[0].blob == "AP8NCg=="
+
+
+async def test_skill_listing_and_resource_read_can_overlap():
+    async with direct_client() as client:
+        page, blocks = await asyncio.gather(
+            client.list_skills_mcp(),
+            client.read_resource("skill://lab/review/units.bin"),
+        )
+        assert page.skills[0].frontmatter.name == "review"
         assert blocks[0].blob == "AP8NCg=="
 
 

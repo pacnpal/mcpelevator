@@ -2340,8 +2340,10 @@ def build_proxy(spec: dict) -> FastMCP:
     )
     if isinstance(transport, StreamableHttpTransport) and not spec.get("forward_authorization"):
         proxy.add_extension(TaskRelay(_CURRENT_TURN.get))
-    proxy.add_extension(DirectSkills(client))
-    proxy.add_middleware(SkillDiscovery(client))
+    # Skills and ordinary requests must attach to the kept-alive stdio child with
+    # the same connection options, including those applied by the proxy factory.
+    proxy.add_extension(DirectSkills(proxy.client_factory))
+    proxy.add_middleware(SkillDiscovery(proxy.client_factory))
     # Apply the operator's per-tool policy (hidden tools, renames, descriptions) to every
     # surface (MCP list/call, REST, group hub) — they all resolve tools through this
     # proxy. See _tool_transform.
