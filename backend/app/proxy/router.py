@@ -34,6 +34,7 @@ from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER
 from app.outcomes import direct
+from app.outcomes.rest import RestObservation
 from app.runners.builtin import GROUP_HEADER, ORIGINAL_HOST_HEADER
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,32 @@ _HOP = {
 _PROXY_METHODS = ["GET", "POST", "DELETE", "OPTIONS", "PUT", "PATCH"]
 
 
+async def _dispatch(client, outgoing, server, route, rest_tool, started, activation_ms):
+    """Open the upstream response and attach one observer to a dispatched call."""
+    def begin():
+        if route == "direct":
+            return direct.begin(server, outgoing.content, started, activation_ms)
+        if route == "rest":
+            return RestObservation.start(server, rest_tool, None, started, activation_ms)
+        return None
+
+    try:
+        upstream = await client.send(outgoing, stream=True)
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        if route:
+            direct.refused(server, activation_ms, route=route)
+        raise
+    except BaseException as exc:
+        if observation := begin():
+            observation.finish(direct.dispatch_failure(exc))
+        raise
+    # The REST mirror checks JSON shape and discovery before invoking the tool.
+    if route == "rest" and upstream.status_code in (400, 401, 403, 404, 405):
+        direct.refused(server, activation_ms, route=route)
+        return upstream, None
+    return upstream, begin()
+
+
 @router.api_route("/s/{slug}/{path:path}", methods=_PROXY_METHODS)
 async def proxy(slug: str, path: str, request: Request) -> Response:
     started = time.monotonic()
@@ -100,6 +127,8 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
     # auth chokepoint (raises 401/403 if denied)
     # Internal diagnostic scope metadata never comes from a client header.
     direct_post = path == "mcp" and request.method == "POST" and not request.scope.get("mcpe.diagnostic")
+    rest_target = usage.proxy_tools(request.method, path, b"") if path.startswith("rest/") else []
+    refusal_route = "direct" if direct_post else "rest" if rest_target else None
     try:
         await enforce(request, server)
         if server.runner == BUILTIN_RUNNER:
@@ -109,8 +138,8 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
             # rather than letting the bridge fail initialize with an opaque -32603.
             authorize_edge(request)
     except HTTPException:
-        if direct_post:
-            direct.refused(server)
+        if refusal_route:
+            direct.refused(server, route=refusal_route)
         raise
 
     # Internal scope metadata can only be supplied by the in-process diagnostic.
@@ -151,8 +180,8 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
         )
         activation_ms = (time.monotonic() - wake_started) * 1000
     if endpoint is None:
-        if direct_post:
-            direct.refused(server, activation_ms)
+        if refusal_route:
+            direct.refused(server, activation_ms, route=refusal_route)
         return Response(
             "server not running", status_code=503, headers={"retry-after": "5"}
         )
@@ -178,14 +207,11 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
     # outlast the idle window, and the sweep must not stop the bridge underneath
     # either. request_finished (in relay's finally, or the failure path here)
     # also restarts the idle clock, so the window is measured from stream close.
-    observation = None
     sup.request_started(server.id)
     try:
         query = request.url.query
         target = f"http://{host}:{port}/{path}" + (f"?{query}" if query else "")
         body = await request.body()
-        if direct_post:
-            observation = direct.begin(server, body, started, activation_ms)
         fwd_headers = {
             k: v for k, v in request.headers.items()
             # Both are ours to set: a client's copy would forge its address or pose
@@ -198,14 +224,14 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
             fwd_headers[ORIGINAL_HOST_HEADER] = request.headers.get("host", "")
 
         client: httpx.AsyncClient = request.app.state.http
-        upstream = await client.send(
-            client.build_request(request.method, target, headers=fwd_headers, content=body),
-            stream=True,
+        outgoing = client.build_request(request.method, target, headers=fwd_headers, content=body)
+        route = refusal_route if direct_post or rest_enabled else None
+        upstream, observation = await _dispatch(
+            client, outgoing, server, route, rest_target[0] if rest_target else None,
+            started, activation_ms,
         )
-    except BaseException as exc:
+    except BaseException:
         sup.request_finished(server.id)
-        if observation:
-            observation.finish(direct.dispatch_failure(exc))
         raise
 
     # Usage accounting: the request reached a running bridge and came back with a

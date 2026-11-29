@@ -175,6 +175,8 @@ def test_deadline_keeps_an_unacknowledged_write_from_running_again(monkeypatch):
         save_sample(client, path, timeout_s=1)
         run = client.post(f"{path}/run")
         assert (run.json()["status"], run.json()["failure"]) == ("unknown", "deadline")
+        row, = client.get("/api/usage/outcomes", params={"server_id": server["id"]}).json()["hours"]
+        assert (row["counts"], row["confirmed"]) == ({"deadline": 1}, 0)
     with gateway(server) as client:
         assert client.post(f"{path}/run").status_code == 409
     assert changes == ["fixture-only"]
@@ -213,6 +215,10 @@ def test_redirect_after_dispatch_does_not_replay_the_write(monkeypatch):
         save_sample(client, path)
         run = client.post(f"{path}/run").json()
         assert (run["status"], run["failure"], writes) == ("unknown", "transport", ["fixture-only"])
+        row, = client.get("/api/usage/outcomes", params={"server_id": server["id"]}).json()["hours"]
+        assert (row["route"], row["counts"], row["confirmed"]) == (
+            "verification", {"transport_failure": 1}, 0,
+        )
 
 
 
@@ -251,3 +257,71 @@ def test_mcp_tool_and_protocol_failures_are_distinct(monkeypatch, reply, failure
         save_sample(client, path)
         run = client.post(f"{path}/run").json()
         assert (run["status"], run["failure"]) == ("failed", failure)
+
+
+def test_saved_tool_error_is_separate_from_a_served_client_call(monkeypatch):
+    import httpx
+    from test_direct_outcomes import Chunks
+
+    async def tool_error(params):
+        return {"content": [], "isError": True}
+
+    mcp_bridge(monkeypatch, tool_error)
+    with gateway() as admin:
+        server, path = create_case_target(admin)
+        try:
+            with gateway(server) as client:
+                save_sample(client, path)
+                assert client.post(f"{path}/run").json()["failure"] == "tool"
+
+                success = b'{"jsonrpc":"2.0","id":7,"result":{"content":[]}}'
+                client.app.state.supervisor.unit(server["id"]).exposure = {"mcp_http": True}
+                client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(
+                    lambda _: httpx.Response(200, headers={"content-type": "application/json"},
+                                             stream=Chunks([success]))
+                ))
+                response = client.post(f"/s/{server['slug']}/mcp", json={
+                    "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "exact_name"},
+                })
+                assert response.content == success
+                params = {"server_id": server["id"]}
+                rows = client.get("/api/usage/outcomes", params=params).json()["hours"]
+                assert sorted((r["route"], r["counts"], r["attempts"]) for r in rows) == [
+                    ("direct", {"complete": 1}, 1), ("verification", {"tool_error": 1}, 1),
+                ]
+                entries = client.get("/api/usage/outcomes/recent", params=params).json()["entries"]
+                assert [(e["tool"], e["category"]) for e in entries] == [("exact_name", "tool_error")]
+        finally:
+            admin.delete(f"/api/servers/{server['id']}")
+
+
+async def test_cancelled_verification_request_before_deadline_stays_unknown(monkeypatch):
+    import httpx
+
+    dispatched = asyncio.Event()
+
+    async def hold_reply(params):
+        dispatched.set()
+        await asyncio.Event().wait()
+
+    mcp_bridge(monkeypatch, hold_reply)
+    with gateway() as admin:
+        server, path = create_case_target(admin)
+        try:
+            with gateway(server) as client:
+                save_sample(client, path, timeout_s=30)
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=client.app), base_url="http://127.0.0.1"
+                ) as caller:
+                    run = asyncio.create_task(caller.post(f"{path}/run"))
+                    try:
+                        await asyncio.wait_for(dispatched.wait(), timeout=5)
+                    finally:
+                        run.cancel()
+                        with pytest.raises(asyncio.CancelledError):
+                            await run
+                row, = client.get("/api/usage/outcomes", params={"server_id": server["id"]}).json()["hours"]
+                assert (row["counts"], row["failures"], row["confirmed"]) == ({"unknown": 1}, 0, 0)
+                assert client.post(f"{path}/run").status_code == 409
+        finally:
+            admin.delete(f"/api/servers/{server['id']}")

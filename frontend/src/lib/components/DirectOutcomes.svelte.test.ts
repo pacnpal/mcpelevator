@@ -25,3 +25,28 @@ it('shows observed completions against attempts for the selected server', async 
 		vi.unstubAllGlobals();
 	}
 });
+
+it('identifies operator and health activity alongside client routes', async () => {
+	const summary = ['direct', 'rest', 'group', 'verification', 'health'].map(route => ({
+		hour: '2026-11-29T12:00:00Z', route, counts: { complete: 1 }, confirmed: 1, attempts: 1
+	}));
+	vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+		summary, hours: [], window_days: 1, history_available: true, dropped: 0
+	})));
+	const target = document.createElement('div');
+	const component = mount(DirectOutcomes, { target, props: {
+		servers: [{ server_id: 's1', name: 'Research', slug: 'research', tool_calls: 3,
+			other_requests: 0, tools_known: 1, tools_called: 1, last_call_at: null }], days: 1
+	} });
+	try {
+		flushSync();
+		await vi.waitFor(() => expect(target.querySelectorAll('tbody tr')).toHaveLength(5));
+		const cells = [...target.querySelectorAll('td')].map(cell => cell.textContent.trim());
+		expect(cells).toEqual(expect.arrayContaining([
+			'Direct MCP', 'REST', 'Group MCP', 'Operator verification', 'Health check'
+		]));
+	} finally {
+		await unmount(component);
+		vi.unstubAllGlobals();
+	}
+});

@@ -263,7 +263,7 @@ def test_playground_forwards_the_callers_credential_to_the_builtin_only(client, 
 
     seen = []
 
-    async def fake_call(url, name, arguments, timeout, headers=None):
+    async def fake_call(url, name, arguments, timeout, *, server, headers=None):
         seen.append(headers)
         return SimpleNamespace(is_error=False, content=[], structured_content=None)
 

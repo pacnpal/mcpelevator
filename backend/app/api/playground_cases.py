@@ -31,6 +31,7 @@ from app.bridge.host import UPSTREAM_META_KEY
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.db.playground_case import SavedPlaygroundCase
+from app.outcomes.calls import observe
 from app.registry.service import config_write_lock
 from app.runners.builtin import ORIGINAL_HOST_HEADER
 from app.util import hash_token
@@ -116,7 +117,10 @@ def _route(server: Server) -> str:
 
 
 def _target_snapshot(server: Server) -> tuple:
-    return server.owner_id, server.config_hash, server.slug, server.enabled, server.auth_provider
+    return (
+        server.owner_id, server.owner_generation, server.config_hash,
+        server.slug, server.enabled, server.auth_provider,
+    )
 
 
 async def _direct_headers(request: Request, server: Server, token: str | None) -> dict[str, str]:
@@ -180,6 +184,17 @@ class _BridgeWire:
         client.max_redirects = 0
         client.event_hooks.setdefault("response", []).append(self.observe)
         return client
+
+    async def send_tool(self, session, call):
+        self.unavailable = False
+        try:
+            # Send exactly once; the interactive driver may send additional tools/call requests.
+            return await session.send_request(call, types.CallToolResult)
+        except MCPError as exc:
+            # The SDK can surface an HTTP redirect or failed HTTP hop as an MCPError.
+            if self.unavailable and exc.code != types.REQUEST_TIMEOUT:
+                raise ConnectionError("Bridge did not acknowledge the tool call") from exc
+            raise
 
     def client(self, unit, timeout: float, headers: dict[str, str]) -> Client:
         transport = mcp_http.StreamableHttpTransport(
@@ -400,7 +415,7 @@ async def run_case(
     activation = _running_unit(request, server)
     wire = _BridgeWire()
     try:
-        async with asyncio.timeout(case.timeout_s):
+        async with asyncio.timeout(case.timeout_s) as budget:
             headers = await _direct_headers(request, server, direct_token)
             supervisor.request_started(server_id)
             try:
@@ -424,13 +439,13 @@ async def run_case(
                         if _target_snapshot(current) != _target_snapshot(server):
                             return _failure("target", detail="Server changed before dispatch")
                     terminal = False
-                    wire.unavailable = False
-                    # One wire request. The interactive driver can issue more tools/call.
-                    result = await client.session.send_request(
-                        types.CallToolRequest(params=types.CallToolRequestParams(
-                            name=case.tool_name, arguments=case.arguments,
-                        )),
-                        types.CallToolResult,
+                    call = types.CallToolRequest(params=types.CallToolRequestParams(
+                        name=case.tool_name, arguments=case.arguments,
+                    ))
+                    result = await observe(
+                        server.id, server.owner_id, case.tool_name, "verification",
+                        wire.send_tool(client.session, call),
+                        owner_generation=server.owner_generation, deadline=budget,
                     )
                     terminal = True
             finally:
@@ -459,6 +474,7 @@ async def run_case(
                 # automatic Sign-in session refresh and retry on 401.
                 if (
                     fresh is None or current is None or current.owner_id != server.owner_id
+                    or current.owner_generation != server.owner_generation
                     or not policy.can_view_server(fresh, current)
                 ):
                     raise HTTPException(status_code=404, detail="saved case not found")

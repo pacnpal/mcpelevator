@@ -23,9 +23,9 @@ def _json(body):
         return None
 
 
-def refused(server, activation_ms=None):
+def refused(server, activation_ms=None, *, route="direct"):
     # Refusal precedes the body read. Attribute a POST, never a guessed tool.
-    store.record((server.id, server.owner_id, None), "refused", activation_ms=activation_ms)
+    store.record((server.id, server.owner_id, None), "refused", activation_ms=activation_ms, route=route)
 
 
 def dispatch_failure(exc):
@@ -58,12 +58,7 @@ def begin(server, body, started, activation_ms=None):
     # Never retain a payload-sized string or object as a correlation id.
     if type(rpc_id) not in (int, str) or (isinstance(rpc_id, str) and len(rpc_id) > 256):
         rpc_id = None
-    if not _slots.acquire(blocking=False):
-        store.drop_call(server)
-        return None
-    tool = name if len(name) <= MAX_TOOL_NAME and name.isprintable() else store.OTHER_TOOLS
-    key = (server.id, server.owner_id, tool)
-    return Observation(key, rpc_id, started, activation_ms, owner_generation=server.owner_generation)
+    return Observation.start(server, name, rpc_id, started, activation_ms)
 
 
 def _classify(data, rpc_id):
@@ -137,7 +132,20 @@ class ReplyPrefix:
 
 
 class Observation:
-    def __init__(self, key, rpc_id, started, activation_ms, *, owner_generation=None):
+    route = "direct"
+
+    @classmethod
+    def start(cls, server, name, rpc_id, started, activation_ms):
+        if not _slots.acquire(blocking=False):
+            store.drop_call(server, cls.route)
+            return None
+        tool = name if len(name) <= MAX_TOOL_NAME and name.isprintable() else store.OTHER_TOOLS
+        return cls((server.id, server.owner_id, tool), rpc_id, started, activation_ms, server.owner_generation)
+
+    def reply(self, category):
+        self.finish(category, (time.monotonic() - self.started) * 1000)
+
+    def __init__(self, key, rpc_id, started, activation_ms, owner_generation):
         self.owner_generation = owner_generation
         self.key = key
         self.rpc_id = rpc_id
@@ -155,7 +163,7 @@ class Observation:
         if status >= 300 and category in ("complete", "accepted", "input_required"):
             return
         if category:
-            self.finish(category, (time.monotonic() - self.started) * 1000)
+            self.reply(category)
 
     async def relay(self, upstream):
         decoder = ReplyPrefix(upstream.headers)
@@ -188,6 +196,8 @@ class Observation:
         if not self.recorded:
             self.recorded = True
             _slots.release()
-            store.record(self.key, category, elapsed_ms, self.activation_ms,
-                         rpc_id=self.rpc_id, owner_generation=self.owner_generation,
-                         observed_ms=(time.monotonic() - self.started) * 1000)
+            store.record(
+                self.key, category, elapsed_ms, self.activation_ms, route=self.route,
+                rpc_id=self.rpc_id, owner_generation=self.owner_generation,
+                observed_ms=(time.monotonic() - self.started) * 1000,
+            )
