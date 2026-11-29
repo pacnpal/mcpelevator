@@ -102,3 +102,15 @@ describe('ServerCard startup actions', () => {
 		expect(api.disableServer).not.toHaveBeenCalled();
 	});
 });
+
+it.each([
+	['publication', false],
+	['command', true]
+] as const)('offers supported actions in the %s Server menu', (runner, cloneAvailable) => {
+	const { target } = render(summary({ runner }));
+	target.querySelector<HTMLButtonElement>('button[aria-label="Server actions"]')!.click();
+	flushSync();
+	const actions = [...target.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim());
+	expect(actions).toContain('Delete');
+	expect(actions.includes('Clone')).toBe(cloneAvailable);
+});

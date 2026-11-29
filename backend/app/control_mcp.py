@@ -266,6 +266,27 @@ def build(app: FastAPI) -> "_Gate":
             params={"include_document": "true" if include_document else None},
         )
 
+    @mcp.tool(annotations=_READ)
+    async def list_blueprints() -> Any:
+        """List approved Server blueprints and their input schemas."""
+        return await api("GET", "/api/blueprints")
+
+    @mcp.tool(annotations=_ADD)
+    async def preview_blueprint(
+        namespace: str, name: str, input: dict, target: str | None = None,
+        edit: dict | None = None,
+    ) -> Any:
+        """Preview authored content. For edits supply the Server id and reviewed revision
+        as edit.server_id and edit.revision. A publishable preview includes a preview_id."""
+        return await api("POST", f"/api/blueprints/{_seg(namespace)}/{_seg(name)}/preview",
+                         json={"input": input, "target": target, "edit": edit})
+
+    @mcp.tool(annotations=_WRITE)
+    async def commit_blueprint(namespace: str, name: str, preview_id: str) -> Any:
+        """Commit a reviewed preview to its owned Server. A new Server starts disabled."""
+        return await api("POST", f"/api/blueprints/{_seg(namespace)}/{_seg(name)}/commit",
+                         json={"preview_id": preview_id})
+
     @mcp.tool(annotations=_ADD)
     async def create_server(spec: ServerCreate) -> Any:
         """Register a server. ``runner`` is one of npx, uvx, command, remote (``command``

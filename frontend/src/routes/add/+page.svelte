@@ -16,16 +16,22 @@
 		McpServerEntry,
 		ServerCreate
 	} from '#lib/types.js';
+	import BlueprintWizard from '#lib/components/BlueprintWizard.svelte';
+	import { blueprints, label, type Blueprint } from '#lib/publication.js';
 	import ServerForm from '#lib/components/ServerForm.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
 
-	type Tab = 'manual' | 'import' | 'repo';
+	type Tab = 'manual' | 'import' | 'repo' | 'blueprint';
+	let choices = $state<Blueprint[]>([]);
+	let selected = $state<Blueprint | null>(null);
+	let blueprintError = $state('');
 	let tab = $state<Tab>('manual');
 
 	// A repository installs through npx/uvx — local runners — so the tab is hidden from an
 	// account that may not configure them (the backend refuses the create regardless).
 	let localRunnersAllowed = $state(true);
 	onMount(() => {
+		blueprints().then(result => (choices = result)).catch(err => (blueprintError = errorMessage(err)));
 		getAuthStatus()
 			.then((a) => (localRunnersAllowed = a.user ? a.user.local_runners : true))
 			.catch(() => (localRunnersAllowed = true));
@@ -284,6 +290,7 @@
 		</p>
 	</div>
 
+	{#if blueprintError}<p role="alert">Could not load blueprints. {blueprintError}</p>{/if}
 	<!-- Tabs -->
 	<div
 		class="inline-flex w-full gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] p-1 sm:w-auto sm:self-start"
@@ -328,9 +335,18 @@
 				From GitHub
 			</button>
 		{/if}
+		{#each choices as choice (choice.id)}
+			<button type="button" role="tab" aria-selected={tab === 'blueprint' && selected?.id === choice.id}
+				class="rounded-md px-4 py-1.5 text-sm font-medium aria-selected:bg-[var(--color-elevated)]"
+				onclick={() => { selected = choice; tab = 'blueprint'; }}>
+				{label(choice.id.split('/')[1])}
+			</button>
+		{/each}
 	</div>
 
-	{#if tab === 'manual'}
+	{#if tab === 'blueprint' && selected}
+		{#key selected.id}<BlueprintWizard blueprint={selected} />{/key}
+	{:else if tab === 'manual'}
 		<ServerForm
 			mode="create"
 			busy={creating}

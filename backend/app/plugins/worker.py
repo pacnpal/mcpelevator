@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -12,8 +13,9 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 
 from app.plugins.blueprints import WireModel
+from app.plugins.publication import Publication
 from fastapi import HTTPException
-from pydantic import Field
+from pydantic import Field, model_validator
 
 FRAME = 1024 * 1024
 VERSION = "blueprint/1"
@@ -39,10 +41,27 @@ def capacity(blueprint):
 
 
 class PreviewPlan(WireModel):
+    publication: Publication | None = None
     title: str = Field(min_length=1, max_length=200)
     tools: list[str] = Field(max_length=128)
     resources: list[str] = Field(max_length=128)
     prompts: list[str] = Field(max_length=128)
+
+    @model_validator(mode="after")
+    def matches_publication(self):
+        if self.publication is None:
+            return self
+        if (
+            self.resources != list(self.publication.pages)
+            or self.prompts != list(self.publication.messages)
+            or len(self.tools) > 1
+            or any(
+                not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", name)
+                for name in self.tools
+            )
+        ):
+            raise ValueError("Preview and published collection disagree")
+        return self
 
 
 async def send(proc, frame):

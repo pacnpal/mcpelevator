@@ -35,6 +35,7 @@ export const RUNNER_LABEL: Record<Runner, string> = {
 	remote: 'remote',
 	openapi: 'openapi',
 	graphql: 'graphql',
+	publication: 'published',
 	mcpelevator: 'built-in'
 };
 

@@ -6,11 +6,13 @@ from app.account_setup.providers import providers as setup_providers
 from app.api.util import copy_base_url
 from app.auth import policy
 from app.auth.principal import Principal, admin_now, current_principal, require_admin
-from app.catalog.contributed import CatalogPackage, packages as catalog_packages
+from app.catalog.contributed import CatalogPackage
+from app.catalog.contributed import packages as catalog_packages
 from app.db import get_session, repo
 from app.groups import registry
 from app.plugins.blueprints import Installed, packages, validate_activation
 from app.plugins.recipes import discover, pin_key
+from app.plugins.tool_policy import PolicyPackage
 from app.registry import service
 from app.registry.settings import default_auth_provider
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,7 +23,13 @@ router = APIRouter(prefix="/settings/plugins")
 
 
 def _installed_plugins():
-    return [*discover(), *packages(), *catalog_packages(), *setup_providers()]
+    return [
+        *discover(),
+        *packages(),
+        *catalog_packages(),
+        *setup_providers(),
+        *packages(PolicyPackage),
+    ]
 
 
 @router.get("", dependencies=[Depends(require_admin)])
@@ -61,8 +69,12 @@ def approve(
                 409, "Package or grants changed. Review the current inventory."
             )
         if isinstance(bundle, Installed):
-            blueprints = [p for p in installed if isinstance(p, Installed)]
-            validate_activation(bundle, blueprints, session)
+            peers = [
+                p
+                for p in installed
+                if isinstance(p, Installed) and type(p.package) is type(bundle.package)
+            ]
+            validate_activation(bundle, peers, session)
         if isinstance(bundle, CatalogPackage):
             catalogs = [p for p in installed if isinstance(p, CatalogPackage)]
             bundle.validate_activation(catalogs, session)

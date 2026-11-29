@@ -1166,7 +1166,15 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
             with anyio.fail_after(timeout):
                 async with lock:
                     if self.mode == "auto" and self.session.protocol_version is None and not self.transport.legacy_only:
-                        await negotiate_direct(self.session)
+                        rc = fastmcp_request_ctx.get()
+                        # A remote peer can publish Skills alongside tools that need
+                        # a handshake for task metadata or server-initiated requests.
+                        remote_tools = (
+                            isinstance(self.transport, StreamableHttpTransport)
+                            and rc is not None
+                            and rc._srctx.method in ("tools/list", "tools/call")
+                        )
+                        await negotiate_direct(self.session, remote_tools=remote_tools)
                     await super()._negotiate(timeout)
         except TimeoutError as e:
             raise RuntimeError("Failed to initialize server session") from e
@@ -2311,11 +2319,15 @@ def build_proxy(spec: dict) -> FastMCP:
     )
     # Only the built-in server carries instructions (app.runners.builtin).
     extra = {"instructions": spec["instructions"]} if spec.get("instructions") else {}
-    # One upstream owns this bridge. An actual discovery failure must propagate to
-    # readiness and the Library instead of looking like a successful empty catalog.
+    from app.bridge.tasks import TaskRelay, request_state_security
+
+    # A discovery failure from this single upstream must propagate to the Library.
     proxy = create_proxy(
-        client, name=spec.get("name") or "mcpelevator-proxy", provider_error_strategy="raise", **extra
+        client, name=spec.get("name") or "mcpelevator-proxy",
+        provider_error_strategy="raise", request_state_security=request_state_security(), **extra,
     )
+    if isinstance(transport, StreamableHttpTransport) and not spec.get("forward_authorization"):
+        proxy.add_extension(TaskRelay(_CURRENT_TURN.get))
     proxy.add_extension(DirectSkills(client))
     proxy.add_middleware(SkillDiscovery(client))
     # Apply the operator's per-tool policy (hidden tools, renames, descriptions) to every
@@ -2464,6 +2476,10 @@ def build_app(spec: dict, proxy: FastMCP):
     """The bridge's ASGI app: the Streamable-HTTP MCP surface at ``/mcp``, plus the
     REST routes when the server's ``rest_openapi`` exposure is on."""
     app = proxy.http_app(path="/mcp")
+    if spec.get("server_id"):
+        from app.plugins import serving_policy
+
+        serving_policy.install(app, proxy, spec, UPSTREAM_META_KEY)
     if spec.get("rest_openapi"):
         # Static REST paths first; the {tool} route is POST-only so it can't shadow
         # the GET routes anyway, but explicit ordering keeps intent obvious.
@@ -2474,6 +2490,9 @@ def build_app(spec: dict, proxy: FastMCP):
 def main() -> None:
     """Entry point: read the ProcessSpec + port from the environment and serve."""
     spec = json.loads(os.environ["MCPE_BRIDGE_SPEC"])
+    if server_id := os.environ.get("MCPE_BRIDGE_SERVER_ID"):
+        spec["server_id"] = server_id
+        spec["config_hash"] = os.environ["MCPE_BRIDGE_CONFIG_HASH"]
     if spec.get("document_on_stdin"):  # a stored OpenAPI document / GraphQL schema
         spec["document"] = sys.stdin.buffer.read()
     host = os.environ.get("MCPE_BRIDGE_HOST", "127.0.0.1")
@@ -2520,7 +2539,7 @@ def main() -> None:
             raise SystemExit(f"graphql: {exc}") from None
     else:
         proxy = build_proxy(spec)
-    if spec.get("rest_openapi"):
+    if spec.get("rest_openapi") or spec.get("server_id"):
         # Compose MCP + REST into one app; run uvicorn directly (http_app carries
         # the session-manager lifespan, which uvicorn executes).
         import uvicorn

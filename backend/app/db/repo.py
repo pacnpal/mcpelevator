@@ -11,10 +11,11 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import and_, case, delete, func, or_, update
+from sqlalchemy import and_, case, delete, func, or_, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
+from app.config import get_settings
 from app.db.models import (
     NOT_A_TOOL,
     OVERFLOW_TOOL,
@@ -28,6 +29,7 @@ from app.db.models import (
     User,
     utcnow,
 )
+from app.lifecycle.store import record_transition
 
 # --------------------------------------------------------------------------- #
 # servers (desired state)
@@ -113,6 +115,7 @@ def delete_server(session: Session, server_id: str) -> bool:
     # so drop them with their server — a deleted server's counters must not
     # outlive it as unreachable rows.
     session.execute(delete(UsageBucket).where(UsageBucket.server_id == server_id))
+    record_transition(session, server_id, runtime.state if runtime else "stopped", "deleted", utcnow())
     session.delete(server)
     session.commit()
     return True
@@ -151,19 +154,30 @@ def upsert_runtime(session: Session, server_id: str, **fields: Any) -> ServerRun
         return runtime
     if runtime is None:
         runtime = ServerRuntime(server_id=server_id, tools=fields.pop("tools", []))
+    previous_state = runtime.state
     for key, value in fields.items():
         setattr(runtime, key, value)
     runtime.updated_at = utcnow()
     session.add(runtime)
+    record_transition(session, server_id, previous_state, runtime.state, runtime.updated_at)
     session.commit()
     session.refresh(runtime)
     return runtime
 
 
 def reset_all_runtime(session: Session) -> None:
-    """Bulk-reset all observed runtime to stopped in one statement (used on boot,
-    where runtime from a prior process is stale). Servers with no runtime row are
-    already 'stopped' to the API, so updating existing rows is sufficient."""
+    """Reset stale runtime on boot and commit any lifecycle events with it."""
+    transitions = []
+    if get_settings().lifecycle_subscriber_url:
+        # The boot path passes a fresh session. Hold SQLite's write lock across
+        # the snapshot and update so each event names the state we actually reset.
+        session.execute(text("BEGIN IMMEDIATE"))
+        transitions = session.exec(
+            select(ServerRuntime.server_id, ServerRuntime.state)
+            .where(ServerRuntime.state != "stopped")
+            .order_by(ServerRuntime.server_id)
+        ).all()
+    reset_at = utcnow()
     session.execute(
         update(ServerRuntime).values(
             state="stopped",
@@ -174,9 +188,11 @@ def reset_all_runtime(session: Session) -> None:
             last_health=None,
             tools=[],
             tools_config_hash="",
-            updated_at=utcnow(),
+            updated_at=reset_at,
         )
     )
+    for server_id, previous_state in transitions:
+        record_transition(session, server_id, previous_state, "stopped", reset_at)
     session.commit()
 
 

@@ -15,6 +15,7 @@ import secrets
 import shlex
 import threading
 from contextlib import contextmanager
+from copy import deepcopy
 from functools import lru_cache, wraps
 from typing import Any, Optional
 from urllib.parse import urlsplit
@@ -1431,6 +1432,8 @@ def _hash_payload(server: Server) -> dict[str, Any]:
     # The repository checkout (app.runners.repo) decides what code runs, so it's launch
     # config — but present only when set: these keys are new, and adding them as blanks
     # would change every existing row's hash and bounce every bridge on upgrade.
+    if server.tool_policies:
+        payload["tool_policies"] = server.tool_policies
     if server.repo_url:
         payload["repo"] = {
             "url": server.repo_url,
@@ -2085,6 +2088,17 @@ def _require_launchable_spec(server: Server) -> None:
         )
 
 
+def published_server(session, *, server_id, title, owner_id, blueprint, revision):
+    """Build the desired row under the caller's serialized publication transaction."""
+    server = Server(
+        id=server_id, slug=_unique_slug(session, title), name=title,
+        runner="publication", command=revision, source=blueprint, args=[], env={},
+        owner_id=owner_id, auth_provider="bearer", enabled=False,
+    )
+    server.config_hash = compute_hash(server)
+    return server
+
+
 @_serialized_write
 def create_server(
     session: Session,
@@ -2127,6 +2141,7 @@ def create_server(
     enabled: bool = False,
     source: str = "manual",
     owner_id: Optional[str] = None,
+    inherited_tool_policies: Optional[list[dict[str, Any]]] = None,
     warnings_sink: Optional[list[str]] = None,
 ) -> Server:
     if runner not in RUNNERS:
@@ -2236,6 +2251,7 @@ def create_server(
         rest_openapi=rest_openapi,
         disabled_tools=disabled_tools,
         tool_overrides=tool_overrides,
+        tool_policies=deepcopy(inherited_tool_policies),
         normalize_schema_dialect=bool(normalize_schema_dialect),
         serialize_client_requests=bool(serialize_client_requests),
         attach_stderr_on_error=bool(attach_stderr_on_error),
@@ -2406,6 +2422,12 @@ def update_server(
     # below would run on a stale snapshot that no longer describes the final row.
     # Re-read from the DB now that we hold the write lock.
     session.refresh(server)
+    if server.runner == "publication":
+        for field in ("runner", "command", "args", "env", "cwd", "setup_script", "repo_url"):
+            if field in changes and changes[field] != getattr(server, field):
+                raise ValueError("A published Server's launch definition changes through blueprint preview")
+    elif changes.get("runner") == "publication":
+        raise ValueError("Create a published Server through blueprint preview")
     if server.runner == BUILTIN_RUNNER:
         _require_builtin_editable(server, changes)
     elif changes.get("runner") == BUILTIN_RUNNER:
@@ -2426,7 +2448,7 @@ def update_server(
     for key, value in changes.items():
         if key in _MUTABLE_FIELDS:
             setattr(server, key, value)
-    if server.runner not in RUNNERS and server.runner != BUILTIN_RUNNER:
+    if server.runner not in (*RUNNERS, BUILTIN_RUNNER, "publication"):
         raise ValueError(f"unknown runner {server.runner!r}")
     # A local-exec runner (npx/uvx/command) pointed at the docker CLI IS the docker runner (see
     # create) — reclassify so it can't launch containers ungated/unhardened via passthrough.
@@ -2609,6 +2631,8 @@ def clone_server(
         raise KeyError(server_id)
     if src.runner == BUILTIN_RUNNER:
         raise ValueError("the built-in mcpelevator server can't be cloned")
+    if src.runner == "publication":
+        raise ValueError("Create another published Server by previewing and committing its blueprint.")
     new_name = (name or "").strip() or f"{src.name} copy"
     return create_server(
         session,
@@ -2636,6 +2660,7 @@ def clone_server(
         rest_openapi=src.rest_openapi,
         disabled_tools=list(src.disabled_tools or []),
         tool_overrides={k: dict(v) for k, v in (src.tool_overrides or {}).items()},
+        inherited_tool_policies=src.tool_policies,
         normalize_schema_dialect=bool(src.normalize_schema_dialect),
         serialize_client_requests=bool(src.serialize_client_requests),
         attach_stderr_on_error=bool(src.attach_stderr_on_error),

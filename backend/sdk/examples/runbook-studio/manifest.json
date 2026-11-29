@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "hostApi": "^1.0.0",
+  "id": "org.mcpelevator",
+  "name": "runbook-studio",
+  "version": "1.0.0",
+  "requires": {},
+  "requests": ["server.publish"],
+  "contributes": [{
+    "id": "runbook-studio",
+    "point": "server.blueprint@1",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "pages": {"type": "array", "items": {"type": "object", "properties": {
+          "slug": {"type": "string"}, "body": {"type": "string"}, "published": {"type": "boolean"}
+        }, "required": ["slug", "body", "published"]}}
+      },
+      "required": ["title", "pages"]
+    }
+  }]
+}
