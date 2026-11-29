@@ -23,12 +23,13 @@ class VerificationDispatch:
 
 
 class MemberTransport(ClientTransport):
-    def __init__(self, transport, server_id, owner_id, owner_generation):
+    def __init__(self, transport, server_id, owner_id, owner_generation, *, activation=None):
         self.transport = transport
         self.legacy_only = transport.legacy_only
         self.server_id = server_id
         self.owner_id = owner_id
         self.owner_generation = owner_generation
+        self.activation = activation
 
     def connect_session(self, *, transport_options=None, **kwargs):
         options = transport_options or TransportOptions()
