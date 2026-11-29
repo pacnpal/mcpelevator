@@ -1493,7 +1493,7 @@
 		{/if}
 
 		{#key server.id}
-			<ConnectionCheck serverId={server.id} />
+			<ConnectionCheck serverId={server.id} endpoint={server.urls.mcp} />
 		{/key}
 
 		<!-- Configuration -->
