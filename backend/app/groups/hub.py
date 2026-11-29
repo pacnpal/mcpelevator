@@ -298,6 +298,16 @@ class GroupHub:
         """Just the slugs of :meth:`mounted_members`."""
         return set(self.mounted_members(name))
 
+    def mounted_endpoint(self, name: str, slug: str, server_id: str) -> tuple[str, int] | None:
+        """The bridge address installed for a specific member in the live bundle."""
+        instance = self._instances.get(name)
+        if instance is None or instance.members.get(slug) != server_id:
+            return None
+        for entry in instance.key:
+            if len(entry) == 4 and entry[:2] == (server_id, slug):
+                return entry[2], entry[3]
+        return None
+
     async def sync(self, supervisor) -> None:
         """Converge every group's mounted set to (registry x running units). Called
         after every reconcile pass; serialized so overlapping syncs can't race a

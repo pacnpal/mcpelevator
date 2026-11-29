@@ -21,6 +21,10 @@
 	let busy = $state(false);
 	let error = $state('');
 	let token = $state('');
+	let selectedRoute = $state<'direct' | 'group'>('direct');
+	let groupName = $state('');
+	let groupToken = $state('');
+	let group = $derived(selectedRoute === 'group' ? groupName.trim() : undefined);
 	let result = $state<{ id: string; run: CaseResult } | null>(null);
 	let contracts = $state<Record<string, CaseContractComparison>>({});
 	let draft = $state<{
@@ -104,10 +108,13 @@
 
 	async function run(saved: SavedCase) {
 		result = null;
+		const selectedGroup = group;
+		const credential = selectedGroup ? groupToken.trim() : token.trim();
 		await act(async () => {
-			result = { id: saved.id, run: await runCase(serverId, saved.id, token.trim()) };
+			result = { id: saved.id, run: await runCase(serverId, saved.id, credential, selectedGroup) };
 		});
-		token = '';
+		if (selectedGroup) groupToken = '';
+		else token = '';
 	}
 </script>
 
@@ -130,7 +137,30 @@
 	{:else if !runnable}
 		<p class="text-xs text-[var(--color-ink-dim)]">Start the Server with direct MCP exposure to save or run a case.</p>
 	{/if}
-	{#if requiresToken && runnable && (cases.length || draft)}
+	{#if runnable && cases.length}
+		<div class="grid gap-2 sm:grid-cols-2">
+			<label class="grid gap-1 text-xs text-[var(--color-ink-muted)]">
+				Verification route
+				<select aria-label="Verification route" class={fieldClass} bind:value={selectedRoute} disabled={busy}>
+					<option value="direct">Direct Server</option>
+					<option value="group">Group</option>
+				</select>
+			</label>
+			{#if selectedRoute === 'group'}
+				<label class="grid gap-1 text-xs text-[var(--color-ink-muted)]">
+					Group name
+					<input class={fieldClass} bind:value={groupName} disabled={busy} />
+				</label>
+				<label class="grid gap-1 text-xs text-[var(--color-ink-muted)]">
+					Group endpoint token
+					<input type="password" autocomplete="off" class={fieldClass} bind:value={groupToken}
+						placeholder="Use the current bearer credential if left blank" disabled={busy} />
+				</label>
+			{/if}
+		</div>
+		<p class="text-xs text-[var(--color-ink-dim)]">Use a disposable fixture for tools that write.</p>
+	{/if}
+	{#if requiresToken && runnable && (draft || (cases.length && selectedRoute === 'direct'))}
 		<label class="flex max-w-md flex-col gap-1 text-xs text-[var(--color-ink-muted)]">
 			Direct endpoint token
 			<input type="password" autocomplete="off" class={fieldClass} bind:value={token}
@@ -180,7 +210,8 @@
 							</p>
 						</div>
 						<div class="flex flex-wrap gap-1.5">
-							<button type="button" class={buttonClass} disabled={busy || !runnable || !!saved.pending_run_id}
+						<button type="button" class={buttonClass}
+							disabled={busy || !runnable || group === '' || !!saved.pending_run_id}
 								onclick={() => run(saved)}>Run case</button>
 							<button type="button" class={buttonClass} disabled={busy || !!saved.pending_run_id}
 								onclick={() => openDraft(saved)}>Edit case</button>
@@ -197,6 +228,12 @@
 							{#if result.run.failure} · {result.run.failure}{/if}
 							{#if result.run.pointer} · <code>{result.run.pointer}</code>{/if}
 							{#if result.run.detail} · {result.run.detail}{/if}
+						{#if result.run.target}
+							<span class="mt-1 block break-all">
+								<code>{result.run.target.route}</code> · Member {result.run.target.server_slug}
+								· <code>{result.run.target.tool_name}</code>
+							</span>
+						{/if}
 						</p>
 					{/if}
 					{#if saved.pending_run_id}

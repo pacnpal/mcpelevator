@@ -33,6 +33,8 @@
 	import RunnerBadge from '#lib/components/RunnerBadge.svelte';
 	import ServerActionButton from '#lib/components/ServerActionButton.svelte';
 	import ServerLibrary from '#lib/components/ServerLibrary.svelte';
+	import ServerSkills from '#lib/components/ServerSkills.svelte';
+	let showSkills = $state(false);
 	import StatePill from '#lib/components/StatePill.svelte';
 	import ToolLabelModal from '#lib/components/ToolLabelModal.svelte';
 	import ToolRunner from '#lib/components/ToolRunner.svelte';
@@ -1585,7 +1587,19 @@
 		</div>
 
 		{#key server.id}
-			<ServerLibrary serverId={server.id} running={server.state === 'running'} url={page.url} />
+			<nav aria-label="Server catalogs" class="flex gap-4 text-sm">
+				<button aria-pressed={!showSkills} onclick={() => showSkills = false}>Library</button>
+				<button aria-pressed={showSkills} onclick={() => showSkills = true}>Skills</button>
+			</nav>
+			{#if showSkills}
+				{#if server.state === 'running'}
+					<ServerSkills serverId={server.id} name={server.name} />
+				{:else}
+					<p class="text-sm">Start the Server to browse its skills.</p>
+				{/if}
+			{:else}
+				<ServerLibrary serverId={server.id} running={server.state === 'running'} url={page.url} />
+			{/if}
 		{/key}
 
 		<!-- Runtime tool data can belong to the previous process while startup is active. -->
