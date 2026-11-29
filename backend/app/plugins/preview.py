@@ -6,7 +6,7 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
-from app.plugins import changes, detached, publication, workflow
+from app.plugins import changes, detached, procedures, publication, workflow
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.publication_skills import skill_snapshot
 from app.plugins.worker import FRAME, dispatch
@@ -17,6 +17,7 @@ from sqlmodel import Session
 
 router = APIRouter(prefix="/blueprints")
 router.include_router(publication.router)
+router.include_router(procedures.router)
 router.include_router(changes.router)
 router.include_router(changes.reviews)
 Database = Annotated[Session, Depends(get_session)]
@@ -44,19 +45,18 @@ class EditTarget(WireModel):
     restore: str | None = None
 
 
-def review_workflow(graph, installed, approved):
-    reviewed = {}
-    if graph is not None:
-        steps = workflow.resolve_steps(graph, installed, approved)
-        reviewed["workflow"] = [
-            {
-                **node.model_dump(),
-                "input": steps[node.step][1].input,
-                "output": steps[node.step][1].output,
-            }
-            for node in workflow.ordered_nodes(graph)
-        ]
-    return reviewed
+def review_workflow(graph, installed, blueprint, approved):
+    if graph is None:
+        return {}, {}
+    steps = workflow.resolve_steps(graph, installed, approved, blueprint)
+    reviewed = []
+    step_pins = {}
+    for node in workflow.ordered_nodes(graph):
+        provider, step = steps[node.step]
+        if step.target:
+            step_pins.update(package_pins(provider, approved))
+        reviewed.append({**node.model_dump(), "input": step.input, "output": step.output})
+    return {"workflow": reviewed}, step_pins
 
 
 class PreviewRequest(WireModel):
@@ -122,7 +122,7 @@ async def preview(
             graph = publication.Publication.model_validate(
                 old.plan["publication"]
             ).workflow
-            reviewed = review_workflow(graph, installed, approved)
+            reviewed, _ = review_workflow(graph, installed, blueprint, approved)
             edit["approval"] = {**pins, **{key: approved[key].pin for key in old.pins}}
             plan = publication.save_preview(
                 session,
@@ -147,6 +147,13 @@ async def preview(
         if saved.target and target_id is None and "server.name" in installed.package.requests:
             target_id = saved.target["id"]
     blueprint.inputSchema.check(body.input)
+    template = None
+    if blueprint.notebookProvider:
+        try:
+            portable = procedures.ProcedureInput.model_validate(body.input)
+        except ValidationError:
+            raise HTTPException(422, "Invalid notebook procedure selection") from None
+        template = {"blueprint": key, "input": portable.model_dump(exclude_unset=True)}
     target = None
     handles = {}
     if target_id is not None:
@@ -208,16 +215,28 @@ async def preview(
         return plan.model_dump(exclude_none=True)
     if "server.publish" not in installed.package.requests:
         raise HTTPException(403, "Publication grant required")
-    reviewed = review_workflow(plan.publication.workflow, installed, approved)
+    reviewed, step_pins = review_workflow(plan.publication.workflow, installed, blueprint, approved)
+    pins.update(step_pins)
     skills = skill_snapshot(key, approved, plan, server)
     for skill in skills:
         pins.update(skill["pins"])
+    procedure = {}
+    if blueprint.notebookProvider:
+        procedure["procedure"] = procedures.review_contract(
+            blueprint.notebookProvider,
+            target,
+            installed,
+            pins,
+            catalog(session, approved),
+            reviewed.get("workflow", []),
+            portable.input_name,
+        )
     receipt = publication.save_preview(
         session,
         principal,
         key,
         pins,
-        {**plan.model_dump(), "skills": skills},
+        {**plan.model_dump(), "skills": skills, **procedure},
         edit,
         target,
         {
@@ -227,4 +246,4 @@ async def preview(
             "inputSchema": blueprint.inputSchema.model_dump(),
         },
     )
-    return {**receipt, **reviewed}
+    return {**receipt, **reviewed, **({"template": template} if template else {})}

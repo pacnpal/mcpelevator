@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1, "hostApi": "^1.0.0", "version": "1.0.0",
+  "id": "org.lab", "name": "lab-units",
+  "requires": {"org.mcpelevator/notebook-procedure": "1.0.0"},
+  "requests": ["workflow.invoke:org.lab/milliseconds", "server.publish"],
+  "contributes": [{
+    "point": "workflow.step@1", "id": "milliseconds",
+    "target": "org.mcpelevator/notebook-procedure", "input": "string", "output": "string"
+  }, {
+    "point": "skill.pack@1", "id": "units-guide", "target": "org.mcpelevator/notebook-procedure",
+    "description": "Review a latency measurement in milliseconds.",
+    "instructions": "Confirm the sample is measured in milliseconds before approving a cell edit.",
+    "files": {"units.txt": "ms = milliseconds\n"}, "tools": ["prepare_replacement"]
+  }]
+}

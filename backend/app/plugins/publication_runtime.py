@@ -151,6 +151,12 @@ def serve(database, server_id, revision, plugin_dir=None):
             server_id,
             revision,
         )
+        if plan.get("procedure"):
+            from app.plugins.procedures import review_tool
+
+            tool = review_tool(
+                tool, server_id, revision, plan["procedure"].get("input_name", "text")
+            )
     for name in plan["tools"]:
         mcp.tool(tool, name=name)
     for uri, body in pages.items():

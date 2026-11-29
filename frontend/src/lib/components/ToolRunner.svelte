@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { callServerTool, errorMessage } from '#lib/api.js';
 	import type { ServerTool, ToolCallResult } from '#lib/types.js';
+	import ProcedureReviewAction from './ProcedureReviewAction.svelte';
 	import ToolResult from './ToolResult.svelte';
 
 	let {
@@ -310,6 +311,9 @@
 					</span>
 					{#key result}
 						<ToolResult {serverId} {result} />
+						{#if !result.is_error && result.structured_content}
+							<ProcedureReviewAction {serverId} proposal={result.structured_content} />
+						{/if}
 					{/key}
 				</div>
 			{/if}

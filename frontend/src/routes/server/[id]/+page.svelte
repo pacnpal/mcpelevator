@@ -40,6 +40,7 @@
 	import StatePill from '#lib/components/StatePill.svelte';
 	import ToolLabelModal from '#lib/components/ToolLabelModal.svelte';
 	import ToolRunner from '#lib/components/ToolRunner.svelte';
+	import NotebookPlayground from '#lib/components/NotebookPlayground.svelte';
 	import SavedPlaygroundCases from '#lib/components/SavedPlaygroundCases.svelte';
 	import UsageChart from '#lib/components/UsageChart.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
@@ -1791,6 +1792,7 @@
 		{/if}
 
 		{#key server.id}
+			<NotebookPlayground serverId={server.id} />
 			<SavedPlaygroundCases
 				serverId={server.id}
 				route={`/s/${server.slug}/mcp`}

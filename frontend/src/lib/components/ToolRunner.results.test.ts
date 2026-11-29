@@ -192,3 +192,24 @@ it('offers a bounded export as an explicit download from its resource handle', a
 		download.mockRestore();
 	}
 });
+
+it('opens a fresh protected cell review from the published tool result', async () => {
+	const path = '/api/blueprints/procedures/notebook/revision-1/review';
+	const edit = {document:'north', execution_target:'kernel-1', cell:'summary', replacement:'12 ms'};
+	let submitted: unknown;
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url.endsWith('/call')) return Response.json({
+			is_error:false, content:[], structured_content:{review_path:path, edit}, duration_ms:1
+		});
+		if (url === path) {
+			submitted = JSON.parse(String(init?.body));
+			return Response.json({status:'preview', operation_id:'pending-1'});
+		}
+		return Response.json({});
+	});
+	runTool();
+	await vi.waitFor(() => expect(button('Prepare cell review')).toBeDefined());
+	button('Prepare cell review')!.click();
+	await vi.waitFor(() => expect(document.querySelector('a[href="/?review=pending-1"]')).toBeTruthy());
+	expect(submitted).toEqual(edit);
+});

@@ -87,6 +87,9 @@ class InputSchema(ObjectFields):
 
 
 class Blueprint(WireModel):
+    notebookProvider: str | None = Field(
+        default=None, pattern=r"^[a-z][a-z0-9.-]*/[a-z][a-z0-9-]*$", max_length=161
+    )
     editor: Literal["workflow"] | None = None
     id: Name
     point: Literal["server.blueprint@1"]
@@ -105,6 +108,7 @@ class SkillPack(WireModel):
 
 
 class WorkflowStep(WireModel):
+    target: str | None = Field(default=None, max_length=161)
     id: Name
     point: Literal["workflow.step@1"]
     input: Literal["string", "integer", "boolean"]
@@ -226,6 +230,18 @@ def validate_activation(candidate, installed, session):
         for key in peer.blueprint_ids
     }
     for entry in candidate.package.contributes:
+        if (
+            isinstance(entry, WorkflowStep)
+            and entry.target
+            and (
+                entry.target not in peer_targets
+                or f"workflow.invoke:{candidate.package.id}/{entry.id}"
+                not in candidate.package.requests
+            )
+        ):
+            raise HTTPException(
+                409, "Lab step requires a blueprint peer and invocation grant"
+            )
         if not isinstance(entry, SkillPack):
             continue
         if "server.publish" not in candidate.package.requests:

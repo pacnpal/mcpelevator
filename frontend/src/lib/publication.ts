@@ -6,6 +6,7 @@ export type Simple = { type: 'string' | 'integer' | 'boolean' };
 type Collection = { type: 'array'; items: { properties: Record<string, Simple>; required: string[] } };
 export type WorkflowStep = { id: string; input: string; output: string };
 export type Blueprint = {
+	notebookProvider?: string;
 	workflowSteps?: WorkflowStep[];
 	id: string;
 	inputSchema: { properties: Record<string, Simple | Collection>; required: string[] };
@@ -40,6 +41,12 @@ export type SkillChange = {
 
 type ReviewedNode = WorkflowStep & { source: string; step: string; prefix: string };
 export type Plan = {
+	procedure?: {
+		workspace: {id: string; name: string; provider: string};
+		grants: string[]; inputs: Record<string, string>;
+		output: {source: string; field: string}; view: string;
+	};
+	template?: {blueprint: string; input: AuthoringInput};
 	skills?: SkillChange[];
 	preview_id?: string;
 	title: string;
