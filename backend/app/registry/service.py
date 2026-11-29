@@ -15,6 +15,7 @@ import secrets
 import shlex
 import threading
 from contextlib import contextmanager
+from copy import deepcopy
 from functools import lru_cache, wraps
 from typing import Any, Optional
 from urllib.parse import urlsplit
@@ -2129,6 +2130,7 @@ def create_server(
     enabled: bool = False,
     source: str = "manual",
     owner_id: Optional[str] = None,
+    inherited_tool_policies: Optional[list[dict[str, Any]]] = None,
     warnings_sink: Optional[list[str]] = None,
 ) -> Server:
     if runner not in RUNNERS:
@@ -2238,6 +2240,7 @@ def create_server(
         rest_openapi=rest_openapi,
         disabled_tools=disabled_tools,
         tool_overrides=tool_overrides,
+        tool_policies=deepcopy(inherited_tool_policies),
         normalize_schema_dialect=bool(normalize_schema_dialect),
         serialize_client_requests=bool(serialize_client_requests),
         attach_stderr_on_error=bool(attach_stderr_on_error),
@@ -2638,6 +2641,7 @@ def clone_server(
         rest_openapi=src.rest_openapi,
         disabled_tools=list(src.disabled_tools or []),
         tool_overrides={k: dict(v) for k, v in (src.tool_overrides or {}).items()},
+        inherited_tool_policies=src.tool_policies,
         normalize_schema_dialect=bool(src.normalize_schema_dialect),
         serialize_client_requests=bool(src.serialize_client_requests),
         attach_stderr_on_error=bool(src.attach_stderr_on_error),

@@ -76,6 +76,21 @@ def bound_server(client, policy_package, server):
     return server
 
 
+def test_clone_preserves_the_required_policy_revision(client, bound_server, policy_package):
+    source_hash = client.get(bound_server).json()["config_hash"]
+    client.delete(APPROVAL).raise_for_status()
+    response = client.post(f"{bound_server}/clone")
+    assert response.status_code == 201, response.text
+    path = f"/api/servers/{response.json()['id']}"
+    try:
+        assert client.get(f"{path}/tool-policies").json() == [
+            {"policy": "org.example/review", "package": PACKAGE, "digest": policy_package["digest"]}
+        ]
+        assert client.get(path).json()["config_hash"] == source_hash
+    finally:
+        client.delete(path).raise_for_status()
+
+
 def bridge_for(server, aliases):
     spec = {
         "server_id": server.rsplit("/", 1)[-1],
