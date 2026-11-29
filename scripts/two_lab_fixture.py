@@ -19,6 +19,7 @@ from mcp.types import ResourceLink, TextContent
 
 Units = Literal["ms", "s"]
 UNITS_PER_SECOND = {"ms": 1000, "s": 1}
+CHART = Path(__file__).resolve().parents[1] / "backend/app/plugins/two_lab_chart.html"
 
 
 def publisher(path: Path) -> FastMCP:
@@ -109,7 +110,7 @@ def publisher(path: Path) -> FastMCP:
 
     @server.resource(chart_uri, mime_type="text/html;profile=mcp-app")
     def chart() -> str:
-        template = Path(__file__).with_name("two_lab_chart.html").read_text()
+        template = CHART.read_text()
         return template.replace("__PUBLISHER__", html.escape(lab))
 
     @server.tool(meta={"ui": {"resourceUri": chart_uri}})

@@ -69,8 +69,10 @@ def loopback_port():
 
 
 @contextmanager
-def run_process(command, cwd, env):
-    with subprocess.Popen(command, cwd=cwd, env=env, stdout=sys.stderr) as process:
+def run_process(command, cwd, env, *, pass_fds=()):
+    with subprocess.Popen(
+        command, cwd=cwd, env=env, pass_fds=pass_fds, stdout=sys.stderr
+    ) as process:
         try:
             yield process
         finally:
@@ -80,6 +82,23 @@ def run_process(command, cwd, env):
                     process.wait(timeout=15)
                 except subprocess.TimeoutExpired:
                     process.kill()
+
+
+@contextmanager
+def run_gateway(cwd, env, port):
+    # Reserve the address before spawning so readiness never reaches another gateway.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", port or 0))
+        listener.listen()
+        base = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        fd = listener.fileno()
+        command = [
+            sys.executable, "-m", "uvicorn", "app.main:app",
+            "--fd", str(fd), "--log-level", "warning",
+        ]
+        with run_process(command, cwd, env, pass_fds=(fd,)) as gateway:
+            listener.close()
+            yield base, gateway
 
 
 async def wait_http(url, process, headers=None):
@@ -269,10 +288,10 @@ async def qualify_jupyter(base, http, data, root, notebooks, peer_bin):
 async def qualify(data, args):
     root = data / "notebooks"
     notebooks = write_notebooks(root)
-    base = f"http://127.0.0.1:{args.port or loopback_port()}"
     gateway_data = data / "gateway"
     cwd = ROOT / "backend"
     inherited_env = os.environ
+    admin = {"Authorization": "Bearer " + secrets.token_urlsafe(32)} if args.published else {}
     if args.core_evidence:
         cwd = data
         inherited_env = {
@@ -286,18 +305,20 @@ async def qualify(data, args):
         "MCPE_DATA_DIR": str(gateway_data),
         "MCPE_CONTROL_MCP": "true" if args.core_evidence else "false",
         "MCPE_CATALOG_MIRROR": "false",
-        "MCPE_PORT_RANGE_START": "26530",
-        "MCPE_PORT_RANGE_END": "26539",
+        "MCPE_PORT_RANGE_START": "28130" if args.published else "26530",
+        "MCPE_PORT_RANGE_END": "28149" if args.published else "26539",
         "MCPE_IDLE_TIMEOUT_S": "0",
     }
-    with run_process(
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
-         "--port", base.rsplit(":", 1)[1], "--log-level", "warning"],
-        cwd,
-        env,
-    ) as gateway:
+    if admin:
+        env["MCPE_ADMIN_TOKEN"] = admin["Authorization"].removeprefix("Bearer ")
+    with run_gateway(cwd, env, args.port) as (base, gateway):
         await wait_http(base + "/api/health", gateway)
-        async with httpx.AsyncClient(base_url=base, timeout=20, trust_env=False) as http:
+        async with httpx.AsyncClient(base_url=base, timeout=40, trust_env=False, headers=admin) as http:
+            if args.published:
+                from published_lab_qualification import qualify_publications
+
+                await qualify_publications(base, http, gateway_data, data, notebooks, args.hold)
+                return
             publisher = Path(core_mcp_fixture.__file__) if args.core_evidence else PUBLISHER
             if args.core_evidence:
                 await core_mcp_fixture.approve_policy(http, policy_digest)
@@ -337,9 +358,12 @@ def main():
     parser.add_argument("--hold", action="store_true", help="Keep the routes up for an interactive client")
     parser.add_argument("--jupyter-bin", type=Path, help="Bin directory for the pinned Datalayer and JupyterLab installation")
     parser.add_argument("--core-evidence", action="store_true", help="Run supplemental core MCP and cost probes")
+    parser.add_argument("--published", action="store_true", help="Qualify published Procedures with two synthetic owners")
     args = parser.parse_args()
     if args.core_evidence and (args.hold or args.jupyter_bin):
         parser.error("--core-evidence runs separately from --hold and --jupyter-bin")
+    if args.published and (args.core_evidence or args.jupyter_bin):
+        parser.error("--published uses independently packed Procedures")
     if args.jupyter_bin:
         args.jupyter_bin = args.jupyter_bin.resolve(strict=True)
     try:

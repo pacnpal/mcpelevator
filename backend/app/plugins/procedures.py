@@ -6,6 +6,7 @@ from app.auth import policy
 from app.db import repo
 from app.plugins import changes, publication, workflow
 from app.plugins.blueprints import WireModel, approved_packages, catalog
+from app.plugins.notebook_comparison import Comparison
 from app.plugins.worker import dispatch
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field, field_validator
@@ -21,6 +22,7 @@ class ProcedureInput(WireModel):
     input_name: str = Field(default="text", pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
     title: str = Field(min_length=1, max_length=200)
     steps: list[SelectedStep] = Field(min_length=1, max_length=8)
+    comparison: list[Comparison] = Field(default_factory=list, max_length=1)
 
     @field_validator("input_name")
     @classmethod

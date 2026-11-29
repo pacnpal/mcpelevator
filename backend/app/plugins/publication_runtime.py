@@ -87,7 +87,7 @@ def serve(database, server_id, revision, plugin_dir=None):
     database_uri = Path(database).as_uri() + "?mode=ro"
     with sqlite3.connect(database_uri, uri=True) as db:
         row = db.execute(
-            "SELECT plan, blueprint, pins FROM publishedrevision WHERE server_id = ? AND id = ?",
+            "SELECT plan, blueprint, pins, target FROM publishedrevision WHERE server_id = ? AND id = ?",
             (server_id, revision),
         ).fetchone()
     if row is None:
@@ -157,8 +157,21 @@ def serve(database, server_id, revision, plugin_dir=None):
             tool = review_tool(
                 tool, server_id, revision, plan["procedure"].get("input_name", "text")
             )
+    comparison = (plan.get("procedure") or {}).get("comparison")
+    if comparison:
+        from app.plugins.notebook_comparison import TOOL, register_comparison
+
+        pins = json.loads(row[2])
+        compare = workflow_tool(
+            database, mount, row[1], pins, comparison["workflow"], server_id, revision
+        )
+        register_comparison(
+            mcp, database_uri, mount, server_id, revision, pins,
+            json.loads(row[3]), comparison, compare,
+        )
     for name in plan["tools"]:
-        mcp.tool(tool, name=name)
+        if not comparison or name != TOOL:
+            mcp.tool(tool, name=name)
     for uri, body in pages.items():
         artifact = artifacts.get(uri, {})
         mcp.resource(

@@ -67,6 +67,10 @@ class WorkspaceChange(SQLModel, table=True):
     receipt: dict | None = DBField(default=None, sa_column=Column(JSON))
 
 
+def workspace_directory(root, provider, server):
+    return root / "workspaces" / provider / server.id / str(server.owner_generation)
+
+
 def binding(session, principal, namespace, name, server_id):
     server = policy.require_visible_server(
         principal, repo.get_server(session, server_id)
@@ -76,13 +80,7 @@ def binding(session, principal, namespace, name, server_id):
     selected = catalog(session, approved).get(key)
     if selected is None or "workspace.change" not in selected[0].package.requests:
         raise HTTPException(404, "Workspace provider unavailable")
-    directory = (
-        get_settings().data_dir.resolve()
-        / "workspaces"
-        / key
-        / server.id
-        / str(server.owner_generation)
-    )
+    directory = workspace_directory(get_settings().data_dir.resolve(), key, server)
     stamp = {
         "owner_generation": server.owner_generation,
         "config_hash": server.config_hash,
