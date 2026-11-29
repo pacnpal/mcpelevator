@@ -258,7 +258,7 @@ async def lifespan(app: FastAPI):
     usage_flusher = asyncio.create_task(usage.run_forever())
     tasks = [reconciler, usage_flusher]
     lifecycle_settings = get_settings()
-    if url := lifecycle_settings.lifecycle_subscriber_url:
+    if not lifecycle_settings.plugin_recovery and (url := lifecycle_settings.lifecycle_subscriber_url):
         token = lifecycle_settings.lifecycle_subscriber_token
         tasks.append(asyncio.create_task(lifecycle_delivery.run_forever(
             str(url), token.get_secret_value() if token else "",

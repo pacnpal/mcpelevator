@@ -215,6 +215,11 @@ class Supervisor:
     # --- start/stop a single unit ---------------------------------------- #
 
     async def _start(self, server, *, activation_started_at=None) -> None:
+        if get_settings().plugin_recovery:
+            if server.runner == "publication":
+                raise RuntimeError("Required publication runtime suspended during plugin recovery")
+            if server.tool_policies:
+                raise RuntimeError("Required tool policy suspended during plugin recovery")
         if sum(unit.port is not None for unit in self.units.values()) >= self.max_running:
             raise RuntimeError(f"max_running ({self.max_running}) reached")
         unit = ServerUnit(

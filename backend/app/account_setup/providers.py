@@ -4,8 +4,8 @@ import hashlib
 import re
 from dataclasses import dataclass
 
-from app.config import get_settings
 from app.db import repo
+from app.plugins.mount import manifests
 from app.plugins.recipes import pin_key
 from pydantic import TypeAdapter, ValidationError
 from sdk.mcpe_recipe.setup import SetupProvider
@@ -37,9 +37,9 @@ class InstalledProvider:
         }
 
 
-def providers():
+def providers(*, inventory=False):
     found = []
-    for path in sorted((get_settings().data_dir / "plugins").glob("*/*.json")):
+    for path in manifests(inventory=inventory):
         if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
             continue
         try:

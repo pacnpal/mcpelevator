@@ -821,6 +821,14 @@ answer it cached. The file is a cache: delete it and the next sync rebuilds it.
 Adding another directory is a small plugin: one `Source` module + one line in the source
 registry — see [`backend/app/catalog/README.md`](backend/app/catalog/README.md).
 
+### Recover an interrupted plugin upgrade
+
+Restart the gateway with `MCPE_PLUGIN_RECOVERY=true` and its existing data directory. The built-in control MCP and detached Servers can serve during recovery. The gateway suspends publication runtimes and refuses requests to Servers with a required tool policy. Server definitions and their revision history stay available.
+
+In **Settings → Plugins**, compare the saved approval, mounted version and affected Servers. Restore the previously reviewed bundle on the plugin mount, approve the replacement for the next normal boot, or disable the saved approval. This also works when the package file is missing. The admin API exposes the same report at `GET /api/settings/plugins/recovery`.
+
+Restart with `MCPE_PLUGIN_RECOVERY=false`. The admin who previewed an upgrade can apply its unexpired receipt in Settings. The ordinary commit checks the current revision, owner, credentials and grants again. An expired preview needs a fresh review.
+
 ## Configuration (env vars, prefix `MCPE_`)
 
 | Var | Default | Meaning |
@@ -838,6 +846,7 @@ registry — see [`backend/app/catalog/README.md`](backend/app/catalog/README.md
 | `MCPE_CATALOG_MIRROR` | `true` | Keep a local copy of each catalog directory, synced in the background, so browsing survives an upstream outage; `false` always asks the upstream live |
 | `MCPE_GLAMA_API_KEY` | _(none)_ | API key for the Glama directory ([create one](https://glama.ai/settings/api-keys)); the catalog only offers Glama when it's set |
 | `MCPE_CONTROL_MCP` | `true` | Provision the built-in mcpelevator MCP server on boot when it's missing; `false` skips that (an existing one stays, turn it off in Settings) |
+| `MCPE_PLUGIN_RECOVERY` | `false` | Suspend mounted plugins during boot and serving so an admin can repair approvals and Server bindings. |
 | `MCPE_LIFECYCLE_SUBSCRIBER_URL` | _(none)_ | Opt-in HTTP(S) destination for the instance-wide lifecycle subscriber |
 | `MCPE_LIFECYCLE_SUBSCRIBER_TOKEN` | _(none)_ | Dedicated bearer token for the lifecycle subscriber's endpoint |
 | `MCPE_CF_ACCESS_TEAM_DOMAIN` | _(none)_ | Cloudflare Access team domain (`myteam.cloudflareaccess.com`). With `MCPE_CF_ACCESS_AUD`, the built-in server accepts Cloudflare Access sign-ins; see **Manage mcpelevator from an agent** |

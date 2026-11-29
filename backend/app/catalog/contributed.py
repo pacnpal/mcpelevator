@@ -18,6 +18,7 @@ from app.config import get_settings
 from app.db import repo
 from app.db.models import RUNNERS
 from app.plugins.blueprints import Name, Namespace, Version, WireModel
+from app.plugins.mount import manifests
 from app.plugins.recipes import pin_key
 
 _RESPONSE_LIMIT = 1024 * 1024
@@ -204,10 +205,9 @@ class CatalogPackage:
         return result.model_dump()
 
 
-def packages() -> list[CatalogPackage]:
+def packages(*, inventory=False) -> list[CatalogPackage]:
     found = []
-    root = get_settings().data_dir / "plugins"
-    for path in sorted(root.glob("*/*.json")):
+    for path in manifests(inventory=inventory):
         if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             continue
         try:

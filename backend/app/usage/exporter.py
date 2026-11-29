@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlmodel import Session
 
 from app import sealed
+from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import Setting
 
@@ -50,9 +51,9 @@ def _destination() -> tuple[str | None, str | None]:
 def offer(persisted) -> None:
     """Queue normalized counters from a successfully persisted store flush."""
     global _dropped
-    amount = sum(count for _key, count in persisted)
-    if not persisted:
+    if not persisted or get_settings().plugin_recovery:
         return
+    amount = sum(count for _key, count in persisted)
     try:
         url, _ = _destination()
     except Exception:
@@ -189,6 +190,9 @@ async def run(app):
 
 @asynccontextmanager
 async def lifespan(app):
+    if get_settings().plugin_recovery:
+        yield
+        return
     task = asyncio.create_task(run(app))
     try:
         yield

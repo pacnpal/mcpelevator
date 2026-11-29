@@ -12,6 +12,7 @@ from app.db import get_session, repo
 from app.groups import registry
 from app.plugins.blueprints import Installed, packages, validate_activation
 from app.plugins.recipes import discover, pin_key
+from app.plugins.recovery import recovery_report
 from app.plugins.tool_policy import PolicyPackage
 from app.registry import service
 from app.registry.settings import default_auth_provider
@@ -24,17 +25,25 @@ router = APIRouter(prefix="/settings/plugins")
 
 def _installed_plugins():
     return [
-        *discover(),
-        *packages(),
-        *catalog_packages(),
-        *setup_providers(),
-        *packages(PolicyPackage),
+        *discover(inventory=True),
+        *packages(inventory=True),
+        *catalog_packages(inventory=True),
+        *setup_providers(inventory=True),
+        *packages(PolicyPackage, inventory=True),
     ]
 
 
 @router.get("", dependencies=[Depends(require_admin)])
 def inventory(session: Annotated[Session, Depends(get_session)]):
     return [bundle.review(session) for bundle in _installed_plugins()]
+
+
+@router.get("/recovery")
+def recovery(
+    session: Annotated[Session, Depends(get_session)],
+    principal: Annotated[Principal, Depends(require_admin)],
+):
+    return recovery_report(session, inventory(session), principal)
 
 
 class Approval(BaseModel):

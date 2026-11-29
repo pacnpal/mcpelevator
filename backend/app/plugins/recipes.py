@@ -4,14 +4,16 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from app.config import get_settings
 from app.db import repo
+from app.plugins.mount import manifests
 from sdk.mcpe_recipe import CONTRACT, unpack
 from sqlmodel import Session
 
+PIN_PREFIX = "plugin.recipe:"
+
 
 def pin_key(namespace: str, name: str) -> str:
-    return f"plugin.recipe:{namespace}/{name}"
+    return f"{PIN_PREFIX}{namespace}/{name}"
 
 
 @dataclass(frozen=True)
@@ -38,10 +40,9 @@ class Bundle:
         }
 
 
-def discover() -> list[Bundle]:
-    root = get_settings().data_dir / "plugins"
+def discover(*, inventory=False) -> list[Bundle]:
     bundles = []
-    for path in sorted(root.glob("*/*.json")):
+    for path in manifests(inventory=inventory):
         if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             continue
         try:

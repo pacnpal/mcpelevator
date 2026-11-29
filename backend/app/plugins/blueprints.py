@@ -5,8 +5,8 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
-from app.config import get_settings
 from app.db import repo
+from app.plugins.mount import manifests
 from app.plugins.recipes import pin_key
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -195,11 +195,9 @@ class Installed:
 MAX_PACKAGE_BYTES = 131_072
 
 
-def packages(manifest_type=Package, *, root=None) -> list[Installed]:
+def packages(manifest_type=Package, *, root=None, inventory=False) -> list[Installed]:
     found = []
-    if root is None:
-        root = get_settings().data_dir / "plugins"
-    for path in sorted(root.glob("*/*.json")):
+    for path in manifests(root, inventory=inventory):
         if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             continue
         try:
