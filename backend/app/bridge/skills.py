@@ -12,11 +12,13 @@ from mcp.client._probe import negotiate_auto
 from mcp.shared.exceptions import MCPError
 from mcp_types import (
     METHOD_NOT_FOUND,
+    DiscoverResult,
     ListResourcesResult,
     PaginatedRequestParams,
     Request,
     Resource,
 )
+from mcp_types.jsonrpc import HEADER_MISMATCH
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from app.bridge.tasks import TASKS
@@ -26,37 +28,47 @@ VERSIONS = frozenset(MODERN_PROTOCOL_VERSIONS)
 
 
 class _SkillNegotiation:
-    """Use the SDK's revision fallback and retry policy with a Skills-only modern leg."""
+    """Keep SDK revision fallback while selecting the upstream mode for this operation."""
 
-    def __init__(self, session, remote_tools):
+    def __init__(self, session, prefer_handshake, remote_tools):
         self.session = session
+        self.prefer_handshake = prefer_handshake
         self.remote_tools = remote_tools
         self.adopt = session.adopt
-        self.initialize = session.initialize
-        self.tried_handshake = False
+        self.modern_offer = None
+
+    async def initialize(self):
+        try:
+            await self.session.initialize()
+        except MCPError as exc:
+            # Some modern-only HTTP peers reject an unversioned initialize as
+            # a header mismatch. Keep the conformant offer on this connection.
+            if self.modern_offer is None or exc.code not in (HEADER_MISMATCH, METHOD_NOT_FOUND):
+                raise
+            self.session.adopt(self.modern_offer)
 
     async def send_discover(self, version):
         result = await self.session.send_discover(version)
         capabilities = result.get("capabilities") or {}
         extensions = capabilities.get("extensions") or {}
-        if capabilities.get("resources") is not None and SKILLS in extensions and not (
-            self.remote_tools and TASKS in extensions
-        ):
+        skills = capabilities.get("resources") is not None and SKILLS in extensions
+        task_metadata = self.remote_tools and TASKS in extensions
+        if not task_metadata and (skills or not self.prefer_handshake):
             return result
         # The SDK falls back to initialize for a rejected probe. This preserves
         # roots, sampling and elicitation for dual-era ordinary Servers. If a
         # modern-only peer rejects that initialize, its corrective probe wins.
-        if self.tried_handshake:
+        if self.modern_offer is not None or not VERSIONS.intersection(result["supportedVersions"]):
             return result
-        self.tried_handshake = True
+        self.modern_offer = DiscoverResult.model_validate(result)
         raise MCPError(
             code=METHOD_NOT_FOUND, message="Prefer handshake for this operation"
         )
 
 
-async def negotiate_direct(session, *, remote_tools=False):
+async def negotiate_direct(session, *, prefer_handshake, remote_tools):
     async with _conformant_discover_only(session):
-        await negotiate_auto(_SkillNegotiation(session, remote_tools))
+        await negotiate_auto(_SkillNegotiation(session, prefer_handshake, remote_tools))
 
 
 def negotiated_settings(client):
