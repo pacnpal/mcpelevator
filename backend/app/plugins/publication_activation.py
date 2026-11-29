@@ -6,6 +6,7 @@ from app.plugins.publication import (
     PublishedRevision,
     ReadyPublication,
     require_restore_grants,
+    require_restore_tool_bindings,
 )
 from app.registry import service
 from fastapi import HTTPException
@@ -56,6 +57,7 @@ def observe_activation(snapshot, *, ready):
                     return
                 try:
                     require_restore_grants(prior, current[0], approved)
+                    require_restore_tool_bindings(prior.plan, server)
                 except HTTPException:
                     return
                 server.command = prior.id

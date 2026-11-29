@@ -228,6 +228,33 @@ def test_failed_activation_recovers_serving_revision_and_leaves_sibling_live(
         wait_state(gateway, east, first["revision"])
 
 
+def test_failed_activation_keeps_candidate_when_checkpoint_guide_tool_was_renamed(
+    gateway, approved, monkeypatch
+):
+    first = publish(gateway)
+    with enabled(gateway, first) as (path, _):
+        gateway.post(path + "/disable").raise_for_status()
+        wait_state(gateway, path, first["revision"], state="stopped")
+        gateway.patch(
+            path, json={"tool_overrides": {"search_runbooks": {"name": "find_guides"}}}
+        ).raise_for_status()
+        plan = preview(gateway, edit=first).raise_for_status().json()
+        assert plan["skills"][0]["tools"] == ["find_guides"]
+        candidate = commit(gateway, plan).raise_for_status().json()
+
+        def unavailable_port(host, port):
+            raise OSError("port unavailable")
+
+        monkeypatch.setattr("app.supervisor.ports.listen", unavailable_port)
+        gateway.post(path + "/enable").raise_for_status()
+        deadline = time.monotonic() + 30
+        while (detail := gateway.get(path).json())["state"] != "failed":
+            assert time.monotonic() < deadline, detail["state"]
+            time.sleep(0.1)
+        assert "no free port" in detail["last_error"]
+        assert detail["command"] == candidate["revision"]
+
+
 def test_owner_can_find_revisions_for_only_their_server(gateway, approved, owners):
     ada, bea = owners
     first = publish(gateway, headers=ada)
