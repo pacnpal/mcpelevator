@@ -1,0 +1,176 @@
+"""Read bounded, self-contained blueprint packages from the operator's plugin mount."""
+
+import hashlib
+from collections import Counter
+from dataclasses import dataclass
+from typing import Annotated, Literal
+
+from app.config import get_settings
+from app.db import repo
+from app.plugins.recipes import pin_key
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$", max_length=80)]
+Namespace = Annotated[
+    str, Field(pattern=r"^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$", max_length=80)
+]
+Version = Annotated[
+    str,
+    Field(
+        pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$", max_length=40
+    ),
+]
+
+
+class WireModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Worker(WireModel):
+    runtime: Literal["python", "typescript"]
+    source: str = Field(min_length=1, max_length=100_000)
+
+
+FieldName = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]*$", max_length=80)]
+
+
+class Property(WireModel):
+    type: Literal["string", "integer", "boolean"]
+
+
+class InputSchema(WireModel):
+    type: Literal["object"]
+    properties: dict[FieldName, Property] = Field(max_length=64)
+    required: list[FieldName] = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def known_fields(self):
+        if not set(self.required) <= self.properties.keys():
+            raise ValueError("Required field is undeclared")
+        return self
+
+    def check(self, values):
+        for key in self.required:
+            if key not in values:
+                raise HTTPException(422, {"field": key, "code": "required"})
+        for key, value in values.items():
+            prop = self.properties.get(key)
+            if prop is None:
+                raise HTTPException(422, {"code": "unknown_field"})
+            expected = {"string": str, "integer": int, "boolean": bool}[prop.type]
+            if type(value) is not expected:
+                raise HTTPException(
+                    422, {"field": key, "code": f"expected_{prop.type}"}
+                )
+
+
+class Blueprint(WireModel):
+    id: Name
+    point: Literal["server.blueprint@1"]
+    inputSchema: InputSchema
+
+
+class Package(WireModel):
+    manifestVersion: Literal[1]
+    hostApi: Literal["^1.0.0"]
+    id: Namespace
+    name: Name
+    version: Version
+    requests: list[Literal["server.name"]] = Field(max_length=1)
+    requires: dict[str, Version] = Field(max_length=16)
+    worker: Worker
+    contributes: list[Blueprint] = Field(min_length=1, max_length=32)
+
+
+@dataclass(frozen=True)
+class Installed:
+    package: Package
+    digest: str
+
+    @property
+    def id(self):
+        return f"{self.package.id}/{self.package.name}"
+
+    @property
+    def blueprint_ids(self):
+        return [f"{self.package.id}/{b.id}" for b in self.package.contributes]
+
+    @property
+    def pin(self):
+        return {"digest": self.digest, "grants": self.package.requests}
+
+    @property
+    def pin_key(self):
+        return pin_key(self.package.id, self.package.name)
+
+    def review(self, session):
+        p = self.package
+        return {
+            "namespace": p.id,
+            "name": p.name,
+            "version": p.version,
+            **self.pin,
+            "enabled": repo.setting_get(session, self.pin_key) == self.pin,
+        }
+
+
+def packages() -> list[Installed]:
+    found = []
+    root = get_settings().data_dir / "plugins"
+    for path in sorted(root.glob("*/*.json")):
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            with path.open("rb") as stream:
+                data = stream.read(131_073)
+            if len(data) > 131_072:
+                continue
+            package = Package.model_validate_json(data)
+        except (OSError, ValidationError):
+            continue
+        if (package.id, package.name) == (path.parent.name, path.stem):
+            found.append(Installed(package, hashlib.sha256(data).hexdigest()))
+    return found
+
+
+def collisions(entries):
+    counts = Counter(key for item in entries for key in item.blueprint_ids)
+    return {key for key, count in counts.items() if count > 1}
+
+
+def validate_activation(candidate, installed, session):
+    approved = {item.id: item for item in installed if item.review(session)["enabled"]}
+    approved[candidate.id] = candidate
+    ambiguous = collisions(approved.values())
+    for dep in dependencies(candidate, {item.id: item for item in installed}).values():
+        if dep.id not in approved:
+            raise HTTPException(409, f"Unapproved dependency: {dep.id}")
+        for key in dep.blueprint_ids:
+            if key in ambiguous:
+                raise HTTPException(409, f"Duplicate blueprint: {key}")
+
+
+def dependencies(candidate, by_id):
+    resolved = {}
+
+    def visit(item, chain):
+        if item.id in chain:
+            raise HTTPException(
+                409, "Dependency cycle: " + " -> ".join((*chain, item.id))
+            )
+        if item.id in resolved:
+            return
+        if len(chain) >= 32:
+            raise HTTPException(409, "Dependency depth exceeded")
+        for key in sorted(item.package.requires):
+            dep = by_id.get(key)
+            version = item.package.requires[key]
+            if dep is None or dep.package.version != version:
+                path = " -> ".join((*chain, item.id, f"{key}@{version}"))
+                raise HTTPException(409, f"Unsatisfied dependency: {path}")
+            visit(dep, (*chain, item.id))
+        resolved[item.id] = item
+
+    visit(candidate, ())
+    return resolved
