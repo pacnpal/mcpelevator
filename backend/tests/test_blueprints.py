@@ -447,3 +447,31 @@ for line in sys.stdin:
         502,
         {"detail": "Authoring worker failed"},
     )
+
+
+def test_policy_and_blueprint_may_share_a_contribution_name(client, install):
+    blueprint = install()
+    assert approve(client).status_code == 204
+
+    def mount_policy(name):
+        manifest = {
+            "manifestVersion": 1,
+            "hostApi": "^1.0.0",
+            "id": "org.example",
+            "name": name,
+            "version": "1.0.0",
+            "requests": [],
+            "requires": {},
+            "contributes": [
+                {"id": "studio", "point": "tool.policy@1", "deny": ["write"]}
+            ],
+        }
+        blueprint.with_name(name + ".json").write_text(json.dumps(manifest))
+
+    mount_policy("policy")
+    assert approve(client, "org.example/policy").status_code == 204
+    mount_policy("second-policy")
+    assert approve(client, "org.example/second-policy").status_code == 409
+    assert client.get(BLUEPRINTS).json() == [
+        {"id": "org.example/studio", "inputSchema": SCHEMA}
+    ]

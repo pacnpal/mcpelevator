@@ -1,0 +1,19 @@
+{
+  "point": "server.setup@1",
+  "namespace": "giftful",
+  "name": "desktop",
+  "version": "1.0.0",
+  "runner": "command",
+  "repo_url": "https://github.com/matt-pulsipher/giftful-mcp",
+  "repo_ref": "9f689754a308b6050c208efbea4ebfa18432c090",
+  "build": "npm ci && npm run build",
+  "runtime": ["node", "dist/index.js"],
+  "profile_env": "GIFTFUL_PROFILE",
+  "terminal": ["node", "dist/cli.js", "login"],
+  "vault_env": "GIFTFUL_AUTH_STORAGE",
+  "login_method": "browser",
+  "storage": "system-vault",
+  "login": ["node", "dist/cli.js", "login-browser"],
+  "verify": ["node", "dist/cli.js", "status", "--validate"],
+  "logout": ["node", "dist/cli.js", "logout"]
+}

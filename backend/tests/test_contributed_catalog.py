@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -66,6 +67,29 @@ def test_approved_catalog_is_appended_after_existing_sources(client, mount):
     assert source_ids(client) == ["official", "glama"]
     approve(client)
     assert source_ids(client) == ["official", "glama", SOURCE]
+
+
+def test_catalog_and_setup_approvals_are_independent(client, mount):
+    giftful = Path(__file__).parents[1] / "sdk/examples/giftful/desktop.json"
+    setup = mount.parent.parent / "giftful/desktop.json"
+    setup.parent.mkdir()
+    setup.write_bytes(giftful.read_bytes())
+
+    pins = {
+        f"{row['namespace']}/{row['name']}": {"digest": row["digest"], "grants": row["grants"]}
+        for row in client.get(PLUGINS).raise_for_status().json()
+    }
+    assert set(pins) == {"org.example/handbook", "giftful/desktop"}
+    approval = f"{PLUGINS}/giftful/desktop/approval"
+    wrong_grant = {**pins["giftful/desktop"], "grants": ["catalog.read"]}
+    assert client.put(approval, json=wrong_grant).status_code == 409
+    for plugin_id, pin in pins.items():
+        assert client.put(f"{PLUGINS}/{plugin_id}/approval", json=pin).status_code == 204
+    assert source_ids(client) == ["official", "glama", SOURCE]
+
+    assert client.delete(f"{PLUGINS}/org.example/handbook/approval").status_code == 204
+    assert source_ids(client) == ["official", "glama"]
+    assert [r["name"] for r in client.get(PLUGINS).json() if r["enabled"]] == ["desktop"]
 
 
 def test_duplicate_contribution_cannot_replace_an_approved_source(client, mount):
