@@ -15,10 +15,10 @@ def constant(text):
     return read
 
 
-def serve(database, server_id, revision):
+def serve(database, server_id, revision, plugins=None):
     with sqlite3.connect(Path(database).as_uri() + "?mode=ro", uri=True) as db:
         row = db.execute(
-            "SELECT plan FROM publishedrevision WHERE server_id = ? AND id = ?",
+            "SELECT plan, blueprint, pins FROM publishedrevision WHERE server_id = ? AND id = ?",
             (server_id, revision),
         ).fetchone()
     if row is None:
@@ -36,8 +36,23 @@ def serve(database, server_id, revision):
             if needle in uri.casefold() or needle in body.casefold()
         ]
 
+    tool = search
+    if plan["publication"].get("workflow"):
+        # Isolated interpreter: only add the installed backend containing this file.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from app.plugins.workflow_runtime import workflow_tool
+
+        tool = workflow_tool(
+            database,
+            Path(plugins),
+            row[1],
+            json.loads(row[2]),
+            plan["publication"]["workflow"],
+            server_id,
+            revision,
+        )
     for name in plan["tools"]:
-        mcp.tool(search, name=name)
+        mcp.tool(tool, name=name)
     for uri, body in pages.items():
         mcp.resource(uri, name=uri, mime_type="text/markdown")(constant(body))
     for name, message in plan["publication"]["messages"].items():

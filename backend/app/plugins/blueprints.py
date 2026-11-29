@@ -87,9 +87,25 @@ class InputSchema(ObjectFields):
 
 
 class Blueprint(WireModel):
+    editor: Literal["workflow"] | None = None
     id: Name
     point: Literal["server.blueprint@1"]
     inputSchema: InputSchema
+
+
+class WorkflowStep(WireModel):
+    id: Name
+    point: Literal["workflow.step@1"]
+    input: Literal["string", "integer", "boolean"]
+    output: Literal["string", "integer", "boolean"]
+
+
+InvokeGrant = Annotated[
+    str,
+    Field(
+        pattern=r"^workflow\.invoke:[a-z][a-z0-9.-]*/[a-z][a-z0-9-]*$", max_length=180
+    ),
+]
 
 
 class Package(WireModel):
@@ -98,10 +114,12 @@ class Package(WireModel):
     id: Namespace
     name: Name
     version: Version
-    requests: list[Literal["server.name", "server.publish"]] = Field(max_length=2)
+    requests: list[Literal["server.name", "server.publish"] | InvokeGrant] = Field(
+        max_length=32
+    )
     requires: dict[str, Version] = Field(max_length=16)
     worker: Worker
-    contributes: list[Blueprint] = Field(min_length=1, max_length=32)
+    contributes: list[Blueprint | WorkflowStep] = Field(min_length=1, max_length=32)
 
 
 @dataclass(frozen=True)
@@ -114,7 +132,7 @@ class Installed:
         return f"{self.package.id}/{self.package.name}"
 
     @property
-    def blueprint_ids(self):
+    def contribution_ids(self):
         return [f"{self.package.id}/{b.id}" for b in self.package.contributes]
 
     @property
@@ -139,9 +157,10 @@ class Installed:
 MAX_PACKAGE_BYTES = 131_072
 
 
-def packages(manifest_type=Package) -> list[Installed]:
+def packages(manifest_type=Package, *, root=None) -> list[Installed]:
     found = []
-    root = get_settings().data_dir / "plugins"
+    if root is None:
+        root = get_settings().data_dir / "plugins"
     for path in sorted(root.glob("*/*.json")):
         if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             continue
@@ -159,7 +178,7 @@ def packages(manifest_type=Package) -> list[Installed]:
 
 
 def collisions(entries):
-    counts = Counter(key for item in entries for key in item.blueprint_ids)
+    counts = Counter(key for item in entries for key in item.contribution_ids)
     return {key for key, count in counts.items() if count > 1}
 
 
@@ -170,9 +189,15 @@ def validate_activation(candidate, installed, session):
     for dep in dependencies(candidate, {item.id: item for item in installed}).values():
         if dep.id not in approved:
             raise HTTPException(409, f"Unapproved dependency: {dep.id}")
-        for key in dep.blueprint_ids:
+        for contribution in dep.package.contributes:
+            key = f"{dep.package.id}/{contribution.id}"
             if key in ambiguous:
-                raise HTTPException(409, f"Duplicate blueprint: {key}")
+                kind = (
+                    "workflow step"
+                    if isinstance(contribution, WorkflowStep)
+                    else "blueprint"
+                )
+                raise HTTPException(409, f"Duplicate {kind}: {key}")
 
 
 def dependencies(candidate, by_id):
@@ -200,10 +225,12 @@ def dependencies(candidate, by_id):
     return resolved
 
 
-def approved_packages(session):
-    approved = {p.id: p for p in packages() if p.review(session)["enabled"]}
+def approved_packages(session, root=None):
+    approved = {p.id: p for p in packages(root=root) if p.review(session)["enabled"]}
     ambiguous = collisions(approved.values())
-    return {k: p for k, p in approved.items() if ambiguous.isdisjoint(p.blueprint_ids)}
+    return {
+        k: p for k, p in approved.items() if ambiguous.isdisjoint(p.contribution_ids)
+    }
 
 
 def package_pins(installed, approved):
@@ -220,5 +247,6 @@ def catalog(session, approved=None):
         except HTTPException:
             continue
         for blueprint in item.package.contributes:
-            entries[f"{item.package.id}/{blueprint.id}"] = (item, blueprint)
+            if isinstance(blueprint, Blueprint):
+                entries[f"{item.package.id}/{blueprint.id}"] = (item, blueprint)
     return entries
