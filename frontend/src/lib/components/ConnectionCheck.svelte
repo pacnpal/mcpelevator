@@ -2,6 +2,7 @@
 	import { errorMessage } from '#lib/api.js';
 	import { checkConnection, type ConnectionReport } from '#lib/diagnostics.js';
 	import ConnectionReportActions from './ConnectionReportActions.svelte';
+	import WakeAndRecheck from './WakeAndRecheck.svelte';
 
 	let { serverId, endpoint }: { serverId: string; endpoint: string | null } = $props();
 	let report = $state<ConnectionReport | null>(null);
@@ -51,5 +52,8 @@
 			{/each}
 		</ol>
 		<ConnectionReportActions {report} {endpoint} />
+		{#if report.can_wake}
+			<WakeAndRecheck {serverId} bind:busy onreport={(result) => (report = result)} />
+		{/if}
 	{/if}
 </section>

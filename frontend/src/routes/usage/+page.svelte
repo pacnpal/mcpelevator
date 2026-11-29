@@ -19,6 +19,7 @@
 		type UsageSort,
 		type UsageView
 	} from '#lib/usage.js';
+	import DirectOutcomes from '#lib/components/DirectOutcomes.svelte';
 	import UsageChart from '#lib/components/UsageChart.svelte';
 	import UsageHeatmap from '#lib/components/UsageHeatmap.svelte';
 	import UsageRows from '#lib/components/UsageRows.svelte';
@@ -173,6 +174,8 @@
 			{@render tile(`${usage.active_servers}/${usage.servers.length}`, 'servers with traffic')}
 			{@render tile(`${toolsCalled}/${toolsKnown}`, 'tools called')}
 		</div>
+
+		<DirectOutcomes servers={usage.servers} {days} />
 
 		<!-- Series -->
 		<div

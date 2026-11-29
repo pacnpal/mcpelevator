@@ -149,8 +149,11 @@ def build(app: FastAPI) -> "_Gate":
     @mcp.tool(annotations={**_READ, "openWorldHint": True})
     async def run_server_diagnostics(server_id: str) -> Any:
         """Check a visible Server's direct MCP route from the gateway with bounded discovery.
-        Returns staged observations and remedies. An idle Server stays idle."""
-        return await api("POST", f"/api/servers/{_seg(server_id)}/diagnostics")
+        Returns staged observations, remedies, and the current activation log resource URI.
+        An idle Server stays idle."""
+        report = await api("POST", f"/api/servers/{_seg(server_id)}/diagnostics")
+        report["activation_log_uri"] = f"mcpelevator://servers/{server_id}/logs"
+        return report
 
     @mcp.tool(annotations=_READ)
     async def server_health(slug: str) -> Any:
@@ -815,7 +818,8 @@ def build(app: FastAPI) -> "_Gate":
         return await _localized(
             f"Diagnose server {server_id}. Start with run_server_diagnostics for its direct route. "
             "Read get_server for its state, startup status and "
-            "last error, and get_server_logs for the log. Explain the root cause in plain "
+            f"last error, and get_server_logs or mcpelevator://servers/{server_id}/logs "
+            "for its current activation log. Explain the root cause in plain "
             "words. If it's a config problem (a missing env var, a wrong package or URL), "
             "propose the exact update_server change and apply it once I agree, then "
             "restart_server and wait_for_server to confirm."

@@ -1,0 +1,176 @@
+"""On-demand MCP discovery and bounded previews for the dashboard Library."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+from mcp.shared.exceptions import MCPError
+from mcp.types import METHOD_NOT_FOUND, TextContent, TextResourceContents
+from pydantic import AnyUrl, BaseModel, Field, field_validator
+from sqlmodel import Session
+
+from app.api.server_access import bridge_caller_headers, visible_now, visible_server
+from app.auth.principal import Principal, current_principal
+from app.db import get_session
+
+router = APIRouter(prefix="/servers/{server_id}/library")
+
+_Session = Annotated[Session, Depends(get_session)]
+_Principal = Annotated[Principal, Depends(current_principal)]
+
+_LIBRARY_TIMEOUT = 15
+_PREVIEW_CHARACTERS = 50_000
+_PREVIEW_BLOCKS = 20
+
+
+@asynccontextmanager
+async def _library_client(
+    server_id: str, request: Request, session: Session, principal: Principal
+) -> AsyncIterator[Client]:
+    server = visible_server(principal, session, server_id)
+    headers = bridge_caller_headers(server, request)
+    session.close()
+    supervisor = request.app.state.supervisor
+    unit = supervisor.unit(server_id)
+    if unit is None or unit.state != "running" or unit.port is None:
+        raise HTTPException(status_code=409, detail="server is not running")
+    process = unit.proc
+
+    def require_current_target() -> None:
+        if not visible_now(server_id, principal):
+            raise HTTPException(status_code=404, detail="server not found")
+        if supervisor.unit(server_id) is not unit or unit.proc is not process:
+            raise HTTPException(status_code=409, detail="server restarted, try again")
+
+    supervisor.request_started(server_id)
+    try:
+        async with asyncio.timeout(_LIBRARY_TIMEOUT):
+            transport = StreamableHttpTransport(f"http://{unit.host}:{unit.port}/mcp", headers=headers)
+            async with Client(transport, timeout=_LIBRARY_TIMEOUT) as client:
+                require_current_target()
+                yield client
+    except Exception as exc:
+        require_current_target()
+        if isinstance(exc, HTTPException):
+            raise
+        if isinstance(exc, TimeoutError):
+            raise HTTPException(status_code=504, detail="library request timed out") from exc
+        if isinstance(exc, MCPError):
+            if exc.error.code == METHOD_NOT_FOUND:
+                raise HTTPException(
+                    status_code=501, detail="server does not support this operation"
+                ) from exc
+            if exc.error.code == -32002:  # MCP resource not found
+                raise HTTPException(status_code=404, detail="resource not found") from exc
+        raise HTTPException(status_code=502, detail="library request failed") from exc
+    else:
+        require_current_target()
+    finally:
+        supervisor.request_finished(server_id)
+
+
+@router.get("")
+async def list_library(
+    server_id: str,
+    request: Request,
+    response: Response,
+    session: _Session,
+    principal: _Principal,
+):
+    async with _library_client(server_id, request, session, principal) as client:
+        catalogs = ("resources", "templates", "prompts")
+        results = await asyncio.gather(
+            client.list_resources(), client.list_resource_templates(), client.list_prompts(),
+            return_exceptions=True,
+        )
+        unavailable = [
+            name for name, result in zip(catalogs, results, strict=True)
+            if isinstance(result, Exception)
+            and not (isinstance(result, MCPError) and result.error.code == METHOD_NOT_FOUND)
+        ]
+        if len(unavailable) == len(catalogs):
+            raise HTTPException(status_code=502, detail="library discovery failed")
+        metadata = {
+            name: [
+                item.model_dump(mode="json", by_alias=True, exclude={"meta", "icons"}, exclude_none=True)
+                for item in (result if isinstance(result, list) else [])
+            ]
+            for name, result in zip(catalogs, results, strict=True)
+        }
+    response.headers["Cache-Control"] = "no-store"
+    return {**metadata, "unavailable": unavailable}
+
+
+class ResourceRead(BaseModel):
+    uri: str = Field(min_length=1, max_length=8192)
+
+    @field_validator("uri")
+    @classmethod
+    def valid_uri(cls, uri: str) -> str:
+        AnyUrl(uri)
+        return uri  # Preserve the exact upstream URI, including opaque identifiers.
+
+
+class PromptRead(BaseModel):
+    name: str = Field(min_length=1, max_length=1024)
+    arguments: dict[str, str] = Field(default_factory=dict)
+
+
+def _bounded_preview(blocks: list[dict]) -> dict:
+    remaining = _PREVIEW_CHARACTERS
+    truncated = len(blocks) > _PREVIEW_BLOCKS
+    contents = blocks[:_PREVIEW_BLOCKS]
+    for block in contents:
+        text = block.get("text")
+        if text is not None:
+            block["text"] = text[:remaining]
+            truncated |= len(text) > remaining
+            remaining -= len(block["text"])
+    return {"contents": contents, "truncated": truncated}
+
+
+@router.post("/read")
+async def read_library_resource(
+    server_id: str,
+    payload: ResourceRead,
+    request: Request,
+    response: Response,
+    session: _Session,
+    principal: _Principal,
+):
+    async with _library_client(server_id, request, session, principal) as client:
+        result = await client.read_resource(payload.uri)
+    contents = []
+    for item in result:
+        block = {"uri": str(item.uri), "mime_type": item.mime_type}
+        if isinstance(item, TextResourceContents):
+            block["text"] = item.text
+        contents.append(block)
+    response.headers["Cache-Control"] = "no-store"
+    return {"uri": payload.uri, **_bounded_preview(contents)}
+
+
+@router.post("/prompt")
+async def read_library_prompt(
+    server_id: str,
+    payload: PromptRead,
+    request: Request,
+    response: Response,
+    session: _Session,
+    principal: _Principal,
+):
+    async with _library_client(server_id, request, session, principal) as client:
+        result = await client.get_prompt(payload.name, payload.arguments)
+    contents = []
+    for message in result.messages:
+        item = message.content
+        block = {"role": message.role, "mime_type": getattr(item, "mime_type", None)}
+        if isinstance(item, TextContent):
+            block["text"] = item.text
+        contents.append(block)
+    response.headers["Cache-Control"] = "no-store"
+    return _bounded_preview(contents)
