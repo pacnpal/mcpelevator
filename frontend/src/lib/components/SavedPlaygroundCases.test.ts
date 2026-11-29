@@ -1,5 +1,6 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
+import CaseContractNotice from './CaseContractNotice.svelte';
 import SavedPlaygroundCases from './SavedPlaygroundCases.svelte';
 
 afterEach(() => {
@@ -96,6 +97,27 @@ it('shows a contract change on the affected case without running it', async () =
 		expect(document.querySelector('li')?.textContent).toContain('Output schema');
 		expect(document.querySelector('li')?.textContent).toContain('integer');
 		expect(requested.filter((entry) => entry.startsWith('POST'))).toEqual([`POST ${cases}/contract-check`]);
+	} finally {
+		await unmount(component);
+	}
+});
+
+it.each(['unknown', 'rerun'] as const)('discloses an unavailable group comparison for %s', async (status) => {
+	const component = mount(CaseContractNotice, {
+		target: document.body,
+		props: {
+			report: {
+				status, reason: 'group_exposure_unavailable', upstream_name: 'echo',
+				saved_name_available: true, baseline: null, current: null,
+				changes: status === 'rerun' ? [{
+					field: 'description', source: 'tools/list', before: 'Original', after: 'Updated'
+				}] : []
+			}
+		}
+	});
+	try {
+		expect(document.body.textContent).toContain('Group exposure could not be verified for this comparison.');
+		if (status === 'rerun') expect(document.body.textContent).toContain('Rerun recommended');
 	} finally {
 		await unmount(component);
 	}

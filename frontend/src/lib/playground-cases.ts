@@ -34,7 +34,8 @@ type ContractProvenance = {
 
 export type CaseContractComparison = {
 	status: 'unchanged' | 'rerun' | 'unknown';
-	reason: 'no_baseline' | 'expired_baseline' | 'route_changed' | 'caller_changed' | 'incomplete_discovery' | null;
+	reason: 'no_baseline' | 'expired_baseline' | 'route_changed' | 'caller_changed' |
+		'incomplete_discovery' | 'group_exposure_unavailable' | null;
 	upstream_name: string;
 	saved_name_available: boolean | null;
 	baseline: ContractProvenance | null;

@@ -8,7 +8,8 @@
 		expired_baseline: 'The saved contract observation expired. Edit and save this case to capture a fresh baseline.',
 		route_changed: 'The saved route and current route differ.',
 		caller_changed: 'The saved and current observations use different authorization contexts.',
-		incomplete_discovery: 'Tool discovery did not complete. Check again after the endpoint can return every page.'
+		incomplete_discovery: 'Tool discovery did not complete. Check again after the endpoint can return every page.',
+		group_exposure_unavailable: 'Group exposure could not be verified for this comparison.'
 	};
 
 	const labels: Record<string, string> = {
@@ -58,6 +59,9 @@
 		<p role="status" class="font-semibold text-[var(--color-ink)]">
 			{report.saved_name_available ? 'Rerun recommended' : 'Review the saved tool name before rerunning'}
 		</p>
+		{#if report.reason}
+			<p class="text-[var(--color-ink-muted)]">{reasons[report.reason]}</p>
+		{/if}
 		<details class="mt-1">
 			<summary class="cursor-pointer text-[var(--color-ink-muted)]">
 				Contract changes for <code>{report.upstream_name}</code>

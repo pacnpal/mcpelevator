@@ -226,3 +226,34 @@ def test_mounted_group_exposure_changes_flag_the_direct_case(monkeypatch):
             }]
         finally:
             client.delete(f"/api/groups/{name}")
+
+
+def test_group_not_yet_mounted_makes_the_saved_group_comparison_inconclusive(monkeypatch):
+    tool = {"name": "exact_name", "inputSchema": {"type": "object"}, "description": "Original"}
+    mcp_bridge(monkeypatch, unexpected_call, tools=[tool])
+    with gateway() as client:
+        server, path = create_case_target(client)
+    name = f"lab-{uuid4().hex[:8]}"
+    group_path = f"/api/groups/{name}"
+    with gateway(server) as client:
+        group = client.put(group_path, json={"members": [server["id"]]})
+        assert group.status_code == 200, group.text
+        saved = save_sample(client, path)
+    # The registry survives a gateway restart. Its fresh hub has yet to mount the group.
+    with gateway(server) as client:
+        try:
+            assert client.post(f"/g/{name}/mcp").status_code == 503
+            checked = client.post(check_path(path))
+            assert checked.status_code == 200, checked.text
+            report = checked.json()["cases"][saved["id"]]
+            assert (report["status"], report["reason"], report["changes"]) == (
+                "unknown", "group_exposure_unavailable", [],
+            )
+            tool["description"] = "Updated"
+            report = client.post(check_path(path)).json()["cases"][saved["id"]]
+            assert (report["status"], report["reason"]) == ("rerun", "group_exposure_unavailable")
+            assert report["changes"] == [{
+                "field": "description", "source": "tools/list", "before": "Original", "after": "Updated",
+            }]
+        finally:
+            client.delete(group_path)

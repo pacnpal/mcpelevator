@@ -38,6 +38,7 @@ class CaseComparison(BaseModel):
     upstream_name: str
     reason: Literal[
         "no_baseline", "expired_baseline", "route_changed", "caller_changed", "incomplete_discovery",
+        "group_exposure_unavailable",
     ] | None = None
     baseline: Provenance | None = None
     current: Provenance | None = None
@@ -111,12 +112,15 @@ def compare(before: dict, after: dict, upstream_name: str, saved_name: str) -> C
         for field in ("aliases", "override", "override_status") if before[field] != after[field]
     )
     old_groups, new_groups = before["group_exposure"], after["group_exposure"]
+    group_exposure_unavailable = (old_groups is None) != (new_groups is None)
     if old_groups is not None and new_groups is not None and old_groups != new_groups:
         changes.append(ContractChange(
             field="group_exposure", source="group_hub", before=old_groups, after=new_groups,
         ))
     return CaseComparison(
-        status="rerun" if changes else "unchanged", upstream_name=upstream_name,
+        status="rerun" if changes else "unknown" if group_exposure_unavailable else "unchanged",
+        upstream_name=upstream_name,
+        reason="group_exposure_unavailable" if group_exposure_unavailable else None,
         saved_name_available=new_tool is not None and (
             saved_name == new_tool["name"] or saved_name in after["aliases"]
         ),
