@@ -33,3 +33,23 @@ export interface ApplyCell extends InspectCell {
 export type CellEditResult =
   | { status: 'conflict' }
   | { status: 'applied'; revision?: string; undo_receipt?: string };
+
+export interface SetupProvider {
+  point: 'server.setup@1';
+  namespace: string;
+  name: string;
+  version: string;
+  runner: 'command';
+  repo_url: string;
+  repo_ref: string;
+  build: string;
+  runtime: string[];
+  login: string[];
+  verify: string[];
+  logout: string[];
+  profile_env: string;
+  storage: 'system-vault' | 'memory';
+  terminal?: string[];
+  vault_env?: string;
+  login_method: 'browser' | 'device-code';
+}

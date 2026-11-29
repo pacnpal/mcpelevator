@@ -111,14 +111,22 @@ def stamp_path(data_dir: Path, server_id: str) -> Path:
     return data_dir.resolve() / REPOS_DIRNAME / f"{server_id}.built"
 
 
+def build_script_hash(post_clone_script: str) -> str:
+    return hashlib.sha256(post_clone_script.encode()).hexdigest()[:16]
+
+
 def checkout_script(
-    url: str, ref: str, post_clone_script: str, directory: Path, stamp: Path
+    url: str, ref: str, post_clone_script: str, directory: Path, stamp: Path,
+    *, expected_commit: str | None = None,
 ) -> str:
     """The POSIX script (run as ``sh -e -c``) that brings ``directory`` to ``ref`` of ``url``
     and runs ``post_clone_script`` there when the commit, the script, or the cache location
     it sees (``XDG_CACHE_HOME`` / ``PLAYWRIGHT_BROWSERS_PATH``) changed. Pure."""
     q = shlex.quote
-    script_hash = hashlib.sha256(post_clone_script.encode()).hexdigest()[:16]
+    # Account setup approves one exact CLI. Even the offline fallback must
+    # match before touching the worktree, accepting a stamp or running a build.
+    pin_guard = f'test "$sha" = {q(expected_commit)} || exit 1\n' if expected_commit else ""
+    script_hash = build_script_hash(post_clone_script)
     post = (
         f"/bin/sh -e -c {q(post_clone_script)}\n" if post_clone_script.strip() else ""
     )
@@ -143,7 +151,7 @@ else
   echo "[mcpelevator] fetch of $ref failed and there is no earlier checkout" >&2
   exit 1
 fi
-if [ "$(git -C "$dir" rev-parse -q --verify HEAD || true)" != "$sha" ]; then
+{pin_guard}if [ "$(git -C "$dir" rev-parse -q --verify HEAD || true)" != "$sha" ]; then
   git -C "$dir" checkout -q --force --detach "$sha"
 fi
 # The cache paths are part of what was built: a post-clone script that installs into the
