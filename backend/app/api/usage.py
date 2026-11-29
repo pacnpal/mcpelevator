@@ -20,7 +20,7 @@ from app.auth import policy
 from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal
 from app.db import get_engine, repo
-from app.outcomes import store
+from app.outcomes import recent, store
 
 router = APIRouter(lifespan=store.lifespan)
 
@@ -72,24 +72,42 @@ async def get_instance_usage(
     return InstanceUsage(**payload)
 
 
+def _visible_server(session, principal, server_id):
+    fresh = principal_mod.refresh(session, principal)
+    if fresh is None:
+        raise HTTPException(status_code=401, detail="control-plane auth required")
+    return policy.require_visible_server(fresh, repo.get_server(session, server_id))
+
+
 @router.get("/usage/outcomes")
 def get_direct_outcomes(
     server_id: str, response: Response,
     days: int = Query(default=1, ge=1, le=usage.MAX_DAYS),
     principal: Principal = Depends(current_principal),
 ):
-    def visible(session):
-        fresh = principal_mod.refresh(session, principal)
-        if fresh is None:
-            raise HTTPException(status_code=401, detail="control-plane auth required")
-        return policy.require_visible_server(fresh, repo.get_server(session, server_id))
-
     with Session(get_engine()) as session:
-        server = visible(session)
+        server = _visible_server(session, principal, server_id)
     store.flush()
     payload = store.report(server, days)
     with Session(get_engine()) as session:
-        if visible(session).owner_id != server.owner_id:
+        if _visible_server(session, principal, server_id).owner_id != server.owner_id:
+            raise HTTPException(status_code=409, detail="Server owner changed")
+    response.headers["Cache-Control"] = "no-store"
+    return payload
+
+
+@router.get("/usage/outcomes/recent")
+def get_recent_outcomes(
+    server_id: str, response: Response, principal: Principal = Depends(current_principal),
+):
+    with Session(get_engine()) as session:
+        _visible_server(session, principal, server_id)
+    store.flush()
+    with Session(get_engine()) as session:
+        server = _visible_server(session, principal, server_id)
+        payload = recent.read(session, server)
+    with Session(get_engine()) as session:
+        if _visible_server(session, principal, server_id).owner_generation != server.owner_generation:
             raise HTTPException(status_code=409, detail="Server owner changed")
     response.headers["Cache-Control"] = "no-store"
     return payload

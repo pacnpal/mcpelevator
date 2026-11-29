@@ -1,4 +1,4 @@
-"""Best-effort, batched export of hourly counters. No data-plane SQLite I/O."""
+"""Best-effort, batched outcome persistence. No data-plane SQLite I/O."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from app.config import get_settings
+from app.outcomes import recent
 
 QUEUE_SIZE = 256
 TOOLS_PER_HOUR = 32
@@ -25,6 +26,7 @@ OTHER_TOOLS = "(other tools)"
 # Each event contains bounded dimensions and integer histogram bins only. The
 # producer lock is never held across SQLite, sorting, aggregation or a worker wait.
 _pending = []
+_recent_entries: list[recent.Entry] = []  # A subset of the same bounded batch.
 _losses = {}  # UTC hour -> Counter[(server, owner)], independent of caller-chosen tools
 _lock = threading.Lock()
 _writer = threading.Lock()
@@ -60,7 +62,10 @@ def drop_call(server):
         _lose(_hour(), (server.id, server.owner_id or "", True))
 
 
-def record(key, category, elapsed_ms=None, activation_ms=None):
+def record(
+    key, category, elapsed_ms=None, activation_ms=None, *,
+    rpc_id=None, owner_generation=None, observed_ms=None,
+):
     server, owner, tool = key
     hour = _hour()
     duration = _bin(elapsed_ms) if category in TERMINAL_REPLIES else None
@@ -70,6 +75,13 @@ def record(key, category, elapsed_ms=None, activation_ms=None):
             _lose(hour, (server, owner or "", bool(tool)))
         else:
             _pending.append((server, owner or "", hour, tool or "", category, duration, wait))
+            if tool and owner_generation is not None and (category in FAILURES or category == "unknown"):
+                safe_tool = tool if recent.TOOL_IDENTIFIER.fullmatch(tool) else OTHER_TOOLS
+                elapsed = elapsed_ms if elapsed_ms is not None else observed_ms
+                _recent_entries.append(recent.Entry(
+                    time.time(), safe_tool, category, round(elapsed) if elapsed is not None else None,
+                    recent.correlation_id(rpc_id), server, owner, owner_generation,
+                ))
 
 
 def _connect():
@@ -84,8 +96,11 @@ _UPSERT = """INSERT INTO outcome VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO UPDATE SET n = n + excluded.n"""
 
 
-def _write(events, losses, sweep):
+def _write(events, losses, sweep, recent_entries):
     with closing(_connect()) as db, db:
+        if not events and not losses and not sweep:
+            recent.write(db, recent_entries)
+            return
         db.execute(_SCHEMA)
         db.execute("CREATE INDEX IF NOT EXISTS outcome_hour ON outcome(hour)")
         increments = Counter()
@@ -115,20 +130,20 @@ def _write(events, losses, sweep):
         db.executemany(_UPSERT, ((*key, n) for key, n in increments.items()))
         if sweep:
             db.execute("DELETE FROM outcome WHERE hour <= ?", (_hour() - RETENTION_DAYS * 24,))
+        recent.write(db, recent_entries)
 
 
 def flush():
     """Never retry individual observations. A failed batch becomes a loss count."""
-    global _pending, _losses, _last_sweep
+    global _pending, _recent_entries, _losses, _last_sweep
     with _writer:
         with _lock:
             events, _pending = _pending, []
+            entries, _recent_entries = _recent_entries, []
             losses, _losses = _losses, {}
         hour = _hour()
-        if not events and not losses and _last_sweep == hour:
-            return
         try:
-            _write(events, losses, sweep=hour != _last_sweep)
+            _write(events, losses, sweep=hour != _last_sweep, recent_entries=entries)
         except (sqlite3.Error, OSError, UnicodeError):
             with _lock:
                 for server, owner, hour, tool, *_ in events:
