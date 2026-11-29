@@ -179,6 +179,9 @@ class Server(SQLModel, table=True):
     # restarts the bridge. Nullable: rows predating the column hold NULL, read as {}.
     tool_overrides: Optional[dict] = Field(default=None, sa_column=Column(JSON))
 
+    # Reviewed, compiled tool.policy@1 contributions required by this Server.
+    tool_policies: Optional[list] = Field(default=None, sa_column=Column(JSON))
+
     # Rewrite a `$schema` declaring exactly draft-07 (the dialect the MCP TypeScript SDK
     # hardcodes with no config option) on a proxied tool's inputSchema/outputSchema to
     # 2020-12 before advertising it, UNLESS the schema uses a construct whose meaning

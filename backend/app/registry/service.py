@@ -1431,6 +1431,8 @@ def _hash_payload(server: Server) -> dict[str, Any]:
     # The repository checkout (app.runners.repo) decides what code runs, so it's launch
     # config — but present only when set: these keys are new, and adding them as blanks
     # would change every existing row's hash and bounce every bridge on upgrade.
+    if server.tool_policies:
+        payload["tool_policies"] = server.tool_policies
     if server.repo_url:
         payload["repo"] = {
             "url": server.repo_url,

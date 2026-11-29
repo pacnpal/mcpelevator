@@ -62,6 +62,7 @@ from app.runners import cache as server_cache
 from app.runners import repo as repo_checkout
 from app.groups import registry as group_registry
 from app.outcomes.calls import observe
+from app.plugins.serving_policy import visible_tools
 from app.registry import service
 from app.registry import settings as runtime_settings
 
@@ -83,6 +84,11 @@ def _queued_status(server: Server, started_at=None, message=None) -> StartupStat
 
 
 def _live_state(server: Server, sup, session: Session):
+    state, error, pid, port, tools, status = _observed_state(server, sup, session)
+    return state, error, pid, port, visible_tools(session, server, tools or []), status
+
+
+def _observed_state(server: Server, sup, session: Session):
     unit = sup.unit(server.id)
     requested_at = sup.activation_requested_at(server.id)
     runtime = repo.get_runtime(session, server.id)
@@ -1288,7 +1294,7 @@ async def call_server_tool(
     # Access assertion an OAuth-only client signs in with. No other bridge gets either.
     headers = bridge_caller_headers(server, request)
     extra = {"headers": headers} if headers else {}
-    if not any(t.get("name") == tool_name for t in unit.tools or []):
+    if not any(t.get("name") == tool_name for t in visible_tools(session, server, unit.tools or [])):
         raise HTTPException(status_code=404, detail=f"tool {tool_name!r} not found")
     timeout = min(max(float(payload.timeout_s), 1.0), 300.0)
     started = time.monotonic()

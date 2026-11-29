@@ -115,7 +115,10 @@ class Installed:
         }
 
 
-def packages() -> list[Installed]:
+MAX_PACKAGE_BYTES = 131_072
+
+
+def packages(manifest_type=Package) -> list[Installed]:
     found = []
     root = get_settings().data_dir / "plugins"
     for path in sorted(root.glob("*/*.json")):
@@ -123,10 +126,10 @@ def packages() -> list[Installed]:
             continue
         try:
             with path.open("rb") as stream:
-                data = stream.read(131_073)
-            if len(data) > 131_072:
+                data = stream.read(MAX_PACKAGE_BYTES + 1)
+            if len(data) > MAX_PACKAGE_BYTES:
                 continue
-            package = Package.model_validate_json(data)
+            package = manifest_type.model_validate_json(data)
         except (OSError, ValidationError):
             continue
         if (package.id, package.name) == (path.parent.name, path.stem):
