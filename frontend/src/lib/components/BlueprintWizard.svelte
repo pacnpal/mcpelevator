@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BlueprintRehearsal from './BlueprintRehearsal.svelte';
 	import PublicationSkills from './PublicationSkills.svelte';
 	import WorkflowGraph from './WorkflowGraph.svelte';
 	import ProcedureTemplate from './ProcedureTemplate.svelte';
@@ -207,6 +208,11 @@
 			</ol>
 		{/if}
 		{#if plan.preview_id}
+			{#if edit}
+				{#key plan.preview_id}
+					<BlueprintRehearsal blueprint={blueprint.id} serverId={edit.server_id} previewId={plan.preview_id} />
+				{/key}
+			{/if}
 			<button class="rounded border px-3 py-2" disabled={busy} onclick={create}>{edit?.restore ? 'Restore revision' : edit ? 'Publish changes' : 'Create Server'}</button>
 		{/if}
 	{/if}

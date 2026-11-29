@@ -1,6 +1,8 @@
 import { request } from '#lib/api.js';
 
 export type CaseInput = {
+	required_for_publication?: boolean;
+	publication_group?: string | null;
 	label: string;
 	tool_name: string;
 	arguments: Record<string, unknown>;
@@ -52,8 +54,11 @@ export function saveCase(serverId: string, id: string, input: CaseInput, token: 
 	});
 }
 
-export function runCase(serverId: string, id: string, token: string, group?: string): Promise<CaseResult> {
-	const query = group ? `?${new URLSearchParams({ group })}` : '';
+export function runCase(serverId: string, id: string, token: string, group?: string, previewId?: string): Promise<CaseResult> {
+	const params = new URLSearchParams();
+	if (group) params.set('group', group);
+	if (previewId) params.set('preview_id', previewId);
+	const query = params.size ? `?${params}` : '';
 	return request(`${casePath(serverId, id)}/run${query}`, {
 		method: 'POST',
 		headers: verificationHeader(token)

@@ -9,6 +9,7 @@ from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
 from app.plugins import detached
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.publication_cases import require_passes
 from app.plugins.publication_skills import effective_tools, skill_changes
 from app.plugins.workflow import Graph, editor_metadata
 from app.registry import service
@@ -250,6 +251,29 @@ async def commit(
     return receipt
 
 
+def reviewed_preview(session, principal, key, preview_id):
+    revision = session.get(PublishedRevision, preview_id)
+    if (
+        revision is None
+        or revision.principal != caller_key(principal)
+        or revision.blueprint != key
+    ):
+        raise HTTPException(404, "Preview unavailable")
+    if revision.expires <= now():
+        raise HTTPException(410, "Preview expired")
+    approved = approved_packages(session)
+    current = catalog(session, approved).get(revision.blueprint)
+    expected = (revision.edit or {}).get("approval", revision.pins)
+    if current is None or not pins_are_current(
+        expected, package_pins(current[0], approved), approved
+    ):
+        raise HTTPException(409, "Blueprint approval changed")
+    if (revision.edit or {}).get("restore"):
+        require_restore_grants(revision, current[0], approved)
+    require_target(session, principal, revision.target)
+    return revision
+
+
 def commit_preview(key, preview_id, session, principal):
     activate = False
     with service.config_write_lock():
@@ -257,25 +281,7 @@ def commit_preview(key, preview_id, session, principal):
         principal = refresh(session, principal)
         if principal is None:
             raise HTTPException(401, "Credential expired")
-        revision = session.get(PublishedRevision, preview_id)
-        if (
-            revision is None
-            or revision.principal != caller_key(principal)
-            or revision.blueprint != key
-        ):
-            raise HTTPException(404, "Preview unavailable")
-        if revision.expires <= now():
-            raise HTTPException(410, "Preview expired")
-        approved = approved_packages(session)
-        current = catalog(session, approved).get(revision.blueprint)
-        expected = (revision.edit or {}).get("approval", revision.pins)
-        if current is None or not pins_are_current(
-            expected, package_pins(current[0], approved), approved
-        ):
-            raise HTTPException(409, "Blueprint approval changed")
-        if (revision.edit or {}).get("restore"):
-            require_restore_grants(revision, current[0], approved)
-        require_target(session, principal, revision.target)
+        revision = reviewed_preview(session, principal, key, preview_id)
         if revision.server_id is None and revision.edit:
             edit = revision.edit
             server = editable_server(
@@ -294,6 +300,7 @@ def commit_preview(key, preview_id, session, principal):
                 and effective_tools(edit["skill_tools"], server) != edit["skill_tools"]
             ):
                 raise HTTPException(409, "Reviewed tool names changed")
+            require_passes(session, server, revision)
             revision.server_id = server.id
             server.command = revision.id
             server.name = revision.title
