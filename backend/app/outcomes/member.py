@@ -1,12 +1,25 @@
 """Observe the member session that actually receives a group tools/call."""
 
-from dataclasses import replace
+from asyncio import Timeout
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from fastmcp.client.transports import ClientTransport
 from fastmcp.client.transports.base import TransportOptions
+from fastmcp.server.dependencies import get_http_request
 from mcp import types
 
 from app.outcomes.calls import observe
+
+VERIFICATION_GUARD = "mcpe.verification_guard"
+
+
+@dataclass(frozen=True)
+class VerificationDispatch:
+    """Trusted ASGI scope data for a saved case sent through the group edge."""
+
+    authorize: Callable[[], None]
+    deadline: Timeout
 
 
 class MemberTransport(ClientTransport):
@@ -26,9 +39,15 @@ class MemberTransport(ClientTransport):
             async def send_request(self, request, *args, **kwargs):
                 send = super().send_request(request, *args, **kwargs)
                 if isinstance(request, types.CallToolRequest):
+                    try:
+                        verification = get_http_request().scope.get(VERIFICATION_GUARD)
+                    except RuntimeError:
+                        verification = None
                     return await observe(
-                        server_id, owner_id, request.params.name, "group", send,
+                        server_id, owner_id, request.params.name,
+                        "verification" if verification else "group", send,
                         owner_generation=owner_generation,
+                        deadline=verification.deadline if verification else None,
                     )
                 return await send
 
