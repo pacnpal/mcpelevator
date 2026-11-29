@@ -1,0 +1,1 @@
+{"manifestVersion":1,"hostApi":"^1.0.0","id":"org.example","name":"handbook","version":"1.0.0","requires":{},"requests":[],"contributes":[{"id":"studio","point":"server.blueprint@1","inputSchema":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}}]}

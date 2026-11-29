@@ -42,6 +42,7 @@ from app.auth.sign_in import BROWSER_HEADERS
 from app.db import get_engine
 from app.groups import registry
 from app.groups.hub import GroupHub, _Counting, group_server
+from app.outcomes.member import VERIFICATION_GUARD
 from app.runners.builtin import GROUP_HEADER, ORIGINAL_HOST_HEADER
 from app.usage import attribution
 
@@ -237,6 +238,16 @@ class GroupDispatch:
         # MCP-Protocol-Version routes down the modern path (any version that isn't a
         # handshake one, the same test the SDK's session manager applies).
         mounted = self._hub.mounted_members(name)
+        # Only in-process saved verification attaches a guard to the ASGI scope.
+        verification = scope.get(VERIFICATION_GUARD)
+        if verification is not None:
+            try:
+                verification.authorize()
+            except HTTPException as exc:
+                await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(
+                    scope, receive, send
+                )
+                return
         app = scope.get("app")
         supervisor = app.state.supervisor if app is not None else None
         version = request.headers.get("mcp-protocol-version")
@@ -245,7 +256,13 @@ class GroupDispatch:
             and version not in HANDSHAKE_PROTOCOL_VERSIONS
             and request.headers.get("mcp-method") == "subscriptions/listen"
         )
-        leased = {} if stream else mounted
+        # A gateway diagnostic carries its selected generation in-process. Check it
+        # after authorization, before delegating. Its discovery does not renew idle leases.
+        diagnostic = scope.get("mcpe.group_diagnostic")
+        if diagnostic and request.method != "DELETE" and not diagnostic():
+            await Response(status_code=409)(scope, receive, send)
+            return
+        leased = {} if stream or diagnostic else mounted
         for member_id in leased.values():
             if supervisor is not None:
                 supervisor.request_started(member_id)
@@ -265,7 +282,8 @@ class GroupDispatch:
             # Matched EXACTLY: "mcp/" and "mcp//" are 307s back to "/mcp", not
             # calls. Stripping slashes here counted the redirect AND the request
             # the client then followed it with, so one tool call landed twice.
-            if subpath == "mcp":
+            # Verification has its own outcome at the observed member dispatch.
+            if subpath == "mcp" and not diagnostic and verification is None:
                 receive = await _record_group_usage(request, receive, mounted)
             await inner(sub_scope, receive, send)
         finally:

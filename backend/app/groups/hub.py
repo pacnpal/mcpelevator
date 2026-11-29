@@ -76,6 +76,7 @@ from app.bridge.tasks import TaskRelay, request_state_security
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.groups import registry
+from app.outcomes.member import MemberTransport
 from app.registry import settings as runtime_settings
 
 logger = logging.getLogger(__name__)
@@ -298,6 +299,16 @@ class GroupHub:
         """Just the slugs of :meth:`mounted_members`."""
         return set(self.mounted_members(name))
 
+    def mounted_endpoint(self, name: str, slug: str, server_id: str) -> tuple[str, int] | None:
+        """The bridge address installed for a specific member in the live bundle."""
+        instance = self._instances.get(name)
+        if instance is None or instance.members.get(slug) != server_id:
+            return None
+        for entry in instance.key:
+            if len(entry) == 4 and entry[:2] == (server_id, slug):
+                return entry[2], entry[3]
+        return None
+
     async def sync(self, supervisor) -> None:
         """Converge every group's mounted set to (registry x running units). Called
         after every reconcile pass; serialized so overlapping syncs can't race a
@@ -313,11 +324,13 @@ class GroupHub:
                 # snapshot to plain values while the session is open — the rows
                 # detach on exit, and detached-attribute access must never be
                 # load-bearing here
+                rows = repo.list_servers(session)
+                owners = {s.id: (s.owner_id, s.owner_generation) for s in rows}
                 servers = {
-                    s.id: (s.mcp_http, s.auth_provider) for s in repo.list_servers(session)
+                    s.id: (s.mcp_http, s.auth_provider) for s in rows
                 }
-                aliases = {s.id: _member_aliases(s) for s in repo.list_servers(session)}
-                builtin = {s.id for s in repo.list_servers(session) if s.runner == BUILTIN_RUNNER}
+                aliases = {s.id: _member_aliases(s) for s in rows}
+                builtin = {s.id for s in rows if s.runner == BUILTIN_RUNNER}
 
             running = supervisor.running_endpoints()
 
@@ -366,11 +379,15 @@ class GroupHub:
                     for server_id, *_ in entries
                     if aliases.get(server_id)
                 )
+                key |= frozenset(
+                    ("owner", sid, owners[sid]) for sid in mounted.values()
+                    if owners[sid] != (None, 0)
+                )
                 current = self._instances.get(name)
                 if current is not None and current.key == key:
                     continue  # topology unchanged — keep the live instance
                 try:
-                    await self._swap(name, entries, key, mounted, builtin, aliases)
+                    await self._swap(name, entries, key, mounted, builtin, aliases, owners)
                 except Exception:
                     # Isolate per group: one group's build/start failure must not abort the
                     # whole pass and starve every group after it in iteration order (the
@@ -390,6 +407,7 @@ class GroupHub:
         forward: bool = False,
         server_id: str | None = None,
         aliases: tuple = (),
+        owner: tuple[str | None, int] = (None, 0),
     ) -> FastMCP:
         # ProxyClient forwards the caller's inbound headers (Authorization included) by
         # default. On this INTERNAL hop that would send the group's bearer token — which
@@ -399,8 +417,11 @@ class GroupHub:
         # dispatcher. The one exception is the built-in mcpelevator server (``forward``):
         # its bridge only talks to this process's /api/mcp, which authorizes every call
         # as the caller and so needs the caller's own credential.
+        transport = self._transport_factory(url)
+        if server_id is not None:
+            transport = MemberTransport(transport, server_id, *owner)
         client = _TurnAwareProxyClient(
-            self._transport_factory(url), roots=_forward_roots, forward_incoming_headers=forward
+            transport, roots=_forward_roots, forward_incoming_headers=forward
         )
         client.member = server_id
         proxy = create_proxy(client, name=slug)
@@ -416,6 +437,7 @@ class GroupHub:
         members: dict[str, str] | None = None,
         forward: set[str] | None = None,
         aliases: dict[str, tuple] | None = None,
+        owners: dict[str, tuple[str | None, int]] | None = None,
     ) -> None:
         """Bring group ``name`` to ``entries``: build its instance if there's none, then
         install the new membership in it, in place."""
@@ -441,6 +463,7 @@ class GroupHub:
                 forward=server_id in (forward or ()),
                 server_id=server_id,
                 aliases=(aliases or {}).get(server_id, ()),
+                owner=(owners or {}).get(server_id, (None, 0)),
             )
             members_provider.add_provider(proxy, namespace=slug)
         self._install(instance, members_provider)

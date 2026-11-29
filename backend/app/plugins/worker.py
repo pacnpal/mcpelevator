@@ -1,0 +1,168 @@
+"""A private, one-preview stdio conversation with an approved authoring worker."""
+
+import asyncio
+import json
+import os
+import shutil
+import signal
+import sys
+from collections import Counter
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
+from threading import Lock
+
+from app.plugins.blueprints import WireModel
+from fastapi import HTTPException
+from pydantic import Field
+
+FRAME = 1024 * 1024
+VERSION = "blueprint/1"
+
+
+_active = Counter()
+_capacity_lock = Lock()
+
+
+@contextmanager
+def capacity(blueprint):
+    with _capacity_lock:
+        if _active[blueprint] >= 4 or _active.total() >= 16:
+            raise HTTPException(429, "Authoring workers busy")
+        _active[blueprint] += 1
+    try:
+        yield
+    finally:
+        with _capacity_lock:
+            _active[blueprint] -= 1
+            if not _active[blueprint]:
+                del _active[blueprint]
+
+
+class PreviewPlan(WireModel):
+    title: str = Field(min_length=1, max_length=200)
+    tools: list[str] = Field(max_length=128)
+    resources: list[str] = Field(max_length=128)
+    prompts: list[str] = Field(max_length=128)
+
+
+async def send(proc, frame):
+    data = json.dumps({"jsonrpc": "2.0", **frame}, allow_nan=False).encode() + b"\n"
+    if len(data) > FRAME:
+        raise HTTPException(413, "Preview frame too large")
+    proc.stdin.write(data)
+    await proc.stdin.drain()
+
+
+async def reply(proc, request_id, read_handle=None, fields=()):
+    message = json.loads(await proc.stdout.readline())
+    if (
+        read_handle
+        and isinstance(message, dict)
+        and message.get("jsonrpc") == "2.0"
+        and message.get("method") == "service.read"
+    ):
+        params = message.get("params")
+        if (
+            not isinstance(params, dict)
+            or params.keys() != {"handle"}
+            or not isinstance(message.get("id"), str)
+        ):
+            raise ValueError("Malformed service request")
+        await send(proc, {"id": message["id"], "result": read_handle(params["handle"])})
+        return await reply(proc, request_id, fields=fields)
+    if (
+        not isinstance(message, dict)
+        or message.get("jsonrpc") != "2.0"
+        or message.get("id") != request_id
+    ):
+        raise ValueError("Invalid worker reply")
+    if set(message) == {"jsonrpc", "id", "error"}:
+        error = message["error"]
+        if isinstance(error, dict) and error.get("code") == -32602:
+            data = error.get("data")
+            field = data.get("field") if isinstance(data, dict) else None
+            if isinstance(field, str) and field in fields:
+                raise HTTPException(422, {"field": field, "code": "invalid_value"})
+        raise ValueError("Worker error")
+    if set(message) != {"jsonrpc", "id", "result"}:
+        raise ValueError("Malformed worker reply")
+    return message["result"]
+
+
+async def dispatch(worker, blueprint, inputs, handles, read_handle, fields):
+    with capacity(blueprint), TemporaryDirectory() as directory:
+        if worker.runtime == "python":
+            command = [sys.executable, "-I", "-u", "-c"]
+        else:
+            node = shutil.which("node")
+            if not node:
+                raise HTTPException(503, "TypeScript authoring runtime unavailable")
+            command = [node, "--input-type=module-typescript", "-e"]
+        proc = await asyncio.create_subprocess_exec(
+            *command,
+            worker.source,
+            cwd=directory,
+            env={},
+            start_new_session=True,
+            limit=FRAME,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        pending = "init"
+        try:
+            async with asyncio.timeout(5):
+                await send(
+                    proc,
+                    {
+                        "id": "init",
+                        "method": "initialize",
+                        "params": {"versions": [VERSION]},
+                    },
+                )
+                if await reply(proc, "init") != {"version": VERSION}:
+                    raise ValueError("Unsupported worker version")
+            pending = "preview"
+            async with asyncio.timeout(15):
+                await send(
+                    proc,
+                    {
+                        "id": "preview",
+                        "method": "dispatch",
+                        "params": {
+                            "blueprint": blueprint,
+                            "input": inputs,
+                            "handles": handles,
+                        },
+                    },
+                )
+                plan = PreviewPlan.model_validate(
+                    await reply(proc, "preview", read_handle, fields)
+                )
+                pending = None
+            return plan
+        except TimeoutError:
+            raise HTTPException(504, "Authoring deadline exceeded") from None
+        finally:
+            try:
+                async with asyncio.timeout(0.2):
+                    notification = (
+                        {"method": "shutdown"}
+                        if pending is None
+                        else {"method": "cancel", "params": {"id": pending}}
+                    )
+                    await send(proc, notification)
+                    proc.stdin.close()
+                    await proc.wait()
+            except (OSError, TimeoutError):
+                pass
+            finally:
+                await reap(proc)
+
+
+async def reap(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    await proc.communicate()

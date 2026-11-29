@@ -49,6 +49,7 @@ from app.api.schemas import (
     Urls,
 )
 from app import mcpb, sealed, usage
+from app.api.tool_artifacts import project_tool_content
 from app.api.util import copy_base_url, oauth_public_base, resync_groups
 from app.auth import oauth_flow, policy
 from app.auth import principal as principal_mod
@@ -60,6 +61,7 @@ from app.db.models import BUILTIN_RUNNER, Server
 from app.runners import cache as server_cache
 from app.runners import repo as repo_checkout
 from app.groups import registry as group_registry
+from app.outcomes.calls import observe
 from app.registry import service
 from app.registry import settings as runtime_settings
 
@@ -627,7 +629,8 @@ async def update_server(
         if auth_changed:
             await resync_groups(request)
 
-    if not auth_changed and changes.keys() & {"mcp_http", "slug"}:
+    owner_changed = owner_change_requested and owner_at_entry != new_owner
+    if not auth_changed and (owner_changed or changes.keys() & {"mcp_http", "slug"}):
         await resync_groups(request)  # membership/namespace changed — no async gap
     return _summary(server, sup, session, copy_base_url(request))
 
@@ -1235,7 +1238,7 @@ async def import_servers(
 
 
 async def _call_bridge_tool(
-    url: str, name: str, arguments: dict, timeout: float, headers: dict | None = None
+    url: str, name: str, arguments: dict, timeout: float, *, server: Server, headers: dict | None = None
 ):
     """One playground invocation against a bridge's loopback MCP endpoint.
 
@@ -1244,11 +1247,13 @@ async def _call_bridge_tool(
     exactly like a real client's. ``raise_on_error=False`` keeps a tool's own failure
     (isError) as data rather than an exception; transport failures still raise.
     Module-level so tests can monkeypatch the bridge hop."""
-    async with asyncio.timeout(timeout + 5):  # backstop over the per-call timeout
+    async with asyncio.timeout(timeout + 5) as deadline:  # backstop over the per-call timeout
         transport = StreamableHttpTransport(url, headers=headers or {})
         async with Client(transport, timeout=timeout) as client:
-            return await client.call_tool(
-                name, arguments, timeout=timeout, raise_on_error=False
+            return await observe(
+                server.id, server.owner_id, name, "verification",
+                client.call_tool(name, arguments, timeout=timeout, raise_on_error=False),
+                owner_generation=server.owner_generation, deadline=deadline,
             )
 
 
@@ -1293,7 +1298,8 @@ async def call_server_tool(
     sup.request_started(server_id)
     try:
         result = await _call_bridge_tool(
-            f"http://{unit.host}:{unit.port}/mcp", tool_name, payload.arguments, timeout, **extra
+            f"http://{unit.host}:{unit.port}/mcp", tool_name, payload.arguments, timeout,
+            server=server, **extra,
         )
     except (asyncio.TimeoutError, TimeoutError) as exc:
         raise HTTPException(
@@ -1312,7 +1318,9 @@ async def call_server_tool(
     structured = result.structured_content
     return ToolCallResult(
         is_error=bool(result.is_error),
-        content=[block.model_dump(mode="json") for block in result.content or []],
+        content=project_tool_content(
+            result.content or [], server, principal, getattr(unit, "config_hash", None)
+        ),
         structured_content=structured if isinstance(structured, dict) else None,
         duration_ms=int((time.monotonic() - started) * 1000),
     )

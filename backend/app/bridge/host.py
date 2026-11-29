@@ -107,6 +107,8 @@ from mcp.types import (
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
+from app.bridge.skills import DirectSkills, SkillDiscovery, negotiate_direct
+
 
 async def _caller_roots(ctx) -> list[Root]:
     """The roots of the client behind ``ctx`` — or ``[]`` if it can't give any.
@@ -1163,6 +1165,16 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
         try:
             with anyio.fail_after(timeout):
                 async with lock:
+                    if self.mode == "auto" and self.session.protocol_version is None and not self.transport.legacy_only:
+                        rc = fastmcp_request_ctx.get()
+                        # A remote peer can publish Skills alongside tools that need
+                        # a handshake for task metadata or server-initiated requests.
+                        remote_tools = (
+                            isinstance(self.transport, StreamableHttpTransport)
+                            and rc is not None
+                            and rc._srctx.method in ("tools/list", "tools/call")
+                        )
+                        await negotiate_direct(self.session, remote_tools=remote_tools)
                     await super()._negotiate(timeout)
         except TimeoutError as e:
             raise RuntimeError("Failed to initialize server session") from e
@@ -2296,9 +2308,13 @@ def build_proxy(spec: dict) -> FastMCP:
     # that upstream. Static headers and upstream OAuth live on the transport itself.
     # The one exception is the built-in server, whose upstream is the control plane
     # itself and must authorize each call as the caller (app.runners.builtin).
+    from fastmcp.skills import SkillsClientExtension
+
     client = _HandshakeOnceProxyClient(
         transport,
+        extensions=[SkillsClientExtension()],
         roots=_forward_roots,
+        mode="auto",
         forward_incoming_headers=bool(spec.get("forward_authorization")),
     )
     # Only the built-in server carries instructions (app.runners.builtin).
@@ -2312,6 +2328,8 @@ def build_proxy(spec: dict) -> FastMCP:
     )
     if isinstance(transport, StreamableHttpTransport) and not spec.get("forward_authorization"):
         proxy.add_extension(TaskRelay(_CURRENT_TURN.get))
+    proxy.add_extension(DirectSkills(client))
+    proxy.add_middleware(SkillDiscovery(client))
     # Apply the operator's per-tool policy (hidden tools, renames, descriptions) to every
     # surface (MCP list/call, REST, group hub) — they all resolve tools through this
     # proxy. See _tool_transform.

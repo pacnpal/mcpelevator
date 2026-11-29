@@ -3,5 +3,6 @@
   "version": "0.1.0",
   "type": "module",
   "bin": { "mcpe-recipe": "./cli.mjs" },
-  "files": ["cli.mjs", "mcpe_recipe/contract.json"]
+  "types": "./blueprint.d.ts",
+  "files": ["worker.mjs", "blueprint.d.ts", "cli.mjs", "mcpe_recipe/contract.json"]
 }

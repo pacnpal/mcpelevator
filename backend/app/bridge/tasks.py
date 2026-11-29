@@ -7,6 +7,7 @@ import json
 import secrets
 from copy import copy
 from dataclasses import dataclass
+from typing import Literal
 
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -43,7 +44,9 @@ from mcp.types import (
 )
 from mcp_types.jsonrpc import HEADER_MISMATCH, MISSING_REQUIRED_CLIENT_CAPABILITY
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from app.outcomes.member import MemberTransport
 
 TASKS = "io.modelcontextprotocol/tasks"
 _WIRE = TypeAdapter(dict)
@@ -66,6 +69,14 @@ def request_state_security():
 
 class _WireResult(BaseModel):
     model_config = ConfigDict(extra="allow")
+
+
+class _CreatedTask(_WireResult):
+    result_type: Literal["task"] = Field(alias="resultType")
+    task_id: str = Field(alias="taskId")
+
+
+_SUBMISSION = TypeAdapter(_CreatedTask | CallToolResult | InputRequiredResult)
 
 
 class _TaskParams(RequestParams):
@@ -95,7 +106,8 @@ def _unavailable():
 
 @dataclass
 class _Target:
-    transport: StreamableHttpTransport
+    client: Client
+    url: str
     name: str
     member: str | None
     parameters: dict
@@ -103,7 +115,7 @@ class _Target:
 
     @property
     def identity(self) -> list[str | None]:
-        return [self.member, self.transport.url, self.name]
+        return [self.member, self.url, self.name]
 
 
 class TaskRelay(ServerExtension):
@@ -129,12 +141,15 @@ class TaskRelay(ServerExtension):
         if not isinstance(tool, ProxyTool):
             return None
         client = await tool._get_client()
-        if not isinstance(client.transport, StreamableHttpTransport):
+        transport = client.transport
+        endpoint = transport.transport if isinstance(transport, MemberTransport) else transport
+        if not isinstance(endpoint, StreamableHttpTransport):
             return None
         if client._transport_options and client._transport_options.forward_incoming_headers:
             return None  # the built-in control Server uses a separate authorization path
         return _Target(
-            client.transport,
+            client,
+            endpoint.url,
             tool._backend_name or tool.name,
             getattr(client, "member", None),
             tool.parameters,
@@ -168,7 +183,7 @@ class TaskRelay(ServerExtension):
         target = await self._target(exposed, version)
         if target is None or target.identity != identity:
             raise _unavailable()
-        async with Client(target.transport, extensions=[advertise(TASKS)]) as upstream:
+        async with Client(target.client.transport, extensions=[advertise(TASKS)]) as upstream:
             if not _supports_tasks(upstream):
                 raise _unavailable()
             outgoing = {"taskId": job}
@@ -210,14 +225,19 @@ class TaskRelay(ServerExtension):
             # A group's member bridge makes this choice at the publisher. There, keep
             # ordinary tools on the handshake path if it can carry server requests.
             # Check this connection's session id separately from concurrent callers.
-            async with Client(copy(target.transport), mode="legacy") as legacy:
-                has_back_channel = legacy.transport.get_session_id() is not None
+            probe = target.client.new()
+            probe.transport = copy(target.client.transport)
+            async with probe:
+                has_back_channel = (
+                    probe.protocol_version not in MODERN_PROTOCOL_VERSIONS
+                    and probe.transport.get_session_id() is not None
+                )
             if has_back_channel:
                 return await call_next()
         has = rc.session.check_client_capability
         turn = self.current_turn()
         upstream = Client(
-            target.transport,
+            target.client.transport,
             extensions=[advertise(TASKS)],
             log_handler=turn.log if turn is not None else default_proxy_log_handler,
             roots=[] if has(ClientCapabilities(roots=RootsCapability())) else None,
@@ -256,12 +276,12 @@ class TaskRelay(ServerExtension):
             )
             result = await upstream.session.send_request(
                 CallToolRequest(params=call),
-                _WIRE,
+                _SUBMISSION,
                 progress_callback=turn.progress if turn is not None else context.report_progress,
             )
-            if result.get("resultType") == "input_required":
-                return InputRequiredResult.model_validate(result)
-            return result
+            if isinstance(result, InputRequiredResult):
+                return result
+            return result.model_dump(by_alias=True, exclude_unset=True)
 
         first = await send(None, None)
         if not isinstance(first, InputRequiredResult):
