@@ -107,6 +107,8 @@ def desktop(client, mounted_provider, tmp_path, monkeypatch, request):
     monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{tmp_path.as_uri()}.insteadOf")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", url)
     doc = provider_manifest(git("rev-parse", "HEAD"), url)
+    if getattr(request, "param", "") == "pausable-build":
+        doc["build"] = "node peer.cjs build && " + doc["build"]
     if getattr(request, "param", "") == "single-build":
         doc["build"] = "mkdir build-once && " + doc["build"]
     if getattr(request, "param", "") == "failed-build":
@@ -534,3 +536,106 @@ def test_verify_uses_sealed_serving_profile(client, built):
     client.patch(server, json={"secret_env": ["LISTS_PROFILE"]}).raise_for_status()
     assert client.get(server).json()["env"]["LISTS_PROFILE"] == "<hidden>"
     assert client.post(built + "/verify").json() == {"state": "verified"}
+
+
+@pytest.mark.parametrize("desktop", ["pausable-build"], indirect=True)
+def test_enable_during_setup_build_waits_before_restart(client, desktop, tmp_path, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+
+    server = desktop.removesuffix("/account-setup")
+    marker = tmp_path / "build-open"
+    monkeypatch.setenv("FIXTURE_BUILD_MARKER", str(marker))
+    with ThreadPoolExecutor() as pool:
+        build = pool.submit(client.post, desktop + "/build")
+        try:
+            deadline = time.monotonic() + 5
+            while not marker.exists():
+                assert time.monotonic() < deadline, "post-clone build did not start"
+                time.sleep(0.01)
+            client.post(server + "/enable").raise_for_status()
+            restart = pool.submit(client.post, server + "/restart")
+            with pytest.raises(TimeoutError):
+                restart.result(timeout=0.5)
+            marker.unlink()
+            assert build.result().json()["state"] == "built"
+            restart.result().raise_for_status()
+            assert client.post(desktop + "/verify").json()["state"] == "sign-in-required"
+        finally:
+            marker.unlink(missing_ok=True)
+            client.post(server + "/disable").raise_for_status()
+
+
+@pytest.mark.parametrize("desktop", ["pausable-build"], indirect=True)
+def test_held_build_allows_another_server_to_restart_and_reconcile(client, desktop, tmp_path, monkeypatch):
+    import socket
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    from app.config import get_settings
+
+    # On socket-restricted hosts, port allocation is the last observable step.
+    with socket.socket() as sock:
+        try:
+            sock.bind(("127.0.0.1", 0))
+            loopback = True
+        except PermissionError:
+            loopback = False
+    monkeypatch.setattr(get_settings(), "restart_budget", 1)
+
+    def wait_for_activation(url):
+        deadline = time.monotonic() + 30
+        while True:
+            state = client.get(url).raise_for_status().json()
+            if state["state"] in {"running", "failed"}:
+                break
+            assert time.monotonic() < deadline, state
+            time.sleep(0.05)
+        if loopback:
+            assert state["state"] == "running", state["last_error"]
+        else:
+            assert state["state"] == "failed"
+            assert "no free port" in state["last_error"]
+
+    peer = Path(__file__).with_name("account_setup_fixtures") / "memory_peer.py"
+    other = client.post(
+        "/api/servers",
+        json={
+            "name": "Independent setup",
+            "runner": "command",
+            "command": sys.executable,
+            "args": [str(peer.resolve())],
+        },
+    ).raise_for_status().json()
+    other_url = f"/api/servers/{other['id']}"
+    marker = tmp_path / "build-open"
+    monkeypatch.setenv("FIXTURE_BUILD_MARKER", str(marker))
+    target = desktop.removesuffix("/account-setup")
+    with ThreadPoolExecutor() as pool:
+        build = pool.submit(client.post, desktop + "/build")
+        try:
+            deadline = time.monotonic() + 5
+            while not marker.exists():
+                assert time.monotonic() < deadline, "post-clone build did not start"
+                time.sleep(0.01)
+            client.post(target + "/enable").raise_for_status()
+            client.post(other_url + "/enable").raise_for_status()
+            restart = pool.submit(client.post, other_url + "/restart")
+            restart.result(timeout=3).raise_for_status()
+            wait_for_activation(other_url)
+            if loopback:
+                result = client.post(other_url + "/tools/device_code/call", json={"arguments": {}})
+                assert result.raise_for_status().json()["content"][0]["text"] == "TEST-3456"
+
+            target_state = client.get(target).raise_for_status().json()
+            assert target_state["state"] == "starting"
+            assert target_state["startup_status"]["phase"] == "queued"
+            assert not build.done()
+            marker.unlink()
+            assert build.result(timeout=5).raise_for_status().json()["state"] == "built"
+            wait_for_activation(target)
+        finally:
+            marker.unlink(missing_ok=True)
+            client.post(target + "/disable").raise_for_status()
+            client.post(other_url + "/disable").raise_for_status()

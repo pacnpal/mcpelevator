@@ -146,27 +146,38 @@ def current_owner(session, principal, server_id):
     return owned_server(server_id, session, fresh)
 
 
+def require_disabled(server):
+    if server.enabled:
+        raise HTTPException(409, "Stop the Server before building its setup provider.")
+
+
 def bind_for_build(session, principal, server_id):
     with service.config_write_lock():
         server = current_owner(session, principal, server_id)
-        provider = required_provider(session, server).provider
-        if server.enabled:
-            raise HTTPException(
-                409, "Stop the Server before building its setup provider."
-            )
-        env = {**(server.env or {}), **profile_env(server, provider)}
+        item = required_provider(session, server)
+        require_disabled(server)
+        env = {**(server.env or {}), **profile_env(server, item.provider)}
         server = service.update_server(
             session, server_id, {"env": env}, editor_runs_code=True
         )
-        return server, provider
+        return server, item
 
 
 @router.post("/build", response_model=SetupResult, response_model_exclude_none=True)
-async def build(session: Db, principal: Caller, server: Exclusive):
-    server, provider = await run_in_threadpool(
-        bind_for_build, session, principal, server.id
+async def build(request: Request, session: Db, principal: Caller, server: Exclusive):
+    server, item = await run_in_threadpool(bind_for_build, session, principal, server.id)
+    expected = binding(server, item)
+
+    def authorize():
+        require_disabled(recheck(session, server.id, principal, expected))
+
+    async def build_checkout():
+        authorize()
+        await Desktop.for_server(server).build(server, item.provider)
+
+    await request.app.state.supervisor.stop(
+        server.id, authorized=authorize, while_stopped=build_checkout
     )
-    await Desktop.for_server(server).build(server, provider)
     return {"state": "built"}
 
 

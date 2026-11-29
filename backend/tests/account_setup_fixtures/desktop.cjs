@@ -6,14 +6,17 @@ if (process.env.FIXTURE_ERROR) {
   console.error(process.env.FIXTURE_ERROR, 'PRIVATE-UPSTREAM-DATA');
   process.exit(1);
 }
-function waitForRelease(marker) {
+function waitForRelease(marker, timeoutMs = 10000) {
   if (!marker) return;
   fs.writeFileSync(marker, '');
-  const deadline = Date.now() + 10000;
+  const deadline = Date.now() + timeoutMs;
   while (fs.existsSync(marker) && Date.now() < deadline)
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 }
 switch (process.argv[2]) {
+  case 'build':
+    waitForRelease(process.env.FIXTURE_BUILD_MARKER, 60000);
+    break;
   case 'status':
     console.log(JSON.stringify({authenticated: fs.existsSync(store), validated: fs.existsSync(store)}));
     break;
