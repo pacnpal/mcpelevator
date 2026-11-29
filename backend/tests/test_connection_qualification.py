@@ -147,3 +147,36 @@ def test_qualification_ignores_the_invoking_directory_dotenv(tmp_path):
     (tmp_path / ".env").write_text("MCPE_RESTART_STABLE_S=not-a-number\n")
     result = run_qualification("--runner", "command", cwd=tmp_path)
     assert result["summary"]["runners_sampled"] == 1
+
+
+def test_offline_remote_recovery_on_selected_direct_route():
+    result = run_qualification("--offline-remote")
+    assert result["route"] == "/s/offline-remote/mcp"
+    assert result["failure"] == {
+        "stage": "protocol", "status": "fail", "reason": "protocol_failed",
+        "remedy": "Inspect the Server's activation log and upstream endpoint.",
+    }
+    assert result["recovered"] == {"discovery": "tools_listed", "reply": "pong"}
+
+
+def test_cold_activation_measures_readiness_before_the_first_verified_call():
+    for observer in ("off", "on"):
+        sample = run_qualification("--activation-observer", observer)
+        assert sample["observer"] == observer
+        assert len(sample["activation_ms"]) == 3
+        assert min(sample["activation_ms"]) > 0
+        assert sample["verified_replies"] == ["pong"] * 3
+
+
+@pytest.mark.skipif(not os.environ.get("MCP_REFEREE"), reason="requires installed pinned referee")
+def test_referee_plan_separates_required_omissions_by_revision_and_role():
+    driver = COMMAND.with_name("qualify-mcp-referee.py")
+    plan = json.loads(subprocess.check_output(
+        [sys.executable, str(driver), "--plan"], text=True, timeout=15,
+    ))
+    assert plan["referee"] == "96a6f9478b7f2e125cf0360a213383cf57533893"
+    assert [len(plan["revisions"][rev][role]["required_unselected"])
+            for rev in ("2025-11-25", "2026-07-28") for role in ("server", "client")] == [
+                28, 16, 36, 31,
+            ]
+    assert plan["revisions"]["2026-07-28"]["client"]["selected"] == ["tools_call"]

@@ -1,0 +1,41 @@
+name: MCP qualification
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'scripts/qualify-*.py'
+      - '.github/workflows/qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ordinary-protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      MCP_REFEREE: ${{ github.workspace }}/referee
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: modelcontextprotocol/conformance
+          ref: 96a6f9478b7f2e125cf0360a213383cf57533893
+          path: referee
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 26
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.13.10"
+          python-version: "3.15"
+      - run: npm ci --ignore-scripts && npm run build
+        working-directory: referee
+      - run: uv sync --extra dev --locked
+        working-directory: backend
+      - run: backend/.venv/bin/python scripts/qualify-mcp-referee.py --plan
+      - run: backend/.venv/bin/python scripts/qualify-mcp-referee.py --run
