@@ -57,7 +57,9 @@ from mcp_types import SubscriptionsListenRequestParams
 from fastmcp.client.transports import ClientTransport, StreamableHttpTransport
 from fastmcp.server import create_proxy
 from fastmcp.server.providers.aggregate import AggregateProvider
+from fastmcp.server.providers.proxy import ProxyClient
 from fastmcp.server.transforms import Transform
+from fastmcp.skills import SkillsClientExtension
 from sqlmodel import Session
 from starlette.types import ASGIApp
 
@@ -76,6 +78,7 @@ from app.bridge.tasks import TaskRelay, request_state_security
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.groups import registry
+from app.groups.content import ContentReads, GroupSkills, MemberLinks
 from app.outcomes.member import MemberTransport
 from app.registry import settings as runtime_settings
 
@@ -218,7 +221,7 @@ class _Instance:
 
     __slots__ = (
         "app", "runner", "key", "members", "bundle", "slot", "runtime", "sessions", "bus",
-        "listen",
+        "listen", "skills",
     )
 
     def __init__(
@@ -244,6 +247,7 @@ class _Instance:
         self.sessions: _Sessions | None = None
         self.bus: InMemorySubscriptionBus | None = None
         self.listen: ListenHandler | None = None
+        self.skills: GroupSkills | None = None
         # slug -> server id for exactly the members mounted in this instance.
         # Captured at build time from the supervisor's running set, so a caller
         # that needs the id behind a namespace (usage attribution) reads it from
@@ -456,17 +460,30 @@ class GroupHub:
             instance = await self._build(name, parked)
             self._instances[name] = instance
         members_provider = AggregateProvider()  # built offline: nothing runs it yet
+        content_members = {}
         for server_id, slug, host, port in sorted(entries):
+            url = f"http://{host}:{port}/mcp"
+            owner = (owners or {}).get(server_id, (None, 0))
+            forward_headers = server_id in (forward or ())
+            upstream = ProxyClient(
+                self._transport_factory(url),
+                mode="auto",
+                extensions=[SkillsClientExtension()],
+                forward_incoming_headers=forward_headers,
+            )
+            content_members[server_id] = (upstream, owner[1])
             proxy = self._make_proxy(
                 slug,
-                f"http://{host}:{port}/mcp",
-                forward=server_id in (forward or ()),
+                url,
+                forward=forward_headers,
                 server_id=server_id,
                 aliases=(aliases or {}).get(server_id, ()),
-                owner=(owners or {}).get(server_id, (None, 0)),
+                owner=owner,
             )
+            proxy.add_middleware(MemberLinks(instance.skills, server_id, owner[1]))
             members_provider.add_provider(proxy, namespace=slug)
         self._install(instance, members_provider)
+        instance.skills.members = content_members
         instance.key = key
         instance.members = members or {}
         if not fresh:
@@ -534,7 +551,12 @@ class GroupHub:
 
     async def _build(self, name: str, parked: dict) -> _Instance:
         bundle = FastMCP(f"mcpelevator-{name}", request_state_security=self._request_state)
-        bundle.add_extension(TaskRelay(_CURRENT_TURN.get))
+        skills = GroupSkills()
+        bundle.add_extension(
+            TaskRelay(_CURRENT_TURN.get, project_member_result=skills.project_member_result)
+        )
+        bundle.add_extension(skills)
+        bundle.add_middleware(ContentReads(skills))
         sessions = _Sessions()
         bundle.add_middleware(sessions)
         bundle.add_middleware(
@@ -563,6 +585,7 @@ class GroupHub:
         runner = _AppRunner(app)
         await runner.start()
         instance = _Instance(_Counting(app), runner, frozenset(), bundle=bundle)
+        instance.skills = skills
         instance.slot = len(bundle.providers) - 1
         instance.sessions, instance.bus, instance.listen = sessions, bus, listen
         return instance

@@ -114,8 +114,12 @@ class _Target:
     task_support: str | None
 
     @property
-    def identity(self) -> list[str | None]:
-        return [self.member, self.url, self.name]
+    def identity(self) -> list[str | int | None]:
+        identity: list[str | int | None] = [self.member, self.url, self.name]
+        if isinstance(self.client.transport, MemberTransport):
+            # A transfer keeps the bridge address but changes who owns its results.
+            return [*identity, self.client.transport.owner_generation]
+        return identity
 
 
 class TaskRelay(ServerExtension):
@@ -127,8 +131,9 @@ class TaskRelay(ServerExtension):
     """
     identifier = TASKS
 
-    def __init__(self, current_turn):
+    def __init__(self, current_turn, *, project_member_result=None):
         self.current_turn = current_turn
+        self.project_member_result = project_member_result
         self.codec = RequestStateSecurity.ephemeral().codec
 
     async def _target(self, exposed: str, version: str | None) -> _Target | None:
@@ -205,6 +210,13 @@ class TaskRelay(ServerExtension):
             return _WireResult(resultType="complete")
         if result.get("taskId") != job:
             raise _unavailable()
+        if self.project_member_result is not None and result.get("status") == "completed":
+            completed = CallToolResult.model_validate(result["result"])
+            projected = self.project_member_result(target.client.transport, completed)
+            if projected is not completed:
+                result["result"] = projected.model_dump(
+                    mode="json", by_alias=True, exclude_unset=True
+                )
         result["taskId"] = params.task_id
         return _WireResult.model_validate(result)
 
@@ -257,7 +269,10 @@ class TaskRelay(ServerExtension):
             return await call_next()  # discovery alone reached the other Server
         result["_meta"] = _forwardable_server_meta(result.get("_meta")) or None
         if result.get("resultType") != "task":
-            return CallToolResult.model_validate(result)
+            completed = CallToolResult.model_validate(result)
+            if self.project_member_result is not None:
+                return self.project_member_result(target.client.transport, completed)
+            return completed
         binding = [credential_scope(rc), params.name, version, target.identity, result["taskId"]]
         result["taskId"] = self.codec.seal(json.dumps(binding).encode())
         return _WireResult.model_validate(result)
