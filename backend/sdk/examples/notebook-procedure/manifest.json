@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1, "hostApi": "^1.0.0", "version": "1.0.0",
+  "id": "org.mcpelevator", "name": "notebook-procedure",
+  "requires": {"org.mcpelevator/notebook-studio": "1.0.0", "org.words/formatters": "1.0.0"},
+  "requests": ["server.publish", "server.name", "workflow.invoke:org.words/format"],
+  "contributes": [{
+    "point": "server.blueprint@1", "id": "notebook-procedure", "editor": "workflow",
+    "notebookProvider": "org.mcpelevator/notebook-studio",
+    "inputSchema": {"type": "object", "properties": {
+      "title": {"type": "string"}, "input_name": {"type": "string"},
+      "steps": {"type": "array", "items": {"type": "object", "properties": {
+        "step": {"type": "string"}
+      }, "required": ["step"]}}
+    }, "required": ["title", "steps"]}
+  }, {
+    "point": "skill.pack@1", "id": "notebook-review", "target": "org.mcpelevator/notebook-procedure",
+    "description": "Prepare a replacement for human review.",
+    "instructions": "Supply fresh text to prepare_replacement. Review the exact cell and revision in Notebook Studio before applying.",
+    "tools": ["prepare_replacement"]
+  }]
+}

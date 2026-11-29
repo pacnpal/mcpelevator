@@ -1,6 +1,6 @@
 """Resolve declarative skills using only the reviewed publication's public assets."""
 
-from app.plugins.blueprints import SkillPack, package_pins
+from app.plugins.blueprints import SkillPack, WorkflowStep, package_pins
 from app.plugins.publication_runtime import tool_bindings
 from fastapi import HTTPException
 from fastmcp.skills import Skill
@@ -16,6 +16,15 @@ def skill_snapshot(key, packages, plan, server):
     result = []
     total_bytes = 0
     for package in packages.values():
+        lab_steps = {
+            f"{package.package.id}/{step.id}"
+            for step in package.package.contributes
+            if isinstance(step, WorkflowStep) and step.target == key
+        }
+        if lab_steps and lab_steps.isdisjoint(
+            n.step for n in plan.publication.workflow or []
+        ):
+            continue
         for spec in package.package.contributes:
             if not isinstance(spec, SkillPack) or spec.target != key:
                 continue

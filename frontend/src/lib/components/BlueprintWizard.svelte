@@ -1,12 +1,14 @@
 <script lang="ts">
 	import PublicationSkills from './PublicationSkills.svelte';
 	import WorkflowGraph from './WorkflowGraph.svelte';
-	import { untrack } from 'svelte';
+	import ProcedureTemplate from './ProcedureTemplate.svelte';
+	import ProcedureSteps from './ProcedureSteps.svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { errorMessage } from '#lib/api.js';
+	import { errorMessage, listServers } from '#lib/api.js';
 	import { label, submit, type AuthoringInput, type Edit, type Blueprint, type Plan, type Row, type Scalar, type Simple } from '#lib/publication.js';
 
-	let { blueprint, initial = {}, edit }: { blueprint: Blueprint; initial?: AuthoringInput; edit?: Edit } = $props();
+	let { blueprint, initial = {}, edit, workspace = '' }: { workspace?: string; blueprint: Blueprint; initial?: AuthoringInput; edit?: Edit } = $props();
 	let values = $state<AuthoringInput>(untrack(() => {
 		const { properties, required } = blueprint.inputSchema;
 		const defaults = Object.fromEntries(required.map(name => {
@@ -16,6 +18,14 @@
 		return { ...defaults, ...structuredClone($state.snapshot(initial)) };
 	}));
 	let plan = $state<Plan | null>(null);
+	let imports = $state(0);
+	let target = $state(untrack(() => workspace));
+	let targets = $state<{id: string; name: string}[]>([]);
+	onMount(async () => {
+		if (blueprint.notebookProvider && !workspace) {
+			try { targets = await listServers(); } catch (cause) { error = errorMessage(cause); }
+		}
+	});
 	let busy = $state(false);
 	let error = $state('');
 
@@ -44,7 +54,11 @@
 		error = '';
 		plan = null;
 		try {
-			plan = await submit<Plan>(blueprint.id, 'preview', { input: values, edit });
+			plan = await submit<Plan>(blueprint.id, 'preview', {
+				input: edit?.restore ? {} : values,
+				edit,
+				...(blueprint.notebookProvider && target && !edit?.restore ? { target } : {})
+			});
 		} catch (err) {
 			error = errorMessage(err);
 		} finally {
@@ -84,8 +98,33 @@
 
 <section class="space-y-4 rounded-xl border border-[var(--color-line)] p-5">
 	<fieldset disabled={busy} class="grid gap-4">
+		{#if blueprint.notebookProvider}
+			<ProcedureTemplate blueprint={blueprint.id} load={input => {values = input; imports++; plan = null;}} />
+		{/if}
+		{#if blueprint.notebookProvider && !workspace}
+			<label class="grid gap-1 text-sm">Notebook workspace
+				<select aria-label="Notebook workspace" class="rounded border p-2" bind:value={target} onchange={() => {plan = null;}}>
+					<option value="">{edit ? 'Use saved workspace' : 'Choose a Server'}</option>
+					{#each targets as server}<option value={server.id}>{server.name} ({server.id})</option>{/each}
+				</select>
+			</label>
+		{/if}
 		{#each Object.entries(blueprint.inputSchema.properties) as [key, rule] (key)}
-			{#if key === 'nodes' && blueprint.workflowSteps}
+			{#if blueprint.notebookProvider && key === 'title'}
+				<label class="grid gap-1 text-sm">Procedure title
+					<input aria-label="Procedure title" class="rounded border p-2" value={String(values.title ?? '')}
+						maxlength="200" oninput={e => {values.title = e.currentTarget.value; plan = null;}} />
+				</label>
+			{:else if blueprint.notebookProvider && key === 'input_name'}
+				<label class="grid gap-1 text-sm">Promoted text input name
+					<input class="rounded border p-2" value={String(values.input_name ?? 'text')} maxlength="64"
+						oninput={e => {values.input_name = e.currentTarget.value; plan = null;}} />
+				</label>
+			{:else if blueprint.notebookProvider && key === 'steps'}
+				{#key target + imports}
+					<ProcedureSteps {blueprint} workspace={target} steps={rows(key)} change={next => {values[key] = next; plan = null;}}/>
+				{/key}
+			{:else if key === 'nodes' && blueprint.workflowSteps}
 				<WorkflowGraph nodes={rows(key)} steps={blueprint.workflowSteps} change={next => { values[key] = next; plan = null; }} />
 			{:else if rule.type === 'array'}
 				<fieldset class="grid gap-3">
@@ -104,7 +143,7 @@
 				{@render field(key, rule, values[key] as Scalar, v => { values[key] = v; })}
 			{/if}
 		{/each}
-		<button class="justify-self-start rounded border px-3 py-1" onclick={review}>{edit?.restore ? 'Preview rollback' : 'Preview'}</button>
+		<button class="justify-self-start rounded border px-3 py-1" disabled={Boolean(blueprint.notebookProvider && !edit?.restore && ((!target && !edit) || !rows('steps').length))} onclick={review}>{edit?.restore ? 'Preview rollback' : 'Preview'}</button>
 	</fieldset>
 	{#if plan}
 		<h2 class="font-semibold">{plan.title}</h2>
@@ -116,6 +155,20 @@
 			{#each Object.entries(plan.pins) as [pkg, pin] (pkg)}
 				<p class="break-all text-sm">{pkg} · {pin.digest} · Grants {pin.grants.join(', ')}</p>
 			{/each}
+		{/if}
+		{#if plan.template}
+			<label class="grid gap-1 text-sm">Shareable procedure template
+				<textarea readonly aria-label="Shareable procedure template" class="rounded border p-2 font-mono"
+					value={JSON.stringify(plan.template, null, 2)}></textarea>
+			</label>
+		{/if}
+		{#if plan.procedure}
+			<dl class="grid gap-2 text-sm">
+				<div><dt>Notebook workspace</dt><dd>{plan.procedure.workspace.name} ({plan.procedure.workspace.id}) · {plan.procedure.workspace.provider}</dd></div>
+				<div><dt>Promoted inputs</dt><dd>{Object.entries(plan.procedure.inputs).map(([name, kind]) => name + ' (' + kind + ')').join(', ')}</dd></div>
+				<div><dt>Protected review</dt><dd>{plan.procedure.output.source} → {plan.procedure.output.field} · {plan.procedure.view}</dd></div>
+				<div><dt>Required grants</dt><dd>{plan.procedure.grants.join(', ')}</dd></div>
+			</dl>
 		{/if}
 		{#if plan.detached}
 			<p class="text-sm font-medium">Detached execution · {plan.detached.runner}</p>

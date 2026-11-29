@@ -8,22 +8,11 @@ from pathlib import Path
 from app.db.models import Server
 from app.plugins.blueprints import approved_packages, catalog, package_pins
 from app.plugins.worker import dispatch
-from app.plugins.workflow import Graph, ordered_nodes, resolve_steps
+from app.plugins.workflow import Graph, ordered_nodes, resolve_steps, scalar
 from fastapi import HTTPException
 from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter
 from sqlmodel import Session, create_engine
-
-
-def scalar(kind, value):
-    expected = {"string": str, "integer": int, "boolean": bool}[kind]
-    if type(value) is not expected:
-        raise ValueError("Unexpected workflow value type")
-    if kind == "string" and len(value) > 32768:
-        raise ValueError("Workflow text too long")
-    if kind == "integer" and abs(value) > (2**53 - 1):
-        raise ValueError("Workflow integer outside portable range")
-    return value
 
 
 def workflow_tool(database, plugins, blueprint, pins, definition, server_id, revision):
@@ -47,7 +36,15 @@ def workflow_tool(database, plugins, blueprint, pins, definition, server_id, rev
                 for key, pin in package_pins(selected[0], approved).items()
             ):
                 raise ToolError(f"Workflow step approval changed: {node.step}")
-            return resolve_steps(graph, selected[0], approved)[node.step]
+            provider, step = resolve_steps(graph, selected[0], approved, selected[1])[
+                node.step
+            ]
+            if step.target and any(
+                pins.get(key) != pin
+                for key, pin in package_pins(provider, approved).items()
+            ):
+                raise ToolError(f"Workflow step approval changed: {node.step}")
+            return provider.package.worker, step
 
     async def run(text: str) -> str:
         """Pass text through the published workflow."""
