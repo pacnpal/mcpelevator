@@ -23,6 +23,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import httpx
@@ -384,7 +385,7 @@ def verify_pong(answer):
     assert answer[1] == ["pong"]
 
 
-def remote_launch(stack, transport):
+def remote_peer(transport):
     upstream = FastMCP("Qualification upstream")
 
     @upstream.tool
@@ -392,8 +393,53 @@ def remote_launch(stack, transport):
         return "pong"
 
     endpoint = "/mcp" if transport == "streamable-http" else "/sse"
-    base = stack.enter_context(serve(upstream.http_app(path=endpoint, transport=transport)))
+    return upstream.http_app(path=endpoint, transport=transport), endpoint
+
+
+def remote_launch(stack, transport):
+    app, endpoint = remote_peer(transport)
+    base = stack.enter_context(serve(app))
     return {"runner": "remote", "command": base + endpoint, "args": [transport]}
+
+
+def offline_remote(client):
+    app, endpoint = remote_peer("streamable-http")
+    with serve(app) as base:
+        server = client.post("/api/servers", json={
+            "runner": "remote", "name": "Offline remote", "command": base + endpoint,
+            "enabled": True, "auth_provider": "none",
+        }).raise_for_status().json()
+        path = f"/api/servers/{server['id']}"
+        wait_state(client, path, "running")
+        healthy = check_diagnosis(client, path)
+        route = healthy["route"]
+        assert stage(healthy, "discovery")["status"] == "pass"
+        url = str(client.base_url).rstrip("/") + route
+        verify_pong(asyncio.run(mcp_call(url, healthy["protocol_revision"], "ping")))
+
+    # The peer listener is now closed. Keep the same bridge and selected route.
+    offline = check_diagnosis(client, path)
+    assert offline["route"] == route
+    failures = [item for item in offline["stages"] if item["status"] == "fail"]
+    assert failures, offline["stages"]
+    failure = failures[0]
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", httpx.URL(base).port))
+        restored, _ = remote_peer("streamable-http")
+        with serve(restored, listener):
+            recovered = check_diagnosis(client, path)
+            assert recovered["route"] == route
+            discovery = stage(recovered, "discovery")
+            assert discovery["status"] == "pass"
+            reply = asyncio.run(mcp_call(url, healthy["protocol_revision"], "ping"))
+            verify_pong(reply)
+    return {
+        "route": route,
+        "failure": {key: failure[key] for key in ("stage", "status", "reason", "remedy")},
+        "action": "Restore the upstream HTTP listener at its configured URL.",
+        "recovered": {"discovery": discovery["reason"], "reply": reply[1][0]},
+    }
 
 
 def openapi_launch(stack):
@@ -542,16 +588,8 @@ def prerequisite(runner, image):
     return None
 
 
-def run(selected, image):
-    skipped = []
-    available = []
-    for runner in dict.fromkeys(selected):
-        if reason := prerequisite(runner, image):
-            skipped.append({"runner": runner, "reason": reason})
-        else:
-            available.append(runner)
-    if not available:
-        return report([], skipped)
+@contextmanager
+def gateway(*, control_mcp=False, docker=False):
     with (
         TemporaryDirectory(prefix="mcpe-qualification-") as tmp,
         chdir(tmp),
@@ -568,11 +606,11 @@ def run(selected, image):
             MCPE_DATA_DIR=tmp,
             MCPE_DB_PATH=str(Path(tmp) / "qualification.sqlite"),
             MCPE_ADMIN_TOKEN=admin,
-            MCPE_CONTROL_MCP=str("command" in available).lower(),
+            MCPE_CONTROL_MCP=str(control_mcp).lower(),
             MCPE_PORT=str(listener.getsockname()[1]),
             NO_PROXY="127.0.0.1,localhost",
             MCPE_CATALOG_MIRROR="false",
-            MCPE_DOCKER_RUNNER=str("docker" in available).lower(),
+            MCPE_DOCKER_RUNNER=str(docker).lower(),
             MCPE_RESTART_BUDGET="1",
             MCPE_START_TIMEOUT_S="15",
             MCPE_PORT_RANGE_START="23960",
@@ -582,7 +620,6 @@ def run(selected, image):
         from app.main import app
 
         with (
-            ExitStack() as fixtures,
             serve(app, listener) as base,
             httpx.Client(
                 base_url=base,
@@ -592,29 +629,72 @@ def run(selected, image):
             ) as client,
         ):
             client.patch("/api/settings", json={"control_plane_auth": "always"}).raise_for_status()
-            samples = []
-            for runner in available:
-                verify = verify_pong
-                upstream = None
-                if runner in ("remote-http", "remote-sse"):
-                    upstream = "streamable-http" if runner == "remote-http" else "sse"
-                    launch = remote_launch(fixtures, upstream)
-                elif runner == "openapi":
-                    launch = openapi_launch(fixtures)
-                    upstream = "REST"
-                    verify = verify_rest_pong
-                elif runner == "graphql":
-                    launch = graphql_launch(fixtures)
-                    upstream = "GraphQL"
-                    verify = verify_graphql_pong
-                elif runner in ("command", "npx", "uvx", "docker"):
-                    launch = local_launch(runner, Path(tmp), image)
-                else:
-                    raise ValueError(f"Fixture pending for {runner}")
-                sample = sample_runner(client, runner, launch, "ping", verify)
-                if upstream:
-                    sample["upstream"] = upstream
-                samples.append(sample)
+            yield client, Path(tmp)
+
+
+def cold_activation(client, observer):
+    from app.outcomes import direct
+
+    samples = []
+    replies = []
+    with ExitStack() as stack:
+        if observer == "off":
+            stack.enter_context(patch.object(direct, "begin", lambda *args: None))
+        for n in range(3):
+            server = client.post("/api/servers", json={
+                "name": f"Activation {n}", "runner": "command", "command": sys.executable,
+                "args": [str(STDIO)], "enabled": False, "auth_provider": "none",
+            }).raise_for_status().json()
+            path = f"/api/servers/{server['id']}"
+            start = monotonic()
+            client.post(path + "/enable").raise_for_status()
+            wait_state(client, path, "running")
+            samples.append(elapsed(start))
+            url = str(client.base_url).rstrip("/") + f"/s/{server['slug']}/mcp"
+            reply = asyncio.run(mcp_call(url, MATRIX["direct_diagnosis"][0], "ping"))
+            verify_pong(reply)
+            replies.append(reply[1][0])
+            client.post(path + "/disable").raise_for_status()
+    return {"observer": observer, "activation_ms": samples, "verified_replies": replies}
+
+
+def run(selected, image):
+    skipped = []
+    available = []
+    for runner in dict.fromkeys(selected):
+        if reason := prerequisite(runner, image):
+            skipped.append({"runner": runner, "reason": reason})
+        else:
+            available.append(runner)
+    if not available:
+        return report([], skipped)
+    with (
+        gateway(control_mcp="command" in available, docker="docker" in available) as (client, tmp),
+        ExitStack() as fixtures,
+    ):
+        samples = []
+        for runner in available:
+            verify = verify_pong
+            upstream = None
+            if runner in ("remote-http", "remote-sse"):
+                upstream = "streamable-http" if runner == "remote-http" else "sse"
+                launch = remote_launch(fixtures, upstream)
+            elif runner == "openapi":
+                launch = openapi_launch(fixtures)
+                upstream = "REST"
+                verify = verify_rest_pong
+            elif runner == "graphql":
+                launch = graphql_launch(fixtures)
+                upstream = "GraphQL"
+                verify = verify_graphql_pong
+            elif runner in ("command", "npx", "uvx", "docker"):
+                launch = local_launch(runner, tmp, image)
+            else:
+                raise ValueError(f"Fixture pending for {runner}")
+            sample = sample_runner(client, runner, launch, "ping", verify)
+            if upstream:
+                sample["upstream"] = upstream
+            samples.append(sample)
     return report(samples, skipped)
 
 
@@ -668,9 +748,19 @@ def main():
     parser.add_argument(
         "--docker-image", help="already-local disposable Python image, with python3 on PATH"
     )
+    parser.add_argument("--offline-remote", action="store_true", help="stop and restore one real HTTP peer")
+    parser.add_argument("--activation-observer", choices=("off", "on"))
     args = parser.parse_args()
     if args.list:
         print(json.dumps(MATRIX))
+    elif args.offline_remote:
+        with gateway() as (client, _):
+            result = offline_remote(client)
+        print(json.dumps(result, indent=2))
+    elif args.activation_observer:
+        with gateway() as (client, _):
+            result = cold_activation(client, args.activation_observer)
+        print(json.dumps(result, indent=2))
     else:
         print(json.dumps(run(args.runner or MATRIX["runners"], args.docker_image), indent=2))
 
