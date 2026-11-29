@@ -33,7 +33,7 @@
 		if (base64Size(data) > maxPreviewBytes) {
 			return { message: 'Image exceeds the preview limit.' };
 		}
-		if (!isBase64(data)) {
+		if (!data || !isBase64(data)) {
 			return { message: 'Image preview unavailable.' };
 		}
 		return { src: `data:${mime};base64,${data}` };
@@ -45,7 +45,7 @@
 	}
 
 	function isBase64(data: string): boolean {
-		return data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
+		return data.length % 4 === 0 && /^(?:[A-Za-z0-9+/]+={0,2})?$/.test(data);
 	}
 
 	function isDownloadable(item: ResourceContent): boolean {
@@ -61,9 +61,9 @@
 	]);
 
 	function downloadExport(item: ResourceContent) {
-		const bytes = item.blob === undefined
-			? item.text ?? ''
-			: Uint8Array.from(atob(item.blob), (character) => character.charCodeAt(0));
+		const bytes = typeof item.blob === 'string'
+			? Uint8Array.from(atob(item.blob), (character) => character.charCodeAt(0))
+			: item.text ?? '';
 		const objectURLs = URL;
 		const url = objectURLs.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
 		const anchor = document.createElement('a');

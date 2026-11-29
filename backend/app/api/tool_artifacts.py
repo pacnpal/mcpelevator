@@ -13,7 +13,7 @@ from app.db.models import Server
 _ARTIFACT_META = "mcpelevator.io/artifact"
 _KINDS = {"source", "preview", "export"}
 _HANDLE_TTL_SECONDS = 300
-_MAX_URI_LENGTH = 8192
+MAX_RESOURCE_URI_LENGTH = 8192
 MAX_HANDLE_LENGTH = 64 * 1024
 
 # Lifecycle of the Playground result. A gateway restart makes existing links unavailable.
@@ -21,7 +21,7 @@ _cipher = Fernet(Fernet.generate_key())
 
 
 def _uri(value: object) -> str | None:
-    if not isinstance(value, str) or not 0 < len(value) <= _MAX_URI_LENGTH:
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_RESOURCE_URI_LENGTH:
         return None
     try:
         AnyUrl(value)
@@ -57,15 +57,17 @@ def resolve_artifact_handle(handle: str, server: Server, principal: Principal) -
     return uri
 
 
-def project_tool_content(blocks, server: Server, principal: Principal) -> list[dict]:
+def project_tool_content(
+    blocks, server: Server, principal: Principal, origin_config_hash: str | None
+) -> list[dict]:
+    matches_origin = server.config_hash == origin_config_hash
     content = []
     for item in blocks:
         block = item.model_dump(mode="json")
         if block.get("type") == "resource_link":
             # Only the gateway may supply a dashboard handle.
             block.pop("artifact", None)
-            artifact = _project_link(block, server, principal)
-            if artifact:
+            if matches_origin and (artifact := _project_link(block, server, principal)):
                 block["artifact"] = artifact
         content.append(block)
     return content
@@ -87,7 +89,7 @@ def _project_link(block: dict, server: Server, principal: Principal) -> dict:
     if exact and exact != current:
         artifact["uri"] = exact
         artifact["handle"] = _issue(exact, server, principal)
-        if isinstance(revision, str) and 0 < len(revision.strip()) <= 128:
+        if isinstance(revision, str) and len(revision) <= 128 and revision.strip():
             artifact["revision"] = revision.strip()
     elif "versionedUri" not in declared and (uri := _uri(block.get("uri"))) and uri != current:
         artifact["handle"] = _issue(uri, server, principal)

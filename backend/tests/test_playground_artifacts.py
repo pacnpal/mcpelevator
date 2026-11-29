@@ -1,10 +1,13 @@
 """Resource handles returned by the public tool playground remain caller-bound."""
 
+from time import monotonic
 from types import SimpleNamespace
 
+import pytest
+from app.api import library, tool_artifacts
 from app.api import servers as servers_api
 from app.main import app
-from conftest import LOOPBACK, mint_token
+from conftest import LOOPBACK, create_server, mint_token
 from fastapi.testclient import TestClient
 from fastmcp import Client, FastMCP
 from mcp import types
@@ -21,6 +24,26 @@ def _member(client, admin, name):
     credential = client.post(f"/api/users/{uid}/credentials", headers=admin)
     assert credential.status_code == 201, credential.text
     return uid, _bearer(credential.json()["token"])
+
+
+def _wire_bridge(monkeypatch, upstream):
+    async def call_at_bridge_boundary(url, name, arguments, timeout):
+        async with Client(upstream) as bridge:
+            return await bridge.call_tool(name, arguments, timeout=timeout)
+
+    monkeypatch.setattr(servers_api, "_call_bridge_tool", call_at_bridge_boundary)
+    monkeypatch.setattr(library, "Client", lambda *_args, **_kwargs: Client(upstream))
+
+
+def _mark_running(client, server_id, headers):
+    detail = client.get(f"/api/servers/{server_id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    units = app.state.supervisor.units
+    units[server_id] = SimpleNamespace(
+        state="running", host="127.0.0.1", port=49999, proc=None,
+        config_hash=detail.json()["config_hash"], tools=[{"name": "compare"}],
+    )
+    return units
 
 
 def test_new_owner_cannot_redeem_previous_owners_tool_result_handle(monkeypatch):
@@ -50,11 +73,7 @@ def test_new_owner_cannot_redeem_previous_owners_tool_result_handle(monkeypatch)
     def chart() -> str:
         return "Revision 7 chart"
 
-    async def call_at_bridge_boundary(url, name, arguments, timeout):
-        async with Client(upstream) as bridge:
-            return await bridge.call_tool(name, arguments, timeout=timeout)
-
-    monkeypatch.setattr(servers_api, "_call_bridge_tool", call_at_bridge_boundary)
+    _wire_bridge(monkeypatch, upstream)
     with TestClient(app) as client:
         admin = _bearer(mint_token("control"))
         prior_auth = client.get("/api/settings", headers=admin).json()["control_plane_auth"]
@@ -71,17 +90,7 @@ def test_new_owner_cannot_redeem_previous_owners_tool_result_handle(monkeypatch)
         assert created.status_code == 201, created.text
         server_id = created.json()["id"]
         server = f"/api/servers/{server_id}"
-        detail = client.get(server, headers=first)
-        assert detail.status_code == 200, detail.text
-        units = app.state.supervisor.units
-        units[server_id] = SimpleNamespace(
-            state="running",
-            host="127.0.0.1",
-            port=49999,
-            proc=None,
-            config_hash=detail.json()["config_hash"],
-            tools=[{"name": "compare"}],
-        )
+        units = _mark_running(client, server_id, first)
         try:
             result = client.post(f"{server}/tools/compare/call", json={}, headers=first)
             assert result.status_code == 200, result.text
@@ -95,11 +104,14 @@ def test_new_owner_cannot_redeem_previous_owners_tool_result_handle(monkeypatch)
             handle = {"handle": artifact["handle"]}
             read = f"{server}/library/read"
 
-            from app.api import library
-            monkeypatch.setattr(library, "Client", lambda *_args, **_kwargs: Client(upstream))
             authorized = client.post(read, headers=first, json=handle)
             assert authorized.status_code == 200, authorized.text
             assert authorized.json()["contents"][0]["text"] == "Revision 7 chart"
+
+            expired_at = monotonic() + 301
+            with monkeypatch.context() as clock:
+                clock.setattr(tool_artifacts, "monotonic", lambda: expired_at)
+                assert client.post(read, headers=first, json=handle).status_code == 410
 
             moved = client.patch(server, json={"owner_id": second_id}, headers=admin)
             assert moved.status_code == 200, moved.text
@@ -111,3 +123,39 @@ def test_new_owner_cannot_redeem_previous_owners_tool_result_handle(monkeypatch)
             client.delete(f"/api/users/{first_id}", headers=admin)
             client.delete(f"/api/users/{second_id}", headers=admin)
             client.patch("/api/settings", json={"control_plane_auth": prior_auth}, headers=admin)
+
+
+@pytest.mark.parametrize(
+    ("size", "expected_blob", "truncated"),
+    [(4, "YWFhYQ==", False), (524_289, None, True)],
+)
+def test_artifact_read_delivers_binary_only_within_the_preview_limit(
+    monkeypatch, size, expected_blob, truncated
+):
+    upstream = FastMCP("notebook export")
+    locator = "notebook://lab/export.csv"
+
+    @upstream.tool
+    def compare() -> types.ResourceLink:
+        return types.ResourceLink(type="resource_link", uri=locator, name="Export")
+
+    @upstream.resource(locator, mime_type="text/csv")
+    def exported_bytes() -> bytes:
+        return b"a" * size
+
+    _wire_bridge(monkeypatch, upstream)
+    with TestClient(app) as client:
+        server_id = create_server(client, name="Binary artifact notebook")["id"]
+        server = f"/api/servers/{server_id}"
+        units = _mark_running(client, server_id, LOOPBACK)
+        try:
+            result = client.post(f"{server}/tools/compare/call", json={}, headers=LOOPBACK)
+            assert result.status_code == 200, result.text
+            handle = result.json()["content"][0]["artifact"]["handle"]
+            response = client.post(f"{server}/library/read", json={"handle": handle}, headers=LOOPBACK)
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert (body["contents"][0].get("blob"), body["truncated"]) == (expected_blob, truncated)
+        finally:
+            units.pop(server_id, None)
+            client.delete(server, headers=LOOPBACK)

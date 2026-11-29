@@ -1313,7 +1313,9 @@ async def call_server_tool(
     structured = result.structured_content
     return ToolCallResult(
         is_error=bool(result.is_error),
-        content=project_tool_content(result.content or [], server, principal),
+        content=project_tool_content(
+            result.content or [], server, principal, getattr(unit, "config_hash", None)
+        ),
         structured_content=structured if isinstance(structured, dict) else None,
         duration_ms=int((time.monotonic() - started) * 1000),
     )
