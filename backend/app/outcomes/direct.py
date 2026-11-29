@@ -63,7 +63,7 @@ def begin(server, body, started, activation_ms=None):
         return None
     tool = name if len(name) <= MAX_TOOL_NAME and name.isprintable() else store.OTHER_TOOLS
     key = (server.id, server.owner_id, tool)
-    return Observation(key, rpc_id, started, activation_ms)
+    return Observation(key, rpc_id, started, activation_ms, owner_generation=server.owner_generation)
 
 
 def _classify(data, rpc_id):
@@ -137,7 +137,8 @@ class ReplyPrefix:
 
 
 class Observation:
-    def __init__(self, key, rpc_id, started, activation_ms):
+    def __init__(self, key, rpc_id, started, activation_ms, *, owner_generation=None):
+        self.owner_generation = owner_generation
         self.key = key
         self.rpc_id = rpc_id
         self.started = started
@@ -187,4 +188,6 @@ class Observation:
         if not self.recorded:
             self.recorded = True
             _slots.release()
-            store.record(self.key, category, elapsed_ms, self.activation_ms)
+            store.record(self.key, category, elapsed_ms, self.activation_ms,
+                         rpc_id=self.rpc_id, owner_generation=self.owner_generation,
+                         observed_ms=(time.monotonic() - self.started) * 1000)
