@@ -2,6 +2,8 @@
 
 The fixture gives North and South separate `research.ipynb` files, each with two run durations in mixed units. The independent publishers expose an identically named `review` Skill, their own units guide, and the same local MCP App URI. The gateway serves the publishers directly and through the `labs` group. Each comparison cites the publisher, notebook filename, SHA-256 revision of the source file, and both notebook cell IDs.
 
+See [core MCP qualification](core-mcp-qualification.md) for the supplemental coverage matrix, lookup and scaled-chart measurements, and nested Skill policy checks.
+
 ## Reproduce
 
 From the repository root, use the installed backend environment and a host that permits loopback connections.
