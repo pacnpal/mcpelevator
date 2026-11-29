@@ -2,6 +2,7 @@
 
 from typing import Annotated
 
+from app.account_setup.providers import providers as setup_providers
 from app.api.util import copy_base_url
 from app.auth import policy
 from app.auth.principal import Principal, admin_now, current_principal, require_admin
@@ -20,7 +21,7 @@ router = APIRouter(prefix="/settings/plugins")
 
 @router.get("", dependencies=[Depends(require_admin)])
 def inventory(session: Annotated[Session, Depends(get_session)]):
-    return [bundle.review(session) for bundle in [*discover(), *packages()]]
+    return [bundle.review(session) for bundle in [*discover(), *packages(), *setup_providers()]]
 
 
 class Approval(BaseModel):
@@ -39,7 +40,7 @@ def approve(
 ):
     with service.config_write_lock():
         installed = packages()
-        for bundle in [*discover(), *installed]:
+        for bundle in [*discover(), *installed, *setup_providers()]:
             if bundle.pin_key != pin_key(namespace, name):
                 continue
             expected = bundle.pin
