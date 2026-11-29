@@ -245,7 +245,13 @@ class GroupDispatch:
             and version not in HANDSHAKE_PROTOCOL_VERSIONS
             and request.headers.get("mcp-method") == "subscriptions/listen"
         )
-        leased = {} if stream else mounted
+        # A gateway diagnostic carries its selected generation in-process. Check it
+        # after authorization, before delegating. Its discovery does not renew idle leases.
+        diagnostic = scope.get("mcpe.group_diagnostic")
+        if diagnostic and request.method != "DELETE" and not diagnostic():
+            await Response(status_code=409)(scope, receive, send)
+            return
+        leased = {} if stream or diagnostic else mounted
         for member_id in leased.values():
             if supervisor is not None:
                 supervisor.request_started(member_id)
@@ -265,7 +271,7 @@ class GroupDispatch:
             # Matched EXACTLY: "mcp/" and "mcp//" are 307s back to "/mcp", not
             # calls. Stripping slashes here counted the redirect AND the request
             # the client then followed it with, so one tool call landed twice.
-            if subpath == "mcp":
+            if subpath == "mcp" and not diagnostic:
                 receive = await _record_group_usage(request, receive, mounted)
             await inner(sub_scope, receive, send)
         finally:

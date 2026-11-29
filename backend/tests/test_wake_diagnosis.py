@@ -162,3 +162,23 @@ def test_wake_rechecks_after_a_supervised_startup_retry(idle_server):
     setup_runs.with_name("fail-next").touch()
     report = client.post(path + "/diagnostics/wake").json()
     assert (report["stages"][-1]["reason"], setup_runs.read_text()) == ("tools_listed", "xxx")
+
+
+def test_idle_group_check_stays_passive_without_offering_direct_wake(idle_server):
+    client, path, setup_runs, _, _ = idle_server
+    sid = path.rsplit("/", 1)[1]
+    assert client.put("/api/groups/team", json={"members": [sid]}).is_success
+    try:
+        report = client.post(path + "/diagnostics?group=team").json()
+        assert (report["route"], report["can_wake"]) == ("/g/team/mcp", False)
+        assert (client.get(path).json()["state"], setup_runs.read_text()) == ("idle", "x")
+    finally:
+        client.delete("/api/groups/team")
+
+
+def test_wake_refuses_a_group_target_before_activation(idle_server):
+    client, path, setup_runs, _, release = idle_server
+    release.set()
+    response = client.post(path + "/diagnostics/wake?group=team")
+    assert response.status_code == 422
+    assert (client.get(path).json()["state"], setup_runs.read_text()) == ("idle", "x")

@@ -1,5 +1,7 @@
 <script lang="ts">
+	import GroupCheckTarget from './GroupCheckTarget.svelte';
 	import { errorMessage } from '#lib/api.js';
+	import type { GroupInfo } from '#lib/types.js';
 	import { checkConnection, type ConnectionReport } from '#lib/diagnostics.js';
 	import ConnectionReportActions from './ConnectionReportActions.svelte';
 	import WakeAndRecheck from './WakeAndRecheck.svelte';
@@ -8,13 +10,21 @@
 	let report = $state<ConnectionReport | null>(null);
 	let busy = $state(false);
 	let error = $state('');
+	let group = $state<GroupInfo | null>(null);
+	let revision = $state('2026-07-28');
+	function selectTarget(selected: GroupInfo | null, protocol: string) {
+		group = selected;
+		revision = protocol;
+		report = null;
+		error = '';
+	}
 	async function check() {
 		if (busy) return;
 		busy = true;
 		report = null;
 		error = '';
 		try {
-			report = await checkConnection(serverId);
+			report = await checkConnection(serverId, group?.name, revision);
 		} catch (err) {
 			error = errorMessage(err);
 		} finally {
@@ -25,10 +35,11 @@
 
 <section aria-label="Connection diagnosis" class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
 	<div class="flex flex-wrap items-center justify-between gap-2">
-		<h2 class="text-sm font-semibold">Direct connection</h2>
+		<h2 class="text-sm font-semibold">Connection diagnosis</h2>
 		<button class="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm disabled:opacity-60"
 			disabled={busy} onclick={check}>{busy ? 'Checking…' : 'Check connection'}</button>
 	</div>
+	<GroupCheckTarget {group} {revision} disabled={busy} onchange={selectTarget} />
 	{#if error}
 		<p role="alert" class="text-sm">{error}</p>
 	{/if}
@@ -51,8 +62,8 @@
 				</li>
 			{/each}
 		</ol>
-		<ConnectionReportActions {report} {endpoint} />
-		{#if report.can_wake}
+		<ConnectionReportActions {report} endpoint={group?.url ?? endpoint} />
+		{#if !group && report.can_wake}
 			<WakeAndRecheck {serverId} bind:busy onreport={(result) => (report = result)} />
 		{/if}
 	{/if}

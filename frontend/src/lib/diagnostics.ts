@@ -22,8 +22,9 @@ export interface ConnectionReport {
 	stages: Stage[];
 }
 
-export function checkConnection(serverId: string) {
-	return request<ConnectionReport>(`/servers/${encodeURIComponent(serverId)}/diagnostics`, {
+export function checkConnection(serverId: string, group = '', revision = '2026-07-28') {
+	const query = group ? '?' + new URLSearchParams({ group, protocol_revision: revision }) : '';
+	return request<ConnectionReport>(`/servers/${encodeURIComponent(serverId)}/diagnostics${query}`, {
 		method: 'POST'
 	});
 }

@@ -32,20 +32,24 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-function showDetail(getReport: () => object = () => report) {
+const team = { name: 'team', members: '*', url: 'https://groups.example/edge/g/team/mcp' };
+
+function showDetail(getReport: (url: URL) => object = () => report, groupOnly = false) {
 	location.url = new URL('http://localhost/server/fixture');
 	vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-		if (url === '/api/auth/status') return Response.json({});
+		if (url === '/api/auth/status') return Response.json({ user: { role: 'admin' } });
+		if (url === '/api/groups') return Response.json([team]);
 		if (url === '/api/servers/fixture' || url === '/api/servers/other') {
 			const id = url.endsWith('/other') ? 'other' : 'fixture';
 			return Response.json({
 				id, name: id === 'other' ? 'Other Server' : 'Fixture', slug: id, state: 'running', enabled: true,
 				runner: 'remote', command: 'https://fixture.invalid/mcp', args: [], env: {},
-				auth: 'token', tools: [], tools_count: 0, urls: { mcp: endpoint }, transports: {}
+				auth: 'token', tools: [], tools_count: 0, urls: { mcp: groupOnly ? null : endpoint }, transports: {}
 			});
 		}
-		if (url === '/api/servers/fixture/diagnostics' && init?.method === 'POST') {
-			return Response.json(getReport());
+		const requested = new URL(url, window.location.origin);
+		if (requested.pathname === '/api/servers/fixture/diagnostics' && init?.method === 'POST') {
+			return Response.json(getReport(requested));
 		}
 		return new Response('', { status: 503 });
 	}));
@@ -171,4 +175,51 @@ it('clears the result and actions when leaving and returning to Server detail', 
 	location.url = new URL('http://localhost/server/fixture');
 	await findButton(target, 'Check connection');
 	expect(target.textContent).not.toMatch(/fixture-run|Download report|Copy client check/);
+});
+
+async function checkTeam(revision: string, groupOnly = true) {
+	const target = showDetail(url => ({
+		...report,
+		route: url.searchParams.get('group') === 'team' ? '/g/team/mcp' : route,
+		protocol_revision: url.searchParams.get('protocol_revision')
+	}), groupOnly);
+	async function select(label: string, value: string) {
+		const field = await vi.waitFor(() => {
+			const select = target.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+			expect(select).toBeTruthy();
+			return select!;
+		});
+		field.value = value;
+		field.dispatchEvent(new Event('change', { bubbles: true }));
+	}
+	await select('Connection route', 'team');
+	await select('MCP revision', revision);
+	await clickButton(target, 'Check connection');
+	await vi.waitFor(() => expect(target.textContent).toContain('/g/team/mcp'));
+	return target;
+}
+
+it.each(['2026-07-28', '2025-11-25'])('exports selected group evidence for MCP %s', async revision => {
+	const downloadedText = captureDownload();
+	const target = await checkTeam(revision);
+	await clickButton(target, 'Download report');
+	expect(JSON.parse(await downloadedText())).toMatchObject({
+		route: '/g/team/mcp', protocol_revision: revision,
+		route_credential: 'anonymous', client_credential: 'untested'
+	});
+});
+
+it.each([
+	{ revision: '2026-07-28', groupOnly: false },
+	{ revision: '2025-11-25', groupOnly: true }
+])('copies the advertised group URL after the $revision check', async ({ revision, groupOnly }) => {
+	const writeText = vi.fn<(command: string) => Promise<void>>().mockResolvedValue(undefined);
+	vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+	setToken('fixture-control-token-not-for-clients');
+	const target = await checkTeam(revision, groupOnly);
+	await clickButton(target, 'Copy client check');
+	const command = writeText.mock.lastCall?.[0];
+	expect(command).toContain("endpoint='https://groups.example/edge/g/team/mcp'");
+	expect(command).toContain("Mcp-Protocol-Version: 2026-07-28");
+	expect(command).not.toMatch(/fixture-control-token|authorization|cookie|mcp-session-id/i);
 });
