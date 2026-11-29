@@ -6,7 +6,7 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
-from app.plugins import publication
+from app.plugins import publication, workflow
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -20,9 +20,14 @@ Database = Annotated[Session, Depends(get_session)]
 
 @router.get("")
 def blueprints(session: Database, publishable: bool = False):
+    approved = approved_packages(session)
     return [
-        {"id": key, "inputSchema": b.inputSchema}
-        for key, (package, b) in catalog(session).items()
+        {
+            "id": key,
+            "inputSchema": b.inputSchema,
+            **workflow.editor_metadata(b, package, approved),
+        }
+        for key, (package, b) in catalog(session, approved).items()
         if not publishable or "server.publish" in package.package.requests
     ]
 
@@ -32,6 +37,21 @@ class EditTarget(WireModel):
     revision: str
     upgrade: bool = False
     restore: str | None = None
+
+
+def review_workflow(graph, installed, approved):
+    reviewed = {}
+    if graph is not None:
+        steps = workflow.resolve_steps(graph, installed, approved)
+        reviewed["workflow"] = [
+            {
+                **node.model_dump(),
+                "input": steps[node.step][1].input,
+                "output": steps[node.step][1].output,
+            }
+            for node in workflow.ordered_nodes(graph)
+        ]
+    return reviewed
 
 
 class PreviewRequest(WireModel):
@@ -92,6 +112,10 @@ async def preview(
                 raise HTTPException(422, "Restore uses the saved definition")
             publication.require_restore_grants(old, installed, approved)
             publication.require_target(session, principal, old.target)
+            graph = publication.Publication.model_validate(
+                old.plan["publication"]
+            ).workflow
+            reviewed = review_workflow(graph, installed, approved)
             edit["approval"] = pins
             plan = publication.save_preview(
                 session,
@@ -103,7 +127,7 @@ async def preview(
                 old.target,
                 old.authoring,
             )
-            return {**plan, "input": old.authoring["input"]}
+            return {**plan, **reviewed, "input": old.authoring["input"]}
         saved = session.get(publication.PublishedRevision, server.command)
         if saved is None or (not body.edit.upgrade and saved.pins != pins):
             raise HTTPException(
@@ -156,7 +180,8 @@ async def preview(
         return plan.model_dump(exclude_none=True)
     if "server.publish" not in installed.package.requests:
         raise HTTPException(403, "Publication grant required")
-    return publication.save_preview(
+    reviewed = review_workflow(plan.publication.workflow, installed, approved)
+    receipt = publication.save_preview(
         session,
         principal,
         key,
@@ -166,7 +191,9 @@ async def preview(
         target,
         {
             "version": installed.package.version,
+            **({"editor": "workflow"} if blueprint.editor == "workflow" else {}),
             "input": body.input,
             "inputSchema": blueprint.inputSchema.model_dump(),
         },
     )
+    return {**receipt, **reviewed}

@@ -8,6 +8,7 @@ from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.workflow import Graph, editor_metadata
 from app.registry import service
 from app.util import new_id
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -31,6 +32,7 @@ Content = Annotated[str, Limit(min_length=1, max_length=131072)]
 
 
 class Publication(WireModel):
+    workflow: Graph | None = None
     pages: dict[ResourceUri, Content] = Limit(max_length=128)
     messages: dict[ComponentName, Content] = Limit(max_length=128)
 
@@ -137,6 +139,13 @@ def require_target(session, principal, target):
 
 
 def require_restore_grants(revision, installed, approved):
+    # Executable steps are dispatched only against the exact approved package graph.
+    if revision.plan["publication"].get(
+        "workflow"
+    ) is not None and revision.pins != package_pins(installed, approved):
+        raise HTTPException(
+            409, "Restore requires the workflow's pinned packages to be approved"
+        )
     if installed.id not in revision.pins or any(
         key not in approved
         or not set(pin["grants"]) <= set(approved[key].package.requests)
@@ -248,9 +257,15 @@ def definition(
         raise HTTPException(404, "Definition unavailable")
     approved = approved_packages(session)
     candidate = catalog(session, approved).get(key)
+    metadata = (
+        {"workflowSteps": []} if revision.authoring.get("editor") == "workflow" else {}
+    )
     upgrade = None
     if candidate:
         installed, blueprint = candidate
+        candidate_metadata = editor_metadata(blueprint, installed, approved)
+        if metadata:
+            metadata.update(candidate_metadata)
         if (
             "server.publish" in installed.package.requests
             and package_pins(installed, approved) != revision.pins
@@ -259,9 +274,11 @@ def definition(
                 "id": key,
                 "version": installed.package.version,
                 "inputSchema": blueprint.inputSchema,
+                **candidate_metadata,
             }
     return {
         **revision.authoring,
+        **metadata,
         "id": key,
         "revision": edit_revision(session, server),
         "binding_revision": revision.id,

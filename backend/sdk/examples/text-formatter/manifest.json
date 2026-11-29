@@ -1,0 +1,5 @@
+{
+  "manifestVersion": 1, "hostApi": "^1.0.0", "version": "1.0.0",
+  "id": "org.words", "name": "formatters", "requires": {}, "requests": [],
+  "contributes": [{"point": "workflow.step@1", "id": "format", "input": "string", "output": "string"}]
+}
