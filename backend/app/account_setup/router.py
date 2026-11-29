@@ -248,7 +248,10 @@ def set_desired(session, server_id, principal, enabled, expected):
         server = recheck(session, server_id, principal, expected)
         if server.enabled == enabled:
             return False
-        service.set_enabled(session, server_id, enabled)
+        try:
+            service.set_enabled(session, server_id, enabled)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         return True
 
 

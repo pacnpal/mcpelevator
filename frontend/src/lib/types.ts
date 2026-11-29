@@ -228,6 +228,8 @@ export interface OAuthStatus {
 
 // Superset of ServerSummary returned by GET /api/servers/{id}.
 export interface ServerDetail extends ServerSummary {
+	execution?: 'detached' | 'plugin-backed' | null;
+	missing_bindings?: string[];
 	command: string;
 	args: string[];
 	/** Docker runner only: extra `docker run` options placed before the image

@@ -8,6 +8,7 @@ from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins import detached
 from app.plugins.workflow import Graph, editor_metadata
 from app.registry import service
 from app.util import new_id
@@ -89,7 +90,8 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     session.add(revision)
     session.commit()
     return {
-        **plan.model_dump(exclude={"publication"}),
+        **plan.model_dump(exclude={"publication"}, exclude_none=True),
+        "execution": "detached" if plan.detached is not None else "plugin-backed",
         "preview_id": revision.id,
         "expires_at": revision.expires,
     }
@@ -165,6 +167,14 @@ def commit(
             server.config_hash = service.compute_hash(server)
             session.add(revision)
             repo.save_server(session, server)
+        elif revision.server_id is None and revision.plan.get("detached") is not None:
+            launch = detached.Launch.model_validate(revision.plan["detached"])
+            server = detached.prepare(
+                session, principal, launch, name=revision.title, source=f"blueprint:{revision.blueprint}"
+            )
+            revision.server_id = server.id
+            session.add(revision)
+            repo.create_server(session, server)
         elif revision.server_id is None:
             server = service.published_server(
                 session,
@@ -184,6 +194,33 @@ def commit(
         return {"id": server.id, "slug": server.slug, "revision": revision.id}
 
 
+def server_revision(session, server):
+    if server.runner != "publication":
+        return None
+    revision = session.get(PublishedRevision, server.command)
+    if revision is None or revision.server_id != server.id:
+        return None
+    return revision
+
+
+def missing_dependencies(revision, approved):
+    return sorted(
+        package_id for package_id, pin in revision.pins.items()
+        if package_id not in approved or approved[package_id].pin != pin
+    )
+
+
+def require_dependencies(session, server):
+    if server.runner != "publication":
+        return
+    revision = server_revision(session, server)
+    if revision is None:
+        raise HTTPException(409, "Published runtime revision is unavailable")
+    missing = missing_dependencies(revision, approved_packages(session))
+    if missing:
+        raise HTTPException(409, "Missing pinned dependencies: " + ", ".join(missing))
+
+
 @router.get("/{namespace}/{name}/servers/{server_id}")
 def definition(
     namespace: str,
@@ -196,20 +233,22 @@ def definition(
         principal, repo.get_server(session, server_id)
     )
     key = f"{namespace}/{name}"
-    revision = (
-        session.get(PublishedRevision, server.command)
-        if server.runner == "publication"
-        else None
-    )
-    if revision is None or revision.server_id != server.id or revision.blueprint != key:
+    revision = server_revision(session, server)
+    if revision is None or revision.blueprint != key:
         raise HTTPException(404, "Definition unavailable")
     metadata = {}
+    approved = approved_packages(session)
     if revision.authoring.get("editor") == "workflow":
-        approved = approved_packages(session)
         selected = catalog(session, approved).get(key)
         metadata = (
             editor_metadata(selected[1], selected[0], approved)
             if selected
             else {"workflowSteps": []}
         )
-    return {**revision.authoring, **metadata, "id": key, "revision": revision.id}
+    return {
+        **revision.authoring,
+        **metadata,
+        "id": key,
+        "revision": revision.id,
+        "missing_dependencies": missing_dependencies(revision, approved),
+    }
