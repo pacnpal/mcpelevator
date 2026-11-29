@@ -2303,11 +2303,15 @@ def build_proxy(spec: dict) -> FastMCP:
     )
     # Only the built-in server carries instructions (app.runners.builtin).
     extra = {"instructions": spec["instructions"]} if spec.get("instructions") else {}
-    # One upstream owns this bridge. An actual discovery failure must propagate to
-    # readiness and the Library instead of looking like a successful empty catalog.
+    from app.bridge.tasks import TaskRelay, request_state_security
+
+    # A discovery failure from this single upstream must propagate to the Library.
     proxy = create_proxy(
-        client, name=spec.get("name") or "mcpelevator-proxy", provider_error_strategy="raise", **extra
+        client, name=spec.get("name") or "mcpelevator-proxy",
+        provider_error_strategy="raise", request_state_security=request_state_security(), **extra,
     )
+    if isinstance(transport, StreamableHttpTransport) and not spec.get("forward_authorization"):
+        proxy.add_extension(TaskRelay(_CURRENT_TURN.get))
     # Apply the operator's per-tool policy (hidden tools, renames, descriptions) to every
     # surface (MCP list/call, REST, group hub) — they all resolve tools through this
     # proxy. See _tool_transform.

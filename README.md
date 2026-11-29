@@ -428,6 +428,15 @@ request, unless the member it reached is no longer in the group. Clients on the 
 handshake protocol get the requests pushed to them, through a group too: groups keep a
 session per client for this, and a member starting, stopping or idling doesn't end it.
 
+A remote Streamable HTTP Server can also publish a background job through the MCP
+Tasks extension (`io.modelcontextprotocol/tasks`, protocol `2026-07-28`). A client
+that negotiates Tasks can reconnect on the same direct or group endpoint with its
+original credential to poll, answer a question, or cancel. The publisher sets the
+job lifetime. Restarting the bridge or rebuilding the group can invalidate the
+gateway handle, in which case a lookup reports the job unavailable. Clients using
+ordinary tools can supply the inputs explicitly and use the publisher's status tool
+when it provides one. Keep the returned job reference for subsequent reads.
+
 When a group's members change, its clients are told the tool, resource and prompt
 lists changed: a handshake-era client on its session's stream, and a `2026-07-28`
 client on its `subscriptions/listen` stream if it opened one.

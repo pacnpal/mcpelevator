@@ -46,7 +46,6 @@ from typing import Callable, Optional
 
 from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware
-from mcp.server.request_state import RequestStateSecurity
 from mcp.server.subscriptions import (
     InMemorySubscriptionBus,
     ListenHandler,
@@ -66,12 +65,14 @@ from starlette.types import ASGIApp
 # the group bundle) to list filesystem roots, and clients without roots support
 # must get [] instead of a noisy -32603 (see app.bridge.host._forward_roots).
 from app.bridge.host import (
+    _CURRENT_TURN,
     _forward_roots,
     _is_modern,
     _ModernTurns,
     _TurnAwareProxyClient,
     represents,
 )
+from app.bridge.tasks import TaskRelay, request_state_security
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.groups import registry
@@ -267,7 +268,7 @@ class GroupHub:
         # them. Every bundle seals its request_state under ONE key (each still binds its
         # own group's name as the audience), so the retry is still recognized and told
         # its request has ended, instead of failing as a forged token.
-        self._request_state = RequestStateSecurity.ephemeral()
+        self._request_state = request_state_security()
         self._parked: dict[str, dict] = {}
         self._supervisor = None  # set by sync(); holds a parked turn's members awake
 
@@ -510,6 +511,7 @@ class GroupHub:
 
     async def _build(self, name: str, parked: dict) -> _Instance:
         bundle = FastMCP(f"mcpelevator-{name}", request_state_security=self._request_state)
+        bundle.add_extension(TaskRelay(_CURRENT_TURN.get))
         sessions = _Sessions()
         bundle.add_middleware(sessions)
         bundle.add_middleware(
