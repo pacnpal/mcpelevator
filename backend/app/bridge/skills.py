@@ -79,12 +79,12 @@ def negotiated_settings(client):
 
 
 class SkillDiscovery(Middleware):
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client_factory):
+        self.client_factory = client_factory
 
     async def on_discover(self, context, call_next):
         result = await call_next(context)
-        async with self.client.new() as client:
+        async with self.client_factory() as client:
             settings = negotiated_settings(client)
         extensions = dict(result.capabilities.extensions or {})
         if settings is None:
@@ -103,12 +103,12 @@ class SkillDiscovery(Middleware):
             raise
         except NotFoundError:
             # Skills may publish files by URI without listing or templating them.
-            async with self.client.new() as client:
+            async with self.client_factory() as client:
                 if negotiated_settings(client) is None:
                     raise
             uri = str(context.message.uri)
             resource = ProxyResource.from_mcp_resource(
-                self.client.new, Resource(uri=uri, name=uri)
+                self.client_factory, Resource(uri=uri, name=uri)
             )
             return await resource.read()
 
@@ -120,8 +120,8 @@ class DirectoryParams(PaginatedRequestParams):
 class DirectSkills(ServerExtension):
     identifier = SKILLS
 
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client_factory):
+        self.client_factory = client_factory
 
     def methods(self):
         return [
@@ -134,7 +134,7 @@ class DirectSkills(ServerExtension):
 
     @asynccontextmanager
     async def upstream(self):
-        async with self.client.new() as client:
+        async with self.client_factory() as client:
             if negotiated_settings(client) is None:
                 raise MCPError(code=METHOD_NOT_FOUND, message="Skills unavailable")
             yield client
