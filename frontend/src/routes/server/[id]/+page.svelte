@@ -24,6 +24,7 @@
 	import { HIDDEN_ENV } from '#lib/types.js';
 	import type { ServerDetail, ServerTool, ServerUsage, ToolOverride } from '#lib/types.js';
 	import { effectiveWindowDays, toolBadge } from '#lib/usage.js';
+	import ConnectionCheck from '#lib/components/ConnectionCheck.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
 	import { endpointReach } from '#lib/endpoint.js';
@@ -31,6 +32,7 @@
 	import RestartButton from '#lib/components/RestartButton.svelte';
 	import RunnerBadge from '#lib/components/RunnerBadge.svelte';
 	import ServerActionButton from '#lib/components/ServerActionButton.svelte';
+	import ServerLibrary from '#lib/components/ServerLibrary.svelte';
 	import StatePill from '#lib/components/StatePill.svelte';
 	import ToolLabelModal from '#lib/components/ToolLabelModal.svelte';
 	import ToolRunner from '#lib/components/ToolRunner.svelte';
@@ -1491,6 +1493,10 @@
 			/>
 		{/if}
 
+		{#key server.id}
+			<ConnectionCheck serverId={server.id} />
+		{/key}
+
 		<!-- Configuration -->
 		<div
 			class="flex flex-col gap-4 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5"
@@ -1576,6 +1582,10 @@
 				</span>
 			</div>
 		</div>
+
+		{#key server.id}
+			<ServerLibrary serverId={server.id} running={server.state === 'running'} url={page.url} />
+		{/key}
 
 		<!-- Runtime tool data can belong to the previous process while startup is active. -->
 		{#if !activeStartup}

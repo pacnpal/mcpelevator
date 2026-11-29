@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { installOptions, INSTALL_GROUP_ORDER, type InstallOption } from '#lib/install.js';
+	import RecipeMenu from './RecipeMenu.svelte';
 	import type { ServerSummary } from '#lib/types.js';
 
 	let {
@@ -240,6 +241,7 @@
 					{@render item(opt)}
 				{/each}
 			{/each}
+			{#if server.urls.mcp}<RecipeMenu target={server.id} {item} />{/if}
 		</div>
 	{/if}
 </div>

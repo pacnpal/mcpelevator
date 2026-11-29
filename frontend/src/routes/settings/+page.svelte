@@ -40,6 +40,7 @@
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
 	import LinkedIdentity from '#lib/components/LinkedIdentity.svelte';
+	import Plugins from '#lib/components/Plugins.svelte';
 	import UserActivation from '#lib/components/UserActivation.svelte';
 	import UserAccessButtons, { managedFields } from '#lib/components/UserAccessButtons.svelte';
 	import { fromLines, toLines } from '#lib/lines.js';
@@ -2927,6 +2928,7 @@
 							</fieldset>
 						</div>
 					</div>
+					<Plugins />
 				{:else if activeTab === 'help'}
 					<div class="flex flex-col gap-1">
 						<h2 class="text-lg font-semibold tracking-tight text-[var(--color-ink)]">Help</h2>

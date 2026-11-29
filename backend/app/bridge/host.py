@@ -1135,6 +1135,26 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
     handshake fails within its own deadline instead of after every attempt ahead of it.
     """
 
+    def _advertises(self, primitive: str) -> bool:
+        # Some upstreams reject discovery requests for capabilities they did not
+        # advertise. Keep the proxy's empty catalog without making such a request.
+        capabilities = self.server_capabilities
+        return capabilities is None or getattr(capabilities, primitive) is not None
+
+    async def list_tools(self, *args, **kwargs):
+        return await super().list_tools(*args, **kwargs) if self._advertises("tools") else []
+
+    async def list_resources(self, *args, **kwargs):
+        return await super().list_resources(*args, **kwargs) if self._advertises("resources") else []
+
+    async def list_resource_templates(self, *args, **kwargs):
+        if not self._advertises("resources"):
+            return []
+        return await super().list_resource_templates(*args, **kwargs)
+
+    async def list_prompts(self, *args, **kwargs):
+        return await super().list_prompts(*args, **kwargs) if self._advertises("prompts") else []
+
     async def _negotiate(self, timeout=None) -> None:
         if self.session.protocol_version is not None:
             return await super()._negotiate(timeout)
@@ -2283,7 +2303,11 @@ def build_proxy(spec: dict) -> FastMCP:
     )
     # Only the built-in server carries instructions (app.runners.builtin).
     extra = {"instructions": spec["instructions"]} if spec.get("instructions") else {}
-    proxy = create_proxy(client, name=spec.get("name") or "mcpelevator-proxy", **extra)
+    # One upstream owns this bridge. An actual discovery failure must propagate to
+    # readiness and the Library instead of looking like a successful empty catalog.
+    proxy = create_proxy(
+        client, name=spec.get("name") or "mcpelevator-proxy", provider_error_strategy="raise", **extra
+    )
     # Apply the operator's per-tool policy (hidden tools, renames, descriptions) to every
     # surface (MCP list/call, REST, group hub) — they all resolve tools through this
     # proxy. See _tool_transform.

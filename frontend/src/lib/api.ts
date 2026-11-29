@@ -156,7 +156,7 @@ async function apiFetch(path: string, init?: RequestInit, withToken = true): Pro
 	return res;
 }
 
-async function request<T>(path: string, init?: RequestInit, withToken = true): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit, withToken = true): Promise<T> {
 	const res = await apiFetch(path, init, withToken);
 	// 204 / empty bodies: return undefined cast to T.
 	if (res.status === 204) return undefined as T;

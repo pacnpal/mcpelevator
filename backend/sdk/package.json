@@ -1,0 +1,7 @@
+{
+  "name": "@mcpelevator/recipe",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "mcpe-recipe": "./cli.mjs" },
+  "files": ["cli.mjs", "mcpe_recipe/contract.json"]
+}
