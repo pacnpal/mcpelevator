@@ -108,3 +108,15 @@ export interface SetupProvider {
   vault_env?: string;
   login_method: 'browser' | 'device-code';
 }
+
+/** A skill contribution in an operator-mounted manifest. pack-skills supplies instructions. */
+export interface SkillPackContribution {
+  point: 'skill.pack@1';
+  id: string;
+  target: string;
+  description: string;
+  instructions?: string;
+  prompt?: string;
+  tools?: string[];
+  files?: Record<string, string>;
+}

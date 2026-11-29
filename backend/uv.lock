@@ -888,7 +888,7 @@ dev = [
 requires-dist = [
     { name = "cryptography", specifier = ">=42" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "fastmcp", specifier = ">=4.1.4,<5" },
+    { name = "fastmcp", specifier = ">=4.2.4,<5" },
     { name = "fastmcp-tasks", marker = "extra == 'dev'", specifier = ">=4.2.4,<5" },
     { name = "graphql-core", specifier = ">=3.2,<4" },
     { name = "httpx", specifier = ">=0.27" },

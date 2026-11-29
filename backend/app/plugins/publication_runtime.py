@@ -1,5 +1,6 @@
 """Serve one pinned document collection over stdio. Only the host supplies argv."""
 
+import hashlib
 import json
 import sqlite3
 import sys
@@ -15,8 +16,74 @@ def constant(text):
     return read
 
 
-def serve(database, server_id, revision, plugins=None):
-    with sqlite3.connect(Path(database).as_uri() + "?mode=ro", uri=True) as db:
+def approved_pin(db, mount, key, pin):
+    row = db.execute(
+        "SELECT value FROM setting WHERE key = ?", ("plugin.recipe:" + key,)
+    ).fetchone()
+    current = json.loads(row[0]) if row else None
+    if not current or not set(pin["grants"]) <= set(current["grants"]):
+        return False
+    path = mount / (key + ".json")
+    try:
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            data = stream.read(131_073)
+        return (
+            len(data) <= 131_072
+            and hashlib.sha256(data).hexdigest() == current["digest"]
+        )
+    except OSError:
+        return False
+
+
+def tool_bindings(names, disabled, overrides):
+    return {
+        name: None
+        if name in disabled
+        else (overrides.get(name) or {}).get("name") or name
+        for name in names
+    }
+
+
+def reviewed_provider(database, mount, server_id, skills):
+    from fastmcp.skills import Skill
+    from fastmcp.skills.provider import SkillCatalogProvider
+
+    catalog = {s["name"]: Skill.from_files(s["files"]) for s in skills}
+    pins = {key: pin for s in skills for key, pin in s["pins"].items()}
+
+    class ReviewedSkills(SkillCatalogProvider):
+        async def load_skills(self):
+            with sqlite3.connect(database, uri=True) as db:
+                db.execute("BEGIN")
+                row = db.execute(
+                    "SELECT disabled_tools, tool_overrides FROM server WHERE id = ?",
+                    (server_id,),
+                ).fetchone()
+                if not row:
+                    return {}
+                disabled, overrides = (json.loads(value or "null") for value in row)
+                allowed = {
+                    key
+                    for key, pin in pins.items()
+                    if approved_pin(db, mount, key, pin)
+                }
+            return {
+                s["name"]: catalog[s["name"]]
+                for s in skills
+                if allowed.issuperset(s["pins"])
+                and tool_bindings(s["bindings"], disabled or [], overrides or {})
+                == s["bindings"]
+            }
+
+    return ReviewedSkills()
+
+
+def serve(database, server_id, revision, plugin_dir=None):
+    mount = Path(plugin_dir) if plugin_dir else Path(database).parent / "plugins"
+    database_uri = Path(database).as_uri() + "?mode=ro"
+    with sqlite3.connect(database_uri, uri=True) as db:
         row = db.execute(
             "SELECT plan, blueprint, pins FROM publishedrevision WHERE server_id = ? AND id = ?",
             (server_id, revision),
@@ -25,6 +92,8 @@ def serve(database, server_id, revision, plugins=None):
         raise ValueError("Published revision unavailable")
     plan = json.loads(row[0])
     mcp = FastMCP(plan["title"])
+    if skills := plan.get("skills"):
+        mcp.add_provider(reviewed_provider(database_uri, mount, server_id, skills))
     pages = plan["publication"]["pages"]
 
     def search(query: str) -> list[str]:
@@ -44,7 +113,7 @@ def serve(database, server_id, revision, plugins=None):
 
         tool = workflow_tool(
             database,
-            Path(plugins),
+            mount,
             row[1],
             json.loads(row[2]),
             plan["publication"]["workflow"],

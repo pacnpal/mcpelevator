@@ -93,6 +93,17 @@ class Blueprint(WireModel):
     inputSchema: InputSchema
 
 
+class SkillPack(WireModel):
+    point: Literal["skill.pack@1"]
+    id: Name
+    target: str = Field(max_length=161)
+    description: str = Field(min_length=1, max_length=1024)
+    instructions: str = Field(min_length=1, max_length=32_768)
+    files: dict[str, str] = Field(default_factory=dict, max_length=128)
+    prompt: str | None = None
+    tools: list[str] = Field(default_factory=list, max_length=16)
+
+
 class WorkflowStep(WireModel):
     id: Name
     point: Literal["workflow.step@1"]
@@ -119,8 +130,18 @@ class Package(WireModel):
         | InvokeGrant
     ] = Field(max_length=32)
     requires: dict[str, Version] = Field(max_length=16)
-    worker: Worker
-    contributes: list[Blueprint | WorkflowStep] = Field(min_length=1, max_length=32)
+    worker: Worker | None = None
+    contributes: list[Blueprint | WorkflowStep | SkillPack] = Field(
+        min_length=1, max_length=32
+    )
+
+    @model_validator(mode="after")
+    def requires_executable_worker(self):
+        if self.worker is None and any(
+            not isinstance(b, SkillPack) for b in self.contributes
+        ):
+            raise ValueError("Blueprints and workflow steps require a worker")
+        return self
 
 
 @dataclass(frozen=True)
@@ -133,8 +154,20 @@ class Installed:
         return f"{self.package.id}/{self.package.name}"
 
     @property
+    def blueprint_ids(self):
+        return [
+            f"{self.package.id}/{b.id}"
+            for b in self.package.contributes
+            if isinstance(b, Blueprint)
+        ]
+
+    @property
     def contribution_ids(self):
-        return [f"{self.package.id}/{b.id}" for b in self.package.contributes]
+        return [
+            f"{self.package.id}/{entry.id}"
+            for entry in self.package.contributes
+            if not isinstance(entry, SkillPack)
+        ]
 
     @property
     def pin(self):
@@ -186,13 +219,36 @@ def collisions(entries):
 def validate_activation(candidate, installed, session):
     approved = {item.id: item for item in installed if item.review(session)["enabled"]}
     approved[candidate.id] = candidate
+    peer_targets = {
+        key
+        for peer in approved.values()
+        if peer.id == candidate.id or peer.id in candidate.package.requires
+        for key in peer.blueprint_ids
+    }
+    for entry in candidate.package.contributes:
+        if not isinstance(entry, SkillPack):
+            continue
+        if "server.publish" not in candidate.package.requests:
+            raise HTTPException(409, "Skill pack requires server.publish")
+        if entry.target not in peer_targets:
+            raise HTTPException(409, "Skill target requires an explicit blueprint peer")
+    skill_names = set()
+    for item in approved.values():
+        for entry in item.package.contributes:
+            if isinstance(entry, SkillPack):
+                identity = (entry.target, entry.id)
+                if identity in skill_names:
+                    raise HTTPException(
+                        409, f"Duplicate skill for {entry.target}: {entry.id}"
+                    )
+                skill_names.add(identity)
     ambiguous = collisions(approved.values())
     for dep in dependencies(candidate, {item.id: item for item in installed}).values():
         if dep.id not in approved:
             raise HTTPException(409, f"Unapproved dependency: {dep.id}")
         for contribution in dep.package.contributes:
             key = f"{dep.package.id}/{contribution.id}"
-            if key in ambiguous:
+            if not isinstance(contribution, SkillPack) and key in ambiguous:
                 kind = (
                     "workflow step"
                     if isinstance(contribution, WorkflowStep)

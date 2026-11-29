@@ -188,7 +188,7 @@ def test_owner_edit_rejects_stale_revision_and_hides_other_server(
     )
 
 
-async def inspect_runbook(route, headers):
+async def inspect_runbook(route, headers, guide_digest=None):
     import httpx2
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
@@ -208,6 +208,13 @@ async def inspect_runbook(route, headers):
         result = await client.call_tool("search_runbooks", {"query": "pager"})
         page = await client.read_resource("runbook://guides/on-call")
         handoff = await client.get_prompt("handoff")
+        guide = await client.read_resource("skill://handoff/SKILL.md")
+        guide_text = guide.contents[0].text
+        assert handoff.messages[0].content.text in guide_text
+        if guide_digest is not None:
+            import hashlib
+
+            assert "sha256:" + hashlib.sha256(guide_text.encode()).hexdigest() == guide_digest
         return result, page.contents[0].text, handoff.messages[0].content.text
 
 
@@ -241,8 +248,13 @@ def test_stock_client_reads_each_owners_live_runbook(gateway, approved, owners):
                     "last_error"
                 ]
                 time.sleep(0.15)
+            catalog = gateway.get(path + "/library/skills", headers=owner)
+            catalog.raise_for_status()
+            entry, = catalog.json()["skills"]
+            assert entry["uri"] == "skill://handoff/SKILL.md"
+            file, = entry["resources"]
             result, page, handoff = gateway.portal.call(
-                inspect_runbook, route, credential
+                inspect_runbook, route, credential, file["digest"]
             )
             assert (
                 not result.is_error
@@ -282,6 +294,7 @@ def test_control_mcp_owner_previews_and_creates_from_same_receipt(
 def test_add_server_catalog_omits_preview_only_packages(gateway, approved):
 
     manifest = json.loads(approved.read_text())
+    manifest["contributes"] = [c for c in manifest["contributes"] if c["point"] == "server.blueprint@1"]
     manifest["id"] = "org.preview"
     manifest["requests"] = []
     path = approved.parents[1] / "org.preview" / approved.name

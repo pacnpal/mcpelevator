@@ -8,6 +8,7 @@ from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
 from app.plugins import changes, detached, publication, workflow
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.publication_skills import skill_snapshot
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -84,6 +85,7 @@ async def preview(
     installed, blueprint = selected
     blueprint.inputSchema.check(body.input)
     edit = None
+    server = None
     if body.edit is not None:
         server = publication.editable_server(
             session, principal, key, body.edit.server_id, body.edit.revision
@@ -144,7 +146,14 @@ async def preview(
         plan.title = server.name
         plan.detached = detached.definition(server).launch
         return publication.save_preview(
-            session, principal, key, package_pins(installed, approved), plan, None, target, {}
+            session,
+            principal,
+            key,
+            package_pins(installed, approved),
+            plan.model_dump(exclude_none=True),
+            None,
+            target,
+            {},
         )
     if plan.publication is None:
         return plan.model_dump(exclude_none=True)
@@ -163,12 +172,15 @@ async def preview(
             for node in workflow.ordered_nodes(graph)
         ]
     pins = package_pins(installed, approved)
+    skills = skill_snapshot(key, approved, plan, server)
+    for skill in skills:
+        pins.update(skill["pins"])
     receipt = publication.save_preview(
         session,
         principal,
         key,
         pins,
-        plan,
+        {**plan.model_dump(), "skills": skills},
         edit,
         target,
         {
