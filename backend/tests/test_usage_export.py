@@ -68,6 +68,61 @@ def test_changing_destination_does_not_reuse_old_bearer_token():
         assert status.json()["has_bearer"] is False
 
 
+def test_concurrent_destination_change_cannot_move_credential_to_old_url(monkeypatch):
+    observed = []
+    original_get = repo.setting_get
+    injected = False
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}'
+
+    async def receive(request):
+        if request.url.host == "bridge":
+            return httpx.Response(200, headers={"content-type": "application/json"}, stream=Body())
+        observed.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(204)
+
+    def interleaved_get(session, key, default=None):
+        nonlocal injected
+        value = original_get(session, key, default)
+        if key == "usage_export_url" and not injected:
+            injected = True
+            with Session(get_engine()) as concurrent:
+                repo.setting_set_many(concurrent, {
+                    "usage_export_url": "https://second.example/usage",
+                    "usage_export_token": sealed.seal("second-secret"),
+                })
+        return value
+
+    with TestClient(app, headers=LOOPBACK) as client:
+        server = create_server(client, name="atomic retained config", auth="none")
+        app.state.supervisor.endpoint = lambda slug: ("bridge", 80)
+        app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+        try:
+            assert client.put("/api/usage/export", json={
+                "url": "https://first.example/usage", "bearer_token": "first-secret",
+            }).status_code == 200
+            monkeypatch.setattr(repo, "setting_get", interleaved_get)
+            saved = client.put("/api/usage/export", json={
+                "url": "https://first.example/usage",
+            })
+            assert saved.status_code == 200
+            call = {
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "lookup", "arguments": {}},
+            }
+            assert client.post(f"/s/{server['slug']}/mcp", json=call).status_code == 200
+            assert client.get("/api/usage/outcomes", params={"server_id": server["id"]}).status_code == 200
+            deadline = time.monotonic() + 1
+            while not observed and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert observed and observed[0][0] == "https://first.example/usage"
+            assert observed[0][1] != "Bearer second-secret", observed
+        finally:
+            client.delete(f"/api/servers/{server['id']}")
+
+
 def test_export_never_pairs_old_destination_with_new_bearer(monkeypatch):
     observed = []
     url_read = threading.Event()
@@ -408,6 +463,50 @@ def test_failed_destination_counts_dropped_hourly_rows():
                 assert time.monotonic() < deadline, "failed export was not reflected in status"
                 time.sleep(0.01)
             assert client.get("/api/usage/export").json()["dropped"] == 1
+        finally:
+            client.delete(f"/api/servers/{server['id']}")
+
+
+def test_export_closes_receiver_ack_without_reading_body():
+    delivered = threading.Event()
+    body_read = threading.Event()
+    body_closed = threading.Event()
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            body_read.set()
+            yield b"acknowledgment body that export does not need"
+
+        async def aclose(self):
+            body_closed.set()
+
+    class BridgeBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}'
+
+    async def receive(request):
+        if request.url.host == "bridge":
+            return httpx.Response(200, headers={"content-type": "application/json"}, stream=BridgeBody())
+        delivered.set()
+        return httpx.Response(200, stream=Body())
+
+    with TestClient(app, headers=LOOPBACK) as client:
+        server = create_server(client, name="streamed export acknowledgment", auth="none")
+        app.state.supervisor.endpoint = lambda slug: ("bridge", 80)
+        app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+        try:
+            assert client.put("/api/usage/export", json={
+                "url": "https://observer.example/usage",
+            }).status_code == 200
+            call = {
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "lookup", "arguments": {}},
+            }
+            assert client.post(f"/s/{server['slug']}/mcp", json=call).status_code == 200
+            assert client.get("/api/usage/outcomes", params={"server_id": server["id"]}).status_code == 200
+            assert delivered.wait(1), "approved receiver did not receive the export"
+            assert body_closed.wait(1), "receiver acknowledgment stream was not closed"
+            assert not body_read.is_set(), "export buffered an unnecessary response body"
         finally:
             client.delete(f"/api/servers/{server['id']}")
 

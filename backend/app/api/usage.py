@@ -10,6 +10,7 @@ whole-instance number leaked through an aggregate.
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
@@ -22,6 +23,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy import select
 from sqlmodel import Session
 
 from app import sealed, usage
@@ -30,6 +32,7 @@ from app.auth import policy
 from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal, require_admin
 from app.db import get_engine, repo
+from app.db.models import Setting
 from app.outcomes import recent, store
 from app.usage import exporter
 
@@ -106,8 +109,16 @@ def put_usage_export(
         fresh = principal_mod.refresh(session, principal)
         if fresh is None or not fresh.is_admin:
             raise HTTPException(403, "admin role required")
-        old_url = repo.setting_get(session, "usage_export_url")
-        old_token = repo.setting_get(session, "usage_export_token")
+        existing = {
+            key: json.loads(value)
+            for key, value in session.exec(
+                select(Setting.key, Setting.value).where(
+                    Setting.key.in_(("usage_export_url", "usage_export_token"))
+                )
+            ).all()
+        }
+        old_url = existing.get("usage_export_url")
+        old_token = existing.get("usage_export_token")
         if "bearer_token" in payload.model_fields_set:
             bearer = payload.bearer_token.get_secret_value() if payload.bearer_token else ""
             token = sealed.seal(bearer) if bearer else None

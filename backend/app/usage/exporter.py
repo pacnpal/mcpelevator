@@ -176,9 +176,11 @@ async def run(app):
             amount = sum(sum(row["counts"].values()) for row in rows)
             headers = {"Authorization": f"Bearer {token}"} if token else {}
             async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
-                response = await app.state.http.post(url, json=payload, headers=headers)
-            if response.status_code >= 300:
-                _failed(amount)
+                async with app.state.http.stream(
+                    "POST", url, json=payload, headers=headers,
+                ) as response:
+                    if response.status_code >= 300:
+                        _failed(amount)
         except Exception:
             _failed(amount)
         finally:

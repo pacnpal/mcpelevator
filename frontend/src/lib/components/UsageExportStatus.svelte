@@ -15,11 +15,12 @@
 	let visible = $state(false);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
+	const refreshIntervalMs = 5000;
 
-	async function refresh() {
+	async function refresh(updateUrl = true) {
 		try {
 			status = await request<ExportStatus>('/usage/export');
-			url = status.url ?? '';
+			if (updateUrl) url = status.url ?? '';
 			visible = true;
 			error = null;
 		} catch (err) {
@@ -66,7 +67,11 @@
 		}
 	}
 
-	onMount(() => void refresh());
+	onMount(() => {
+		void refresh();
+		const timer = window.setInterval(() => void refresh(false), refreshIntervalMs);
+		return () => window.clearInterval(timer);
+	});
 </script>
 
 {#if visible}
