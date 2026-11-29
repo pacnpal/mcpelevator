@@ -19,6 +19,8 @@ from mcp_types import (
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
+from app.bridge.tasks import TASKS
+
 SKILLS = "io.modelcontextprotocol/skills"
 VERSIONS = frozenset(MODERN_PROTOCOL_VERSIONS)
 
@@ -26,8 +28,9 @@ VERSIONS = frozenset(MODERN_PROTOCOL_VERSIONS)
 class _SkillNegotiation:
     """Use the SDK's revision fallback and retry policy with a Skills-only modern leg."""
 
-    def __init__(self, session):
+    def __init__(self, session, remote_tools):
         self.session = session
+        self.remote_tools = remote_tools
         self.adopt = session.adopt
         self.initialize = session.initialize
         self.tried_handshake = False
@@ -35,8 +38,9 @@ class _SkillNegotiation:
     async def send_discover(self, version):
         result = await self.session.send_discover(version)
         capabilities = result.get("capabilities") or {}
-        if capabilities.get("resources") is not None and SKILLS in (
-            capabilities.get("extensions") or {}
+        extensions = capabilities.get("extensions") or {}
+        if capabilities.get("resources") is not None and SKILLS in extensions and not (
+            self.remote_tools and TASKS in extensions
         ):
             return result
         # The SDK falls back to initialize for a rejected probe. This preserves
@@ -46,13 +50,13 @@ class _SkillNegotiation:
             return result
         self.tried_handshake = True
         raise MCPError(
-            code=METHOD_NOT_FOUND, message="Prefer handshake for non-Skills Server"
+            code=METHOD_NOT_FOUND, message="Prefer handshake for this operation"
         )
 
 
-async def negotiate_direct(session):
+async def negotiate_direct(session, *, remote_tools=False):
     async with _conformant_discover_only(session):
-        await negotiate_auto(_SkillNegotiation(session))
+        await negotiate_auto(_SkillNegotiation(session, remote_tools))
 
 
 def negotiated_settings(client):

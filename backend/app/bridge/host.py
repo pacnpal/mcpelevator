@@ -1166,7 +1166,15 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
             with anyio.fail_after(timeout):
                 async with lock:
                     if self.mode == "auto" and self.session.protocol_version is None and not self.transport.legacy_only:
-                        await negotiate_direct(self.session)
+                        rc = fastmcp_request_ctx.get()
+                        # A remote peer can publish Skills alongside tools that need
+                        # a handshake for task metadata or server-initiated requests.
+                        remote_tools = (
+                            isinstance(self.transport, StreamableHttpTransport)
+                            and rc is not None
+                            and rc._srctx.method in ("tools/list", "tools/call")
+                        )
+                        await negotiate_direct(self.session, remote_tools=remote_tools)
                     await super()._negotiate(timeout)
         except TimeoutError as e:
             raise RuntimeError("Failed to initialize server session") from e
@@ -2311,11 +2319,15 @@ def build_proxy(spec: dict) -> FastMCP:
     )
     # Only the built-in server carries instructions (app.runners.builtin).
     extra = {"instructions": spec["instructions"]} if spec.get("instructions") else {}
-    # One upstream owns this bridge. An actual discovery failure must propagate to
-    # readiness and the Library instead of looking like a successful empty catalog.
+    from app.bridge.tasks import TaskRelay, request_state_security
+
+    # A discovery failure from this single upstream must propagate to the Library.
     proxy = create_proxy(
-        client, name=spec.get("name") or "mcpelevator-proxy", provider_error_strategy="raise", **extra
+        client, name=spec.get("name") or "mcpelevator-proxy",
+        provider_error_strategy="raise", request_state_security=request_state_security(), **extra,
     )
+    if isinstance(transport, StreamableHttpTransport) and not spec.get("forward_authorization"):
+        proxy.add_extension(TaskRelay(_CURRENT_TURN.get))
     proxy.add_extension(DirectSkills(client))
     proxy.add_middleware(SkillDiscovery(client))
     # Apply the operator's per-tool policy (hidden tools, renames, descriptions) to every
