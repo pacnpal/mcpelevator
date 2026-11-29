@@ -18,10 +18,31 @@ import yaml
 qualification = import_module("qualify-connection-diagnosis")
 LEGACY = "2025-11-25"
 MODERN = "2026-07-28"
+TOOL_RESULTS = ("tools-call-simple-text", "tools-call-error")
+DIRECT = ("direct",)
+SERVING = ("direct", "group")
+REMOTE = ("remote-bridge",)
 SELECTED = {
-    LEGACY: {"server": ["server-initialize", "tools-list"], "client": ["initialize", "tools_call"]},
-    MODERN: {"server": ["tools-list"], "client": ["tools_call"]},
+    LEGACY: {
+        "server": {"server-initialize": SERVING, "tools-list": SERVING, "ping": SERVING,
+                   **dict.fromkeys(TOOL_RESULTS, DIRECT)},
+        "client": {"initialize": REMOTE, "tools_call": REMOTE},
+    },
+    MODERN: {
+        "server": {"tools-list": SERVING, **dict.fromkeys(TOOL_RESULTS, DIRECT)},
+        "client": {"tools_call": REMOTE, "request-metadata": REMOTE},
+    },
 }
+
+
+def selected_runs():
+    return [
+        (version, role, scenario, target)
+        for version, roles in SELECTED.items()
+        for role, scenarios in roles.items()
+        for scenario, targets in scenarios.items()
+        for target in targets
+    ]
 
 
 def plan(referee):
@@ -37,7 +58,8 @@ def plan(referee):
             required = manifest[role]
             assert set(selected) <= set(required)
             revisions[version][role] = {
-                "selected": selected,
+                "selected": list(selected),
+                "targets": selected,
                 "required_unselected": [name for name in required if name not in selected],
             }
     return {"referee": pin, "revisions": revisions}
@@ -46,7 +68,7 @@ def plan(referee):
 async def exercise(url, version, scenario):
     async with qualification.mcp_connection(url, version) as client:
         names = [tool.name for tool in (await client.list_tools()).tools]
-        if scenario == "initialize":
+        if scenario in ("initialize", "request-metadata"):
             assert names == []
         else:
             assert "add_numbers" in names
@@ -80,8 +102,13 @@ def client_hop(upstream):
 
 
 def scenario_check(checks, scenario, target, version):
-    anchor = {"server-initialize": "server-initialize", "initialize": "mcp-client-initialization",
-              "tools_call": "tool-add-numbers", "tools-list": "tools-list"}[scenario]
+    if scenario == "request-metadata":
+        anchors = {"sep-2575-http-client-sends-version-header", "sep-2575-client-populates-meta",
+                   "sep-2575-http-version-header-matches-meta", "sep-2575-client-retry-supported-version"}
+        return anchors <= {c["id"] for c in checks if c["status"] == "SUCCESS"}
+    anchor = {"initialize": "mcp-client-initialization", "tools_call": "tool-add-numbers"}.get(
+        scenario, scenario,
+    )
     matching = [c for c in checks if c["id"] == anchor]
     if not matching or any(c["status"] != "SUCCESS" for c in matching):
         return False
@@ -94,10 +121,32 @@ def scenario_check(checks, scenario, target, version):
         return details.get("result") == 5 and any(
             c["id"] == "wire-schema-valid" and c["status"] == "SUCCESS" for c in checks
         )
+    if scenario in TOOL_RESULTS:
+        result = details.get("result", {})
+        content = result.get("content", [])
+        if not any(c["id"] == "wire-schema-valid" and c["status"] == "SUCCESS" for c in checks):
+            return False
+        if scenario == "tools-call-error":
+            return result.get("isError") is True and any(
+                "This tool intentionally returns an error for testing" in item.get("text", "")
+                for item in content if item.get("type") == "text"
+            )
+        return not result.get("isError") and content == [
+            {"type": "text", "text": "This is a simple text response for testing."},
+        ]
     return True
 
 
-def run(referee):
+def start_stdio(client, name, peer, **settings):
+    server = client.post("/api/servers", json={
+        "name": name, "runner": "command", "command": sys.executable,
+        "args": [str(peer)], "enabled": True, "auth_provider": "none", **settings,
+    }).raise_for_status().json()
+    qualification.wait_state(client, f"/api/servers/{server['id']}", "running")
+    return server
+
+
+def run(referee, runs):
     script = Path(__file__).resolve()
     executable = referee / "dist/index.js"
     if not executable.is_file():
@@ -107,35 +156,35 @@ def run(referee):
         base = str(client.base_url).rstrip("/")
         env = {**os.environ, "QUAL_GATEWAY": base, "QUAL_AUTH": client.headers["authorization"],
                "QUAL_PYTHON": sys.executable, "QUAL_DRIVER": str(script)}
-        server = client.post("/api/servers", json={
-            "name": "Official stdio", "runner": "command", "command": sys.executable,
-            "args": [str(qualification.STDIO)], "enabled": True, "auth_provider": "none",
-            "tool_overrides": {"ping": {"description": "Return the fixture's pong text."}},
-        }).raise_for_status().json()
-        qualification.wait_state(client, f"/api/servers/{server['id']}", "running")
-        client.put("/api/groups/official", json={"members": [server["id"]]}).raise_for_status()
-        targets = {
-            "server": {"direct": ["--url", base + "/s/official-stdio/mcp"],
-                       "group": ["--url", base + "/g/official/mcp"]},
-            "client": {"remote-bridge": ["--command", 'exec "$QUAL_PYTHON" "$QUAL_DRIVER" --client-hop']},
-        }
-        for version, roles in SELECTED.items():
-            for role, scenarios in roles.items():
-                for name in scenarios:
-                    for target, args in targets[role].items():
-                        with TemporaryDirectory(dir=work) as out:
-                            status = subprocess.run(
-                                ["node", executable, role, *args, "--scenario", name,
-                                 "--spec-version", version, "--timeout", "45000", "--output-dir", out],
-                                env=env, cwd=out, timeout=75, stdout=sys.stderr,
-                            ).returncode
-                            files = list(Path(out).glob("*/checks.json"))
-                            checks = json.loads(files[0].read_text()) if len(files) == 1 else []
-                        passed = (status == 0 and scenario_check(checks, name, target, version)
-                                  and all(c["status"] not in ("WARNING", "FAILURE") for c in checks))
-                        results.append({"revision": version, "role": role, "scenario": name,
-                                        "target": target, "passed": passed, "referee_exit": status,
-                                        "checks": [[c["id"], c["status"]] for c in checks]})
+        if any(role == "server" and scenario not in TOOL_RESULTS for _, role, scenario, _ in runs):
+            server = start_stdio(client, "Official stdio", qualification.STDIO,
+                                 tool_overrides={"ping": {"description": "Return the fixture's pong text."}})
+            if any(target == "group" for _, _, _, target in runs):
+                client.put("/api/groups/official", json={"members": [server["id"]]}).raise_for_status()
+        if any(scenario in TOOL_RESULTS for _, _, scenario, _ in runs):
+            start_stdio(client, "Official tool results",
+                        qualification.BACKEND / "tests" / "referee_stdio_fixture.py")
+        for version, role, scenario, target in runs:
+            if role == "client":
+                args = ["--command", 'exec "$QUAL_PYTHON" "$QUAL_DRIVER" --client-hop']
+            else:
+                path = ("/g/official/mcp" if target == "group"
+                        else "/s/official-tool-results/mcp" if scenario in TOOL_RESULTS
+                        else "/s/official-stdio/mcp")
+                args = ["--url", base + path]
+            with TemporaryDirectory(dir=work) as out:
+                status = subprocess.run(
+                    ["node", executable, role, *args, "--scenario", scenario,
+                     "--spec-version", version, "--timeout", "45000", "--output-dir", out],
+                    env=env, cwd=out, timeout=75, stdout=sys.stderr,
+                ).returncode
+                files = list(Path(out).glob("*/checks.json"))
+                checks = json.loads(files[0].read_text()) if len(files) == 1 else []
+            passed = (status == 0 and scenario_check(checks, scenario, target, version)
+                      and all(c["status"] not in ("WARNING", "FAILURE") for c in checks))
+            results.append({"revision": version, "role": role, "scenario": scenario,
+                            "target": target, "passed": passed, "referee_exit": status,
+                            "checks": [[c["id"], c["status"]] for c in checks]})
     return results
 
 
@@ -144,6 +193,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--run", action="store_true")
+    mode.add_argument("--case", nargs=4, metavar=("REVISION", "ROLE", "SCENARIO", "TARGET"),
+                      help="Run one selected scenario and route.")
     mode.add_argument("--client-hop", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.client_hop:
@@ -154,7 +205,13 @@ def main():
     if args.plan:
         print(json.dumps(selection, indent=2))
     else:
-        results = run(referee)
+        runs = selected_runs()
+        if args.case:
+            case = tuple(args.case)
+            if case not in runs:
+                parser.error("case is outside the selected qualification profiles")
+            runs = [case]
+        results = run(referee, runs)
         print(json.dumps({"referee": selection["referee"], "results": results}, indent=2))
         if not all(row["passed"] for row in results):
             raise SystemExit(1)
