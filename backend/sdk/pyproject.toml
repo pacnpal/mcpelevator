@@ -1,0 +1,17 @@
+[project]
+name = "mcpelevator-recipe"
+version = "0.1.0"
+description = "Offline authoring tools for MCP Elevator static client recipes"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[project.scripts]
+mcpe-recipe = "mcpe_recipe.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+module-name = "mcpe_recipe"

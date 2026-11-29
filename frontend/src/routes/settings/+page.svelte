@@ -38,6 +38,7 @@
 	import { isLoopbackHost, isPrivateIpHost, normalizeHost } from '#lib/host.js';
 	import { pollingInterval, shouldPollFast } from '#lib/startup.js';
 	import CopyButton from '#lib/components/CopyButton.svelte';
+	import Plugins from '#lib/components/Plugins.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
 	import LinkedIdentity from '#lib/components/LinkedIdentity.svelte';
 	import UserActivation from '#lib/components/UserActivation.svelte';
@@ -1821,6 +1822,8 @@
 					</div>
 				{/if}
 			</fieldset>
+
+			<Plugins />
 
 			<!-- Built-in mcpelevator MCP server (the control plane as MCP) -->
 			<fieldset class="flex flex-col gap-2 border-0 p-0">
