@@ -9,6 +9,7 @@ from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins import detached
+from app.plugins.workflow import Graph, editor_metadata
 from app.registry import service
 from app.util import new_id
 from fastapi import APIRouter, Depends, HTTPException
@@ -31,6 +32,7 @@ Content = Annotated[str, Limit(min_length=1, max_length=131072)]
 
 
 class Publication(WireModel):
+    workflow: Graph | None = None
     pages: dict[ResourceUri, Content] = Limit(max_length=128)
     messages: dict[ComponentName, Content] = Limit(max_length=128)
 
@@ -201,8 +203,7 @@ def server_revision(session, server):
     return revision
 
 
-def missing_dependencies(session, revision):
-    approved = approved_packages(session)
+def missing_dependencies(revision, approved):
     return sorted(
         package_id for package_id, pin in revision.pins.items()
         if package_id not in approved or approved[package_id].pin != pin
@@ -215,7 +216,7 @@ def require_dependencies(session, server):
     revision = server_revision(session, server)
     if revision is None:
         raise HTTPException(409, "Published runtime revision is unavailable")
-    missing = missing_dependencies(session, revision)
+    missing = missing_dependencies(revision, approved_packages(session))
     if missing:
         raise HTTPException(409, "Missing pinned dependencies: " + ", ".join(missing))
 
@@ -235,9 +236,19 @@ def definition(
     revision = server_revision(session, server)
     if revision is None or revision.blueprint != key:
         raise HTTPException(404, "Definition unavailable")
+    metadata = {}
+    approved = approved_packages(session)
+    if revision.authoring.get("editor") == "workflow":
+        selected = catalog(session, approved).get(key)
+        metadata = (
+            editor_metadata(selected[1], selected[0], approved)
+            if selected
+            else {"workflowSteps": []}
+        )
     return {
         **revision.authoring,
+        **metadata,
         "id": key,
         "revision": revision.id,
-        "missing_dependencies": missing_dependencies(session, revision),
+        "missing_dependencies": missing_dependencies(revision, approved),
     }

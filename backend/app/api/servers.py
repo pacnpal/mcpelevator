@@ -362,6 +362,8 @@ def export_detached_definition(
     server = _visible(principal, session, server_id)
     if server.required_env is None:
         raise HTTPException(404, "Detached definition unavailable")
+    if server.tool_policies:
+        raise HTTPException(409, "Definitions with instance-bound tool policies cannot be exported")
     try:
         return detached.definition(server)
     except ValueError:

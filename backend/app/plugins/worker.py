@@ -112,7 +112,17 @@ async def reply(proc, request_id, read_handle=None, fields=()):
     return message["result"]
 
 
-async def dispatch(worker, blueprint, inputs, handles, read_handle, fields):
+async def dispatch(
+    worker,
+    blueprint,
+    inputs,
+    handles,
+    read_handle,
+    fields,
+    *,
+    validate=PreviewPlan.model_validate,
+    method="dispatch",
+):
     with capacity(blueprint), TemporaryDirectory() as directory:
         if worker.runtime == "python":
             command = [sys.executable, "-I", "-u", "-c"]
@@ -151,17 +161,19 @@ async def dispatch(worker, blueprint, inputs, handles, read_handle, fields):
                     proc,
                     {
                         "id": "preview",
-                        "method": "dispatch",
-                        "params": {
-                            "blueprint": blueprint,
-                            "input": inputs,
-                            "handles": handles,
-                        },
+                        "method": method,
+                        "params": (
+                            {"step": blueprint, "input": inputs}
+                            if method == "workflow.invoke"
+                            else {
+                                "blueprint": blueprint,
+                                "input": inputs,
+                                "handles": handles,
+                            }
+                        ),
                     },
                 )
-                plan = PreviewPlan.model_validate(
-                    await reply(proc, "preview", read_handle, fields)
-                )
+                plan = validate(await reply(proc, "preview", read_handle, fields))
                 pending = None
             return plan
         except TimeoutError:

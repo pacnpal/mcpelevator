@@ -7,10 +7,12 @@ from conftest import LOOPBACK
 from fastapi.testclient import TestClient
 from test_blueprints import approve, author
 from test_blueprints import install as mount_blueprint
+from test_contributed_tool_policy import APPROVAL as POLICY_APPROVAL
+from test_contributed_tool_policy import policy_package
 from test_runbook_publication import control_enabled as enable_control_mcp
 from test_runbook_publication import owners as member_credentials
 
-__all__ = ["enable_control_mcp", "member_credentials", "mount_blueprint"]
+__all__ = ["enable_control_mcp", "member_credentials", "mount_blueprint", "policy_package"]
 
 API = "/api/blueprints/org.example/studio"
 SERVERS = "/api/servers"
@@ -426,3 +428,21 @@ def test_export_preserves_http_binding_names_with_dots(client, wizard):
     exported = client.get(path + "/definition")
     exported.raise_for_status()
     assert exported.json()["launch"]["required_env"] == ["Authorization", "X.Lab"]
+
+
+
+def test_policy_bound_detached_clone_cannot_lose_its_pinned_policy(client, policy_package, wizard):
+    receipt = commit(client, preview(client).json())
+    receipt.raise_for_status()
+    source = f"{SERVERS}/{receipt.json()['id']}"
+    client.put(POLICY_APPROVAL, json=policy_package).raise_for_status()
+    bound = source + "/tool-policies"
+    client.put(bound, json={"policies": ["org.example/review"]}).raise_for_status()
+    saved = client.get(bound).json()
+    client.delete(POLICY_APPROVAL).raise_for_status()
+
+    copy = client.post(source + "/clone")
+    copy.raise_for_status()
+    clone_policies = client.get(f"{SERVERS}/{copy.json()['id']}/tool-policies").json()
+    exported = client.get(source + "/definition")
+    assert (clone_policies, exported.status_code) == (saved, 409)

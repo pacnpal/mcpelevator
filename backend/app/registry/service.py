@@ -2661,6 +2661,7 @@ def clone_server(
             name=new_name,
             source=src.source,
             owner_id=owner_id,
+            inherited_tool_policies=src.tool_policies,
             **definition(src).launch.model_dump(),
         )
     return create_server(

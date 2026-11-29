@@ -4,7 +4,9 @@ export type Scalar = string | number | boolean;
 export type Row = Record<string, Scalar>;
 export type Simple = { type: 'string' | 'integer' | 'boolean' };
 type Collection = { type: 'array'; items: { properties: Record<string, Simple>; required: string[] } };
+export type WorkflowStep = { id: string; input: string; output: string };
 export type Blueprint = {
+	workflowSteps?: WorkflowStep[];
 	id: string;
 	inputSchema: { properties: Record<string, Simple | Collection>; required: string[] };
 };
@@ -17,7 +19,9 @@ export function definition(id: string, serverId: string) {
 	);
 }
 
+type ReviewedNode = WorkflowStep & { source: string; step: string; prefix: string };
 export type Plan = {
+	workflow?: ReviewedNode[];
 	preview_id?: string;
 	title: string;
 	tools: string[];

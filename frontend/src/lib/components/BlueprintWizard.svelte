@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WorkflowGraph from './WorkflowGraph.svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { errorMessage } from '#lib/api.js';
@@ -83,7 +84,9 @@
 <section class="space-y-4 rounded-xl border border-[var(--color-line)] p-5">
 	<fieldset disabled={busy} class="grid gap-4">
 		{#each Object.entries(blueprint.inputSchema.properties) as [key, rule] (key)}
-			{#if rule.type === 'array'}
+			{#if key === 'nodes' && blueprint.workflowSteps}
+				<WorkflowGraph nodes={rows(key)} steps={blueprint.workflowSteps} change={next => { values[key] = next; plan = null; }} />
+			{:else if rule.type === 'array'}
 				<fieldset class="grid gap-3">
 					<legend class="font-semibold">{label(key)}</legend>
 					{#each rows(key) as row, i (row)}
@@ -119,6 +122,18 @@
 				<ul>{#each items as item}<li class="break-all font-mono text-sm">{item}</li>{/each}</ul>
 			{/if}
 		{/each}
+		{#if plan.workflow}
+			<h3 class="text-sm font-medium">Reviewed workflow</h3>
+			<ol aria-label="Reviewed workflow" class="grid gap-2">
+				{#each plan.workflow as node}
+					<li>
+						<strong>{node.source || 'Input'} → {node.id}</strong>
+						<code>{node.step}</code> ({node.input} → {node.output})
+						{#if node.prefix} · Prefix <code>{JSON.stringify(node.prefix)}</code>{/if}
+					</li>
+				{/each}
+			</ol>
+		{/if}
 		{#if plan.preview_id}
 			<button class="rounded border px-3 py-2" disabled={busy} onclick={create}>{edit ? 'Publish changes' : 'Create Server'}</button>
 		{/if}
