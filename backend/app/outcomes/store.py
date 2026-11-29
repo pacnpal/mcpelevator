@@ -1,4 +1,4 @@
-"""Best-effort, batched export of hourly counters. No data-plane SQLite I/O."""
+"""Best-effort, batched export of hourly counters and recent incidents."""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from collections import Counter, defaultdict
 from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 from app.config import get_settings
+from app.outcomes import recent
 
 QUEUE_SIZE = 256
 TOOLS_PER_HOUR = 32
@@ -23,9 +25,22 @@ TERMINAL_REPLIES = {"complete", "tool_error", "protocol_error", "deadline", "can
 FAILURES = {"tool_error", "protocol_error", "transport_failure", "deadline"}
 OTHER_TOOLS = "(other tools)"
 
-# Each event contains bounded dimensions and integer histogram bins only. The
-# producer lock is never held across SQLite, sorting, aggregation or a worker wait.
-_pending = []
+
+class Event(NamedTuple):
+    server: str
+    owner: str
+    hour: int
+    tool: str
+    category: str
+    duration: int | None
+    wait: int | None
+    route: str
+    incident: recent.Entry | None
+
+
+# The hourly counters and optional incident share a queue slot and batch transaction.
+# The producer lock is never held across SQLite or a worker wait.
+_pending: list[Event] = []
 _losses = {}  # UTC hour -> Counter[(server, owner)], independent of caller-chosen tools
 _lock = threading.Lock()
 _writer = threading.Lock()
@@ -61,7 +76,10 @@ def drop_call(server, route="direct"):
         _lose(_hour(), (server.id, server.owner_id or "", True, route))
 
 
-def record(key, category, elapsed_ms=None, activation_ms=None, *, route="direct"):
+def record(
+    key, category, elapsed_ms=None, activation_ms=None, *, route="direct",
+    rpc_id=None, owner_generation=None, observed_ms=None,
+):
     server, owner, tool = key
     hour = _hour()
     duration = _bin(elapsed_ms) if category in TERMINAL_REPLIES else None
@@ -69,8 +87,18 @@ def record(key, category, elapsed_ms=None, activation_ms=None, *, route="direct"
     with _lock:
         if len(_pending) >= QUEUE_SIZE:
             _lose(hour, (server, owner or "", bool(tool), route))
-        else:
-            _pending.append((server, owner or "", hour, tool or "", category, duration, wait, route))
+            return
+        incident = None
+        if tool and owner_generation is not None and (category in FAILURES or category == "unknown"):
+            elapsed = elapsed_ms if elapsed_ms is not None else observed_ms
+            incident = recent.Entry(
+                time.time(), tool if recent.TOOL_IDENTIFIER.fullmatch(tool) else OTHER_TOOLS,
+                category, round(elapsed) if elapsed is not None else None,
+                recent.correlation_id(rpc_id), server, owner, owner_generation,
+            )
+        _pending.append(Event(
+            server, owner or "", hour, tool or "", category, duration, wait, route, incident,
+        ))
 
 
 def _connect():
@@ -92,11 +120,14 @@ def _metric(route, metric):
 
 def _write(events, losses, sweep):
     with closing(_connect()) as db, db:
+        if not events and not losses and not sweep:
+            recent.write(db, [])
+            return
         db.execute(_SCHEMA)
         db.execute("CREATE INDEX IF NOT EXISTS outcome_hour ON outcome(hour)")
         increments = Counter()
         known = {}
-        for server, owner, hour, tool, category, duration, wait, route in events:
+        for server, owner, hour, tool, category, duration, wait, route, _ in events:
             scope = server, owner, hour
             if tool:
                 if scope not in known:
@@ -121,6 +152,7 @@ def _write(events, losses, sweep):
         db.executemany(_UPSERT, ((*key, n) for key, n in increments.items()))
         if sweep:
             db.execute("DELETE FROM outcome WHERE hour <= ?", (_hour() - RETENTION_DAYS * 24,))
+        recent.write(db, [event.incident for event in events if event.incident is not None])
 
 
 def flush():
@@ -131,14 +163,12 @@ def flush():
             events, _pending = _pending, []
             losses, _losses = _losses, {}
         hour = _hour()
-        if not events and not losses and _last_sweep == hour:
-            return
         try:
             _write(events, losses, sweep=hour != _last_sweep)
         except (sqlite3.Error, OSError, UnicodeError):
             with _lock:
-                for server, owner, hour, tool, *_, route in events:
-                    _lose(hour, (server, owner, bool(tool), route))
+                for event in events:
+                    _lose(event.hour, (event.server, event.owner, bool(event.tool), event.route))
                 for hour, counts in losses.items():
                     for key, n in counts.items():
                         _lose(hour, key, n)

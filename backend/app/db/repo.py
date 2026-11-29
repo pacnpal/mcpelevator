@@ -18,6 +18,7 @@ from sqlmodel import Session, select
 from app.db.models import (
     NOT_A_TOOL,
     OVERFLOW_TOOL,
+    RecentOutcome,
     Server,
     ServerRuntime,
     Setting,
@@ -86,7 +87,9 @@ def set_owner(session: Session, server_id: str, owner_id: Optional[str]) -> None
     not launch config — reassigning must neither look like a config edit nor feed
     the startup-status clock."""
     server = session.get(Server, server_id)
-    if server is not None:
+    if server is not None and server.owner_id != owner_id:
+        session.execute(delete(RecentOutcome).where(RecentOutcome.server_id == server_id))
+        server.owner_generation += 1
         server.owner_id = owner_id
         session.add(server)
         session.commit()

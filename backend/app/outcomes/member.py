@@ -10,21 +10,26 @@ from app.outcomes.calls import observe
 
 
 class MemberTransport(ClientTransport):
-    def __init__(self, transport, server_id, owner_id):
+    def __init__(self, transport, server_id, owner_id, owner_generation):
         self.transport = transport
         self.legacy_only = transport.legacy_only
         self.server_id = server_id
         self.owner_id = owner_id
+        self.owner_generation = owner_generation
 
     def connect_session(self, *, transport_options=None, **kwargs):
         options = transport_options or TransportOptions()
         server_id, owner_id = self.server_id, self.owner_id
+        owner_generation = self.owner_generation
 
         class MemberSession(options.session_class):
             async def send_request(self, request, *args, **kwargs):
                 send = super().send_request(request, *args, **kwargs)
                 if isinstance(request, types.CallToolRequest):
-                    return await observe(server_id, owner_id, request.params.name, "group", send)
+                    return await observe(
+                        server_id, owner_id, request.params.name, "group", send,
+                        owner_generation=owner_generation,
+                    )
                 return await send
 
         return self.transport.connect_session(

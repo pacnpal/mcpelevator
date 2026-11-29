@@ -140,12 +140,13 @@ class Observation:
             store.drop_call(server, cls.route)
             return None
         tool = name if len(name) <= MAX_TOOL_NAME and name.isprintable() else store.OTHER_TOOLS
-        return cls((server.id, server.owner_id, tool), rpc_id, started, activation_ms)
+        return cls((server.id, server.owner_id, tool), rpc_id, started, activation_ms, server.owner_generation)
 
     def reply(self, category):
         self.finish(category, (time.monotonic() - self.started) * 1000)
 
-    def __init__(self, key, rpc_id, started, activation_ms):
+    def __init__(self, key, rpc_id, started, activation_ms, owner_generation):
+        self.owner_generation = owner_generation
         self.key = key
         self.rpc_id = rpc_id
         self.started = started
@@ -195,4 +196,8 @@ class Observation:
         if not self.recorded:
             self.recorded = True
             _slots.release()
-            store.record(self.key, category, elapsed_ms, self.activation_ms, route=self.route)
+            store.record(
+                self.key, category, elapsed_ms, self.activation_ms, route=self.route,
+                rpc_id=self.rpc_id, owner_generation=self.owner_generation,
+                observed_ms=(time.monotonic() - self.started) * 1000,
+            )

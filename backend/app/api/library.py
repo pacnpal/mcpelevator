@@ -3,17 +3,27 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp.shared.exceptions import MCPError
-from mcp.types import METHOD_NOT_FOUND, TextContent, TextResourceContents
-from pydantic import AnyUrl, BaseModel, Field, field_validator
+from mcp.types import (
+    METHOD_NOT_FOUND,
+    BlobResourceContents,
+    TextContent,
+    TextResourceContents,
+)
+from pydantic import AnyUrl, BaseModel, Field, field_validator, model_validator
 from sqlmodel import Session
 
 from app.api.server_access import bridge_caller_headers, visible_now, visible_server
+from app.api.tool_artifacts import (
+    MAX_HANDLE_LENGTH,
+    MAX_RESOURCE_URI_LENGTH,
+    resolve_artifact_handle,
+)
 from app.auth.principal import Principal, current_principal
 from app.db import get_session
 
@@ -24,12 +34,18 @@ _Principal = Annotated[Principal, Depends(current_principal)]
 
 _LIBRARY_TIMEOUT = 15
 _PREVIEW_CHARACTERS = 50_000
+_PREVIEW_BINARY_BYTES = 512 * 1024
 _PREVIEW_BLOCKS = 20
 
 
 @asynccontextmanager
 async def _library_client(
-    server_id: str, request: Request, session: Session, principal: Principal
+    server_id: str,
+    request: Request,
+    session: Session,
+    principal: Principal,
+    *,
+    config_hash: str | None = None,
 ) -> AsyncIterator[Client]:
     server = visible_server(principal, session, server_id)
     headers = bridge_caller_headers(server, request)
@@ -38,6 +54,8 @@ async def _library_client(
     unit = supervisor.unit(server_id)
     if unit is None or unit.state != "running" or unit.port is None:
         raise HTTPException(status_code=409, detail="server is not running")
+    if config_hash is not None and unit.config_hash != config_hash:
+        raise HTTPException(status_code=404, detail="resource unavailable")
     process = unit.proc
 
     def require_current_target() -> None:
@@ -106,13 +124,21 @@ async def list_library(
 
 
 class ResourceRead(BaseModel):
-    uri: str = Field(min_length=1, max_length=8192)
+    uri: str | None = Field(default=None, min_length=1, max_length=MAX_RESOURCE_URI_LENGTH)
+    handle: str | None = Field(default=None, min_length=1, max_length=MAX_HANDLE_LENGTH)
 
     @field_validator("uri")
     @classmethod
-    def valid_uri(cls, uri: str) -> str:
-        AnyUrl(uri)
+    def valid_uri(cls, uri: str | None) -> str | None:
+        if uri is not None:
+            AnyUrl(uri)
         return uri  # Preserve the exact upstream URI, including opaque identifiers.
+
+    @model_validator(mode="after")
+    def one_locator(self) -> Self:
+        if (self.uri is None) == (self.handle is None):
+            raise ValueError("provide exactly one resource URI or handle")
+        return self
 
 
 class PromptRead(BaseModel):
@@ -122,6 +148,7 @@ class PromptRead(BaseModel):
 
 def _bounded_preview(blocks: list[dict]) -> dict:
     remaining = _PREVIEW_CHARACTERS
+    binary_remaining = _PREVIEW_BINARY_BYTES
     truncated = len(blocks) > _PREVIEW_BLOCKS
     contents = blocks[:_PREVIEW_BLOCKS]
     for block in contents:
@@ -130,6 +157,15 @@ def _bounded_preview(blocks: list[dict]) -> dict:
             block["text"] = text[:remaining]
             truncated |= len(text) > remaining
             remaining -= len(block["text"])
+        blob = block.get("blob")
+        if blob is not None:
+            padding = 2 if blob.endswith("==") else int(blob.endswith("="))
+            size = len(blob) * 3 // 4 - padding
+            if len(blob) % 4 or size > binary_remaining:
+                del block["blob"]
+                truncated = True
+            else:
+                binary_remaining -= size
     return {"contents": contents, "truncated": truncated}
 
 
@@ -142,16 +178,37 @@ async def read_library_resource(
     session: _Session,
     principal: _Principal,
 ):
-    async with _library_client(server_id, request, session, principal) as client:
-        result = await client.read_resource(payload.uri)
+    uri = payload.uri
+    config_hash = None
+    if payload.handle is not None:
+        server = visible_server(principal, session, server_id)
+        uri = resolve_artifact_handle(payload.handle, server, principal)
+        config_hash = server.config_hash
+    assert uri is not None  # ResourceRead accepts exactly one lookup.
+    async with _library_client(
+        server_id, request, session, principal, config_hash=config_hash
+    ) as client:
+        result = await client.read_resource(uri)
+    if payload.handle is not None:
+        server = visible_server(principal, session, server_id)
+        resolve_artifact_handle(payload.handle, server, principal)
+        # The MCP SDK can normalize the URI even when the publisher supplied a
+        # different spelling. Accept either spelling of this exact locator.
+        expected_uris = {uri, str(AnyUrl(uri))}
+        if not result or any(str(item.uri) not in expected_uris for item in result):
+            raise HTTPException(status_code=404, detail="resource unavailable")
     contents = []
     for item in result:
-        block = {"uri": str(item.uri), "mime_type": item.mime_type}
+        # A verified handle read echoes the locator shown in the tool result.
+        item_uri = uri if payload.handle is not None else str(item.uri)
+        block = {"uri": item_uri, "mime_type": item.mime_type}
         if isinstance(item, TextResourceContents):
             block["text"] = item.text
+        elif payload.handle is not None and isinstance(item, BlobResourceContents):
+            block["blob"] = item.blob
         contents.append(block)
     response.headers["Cache-Control"] = "no-store"
-    return {"uri": payload.uri, **_bounded_preview(contents)}
+    return {"uri": uri, **_bounded_preview(contents)}
 
 
 @router.post("/prompt")

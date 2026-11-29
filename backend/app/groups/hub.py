@@ -314,7 +314,7 @@ class GroupHub:
                 # detach on exit, and detached-attribute access must never be
                 # load-bearing here
                 rows = repo.list_servers(session)
-                owners = {s.id: s.owner_id for s in rows}
+                owners = {s.id: (s.owner_id, s.owner_generation) for s in rows}
                 servers = {
                     s.id: (s.mcp_http, s.auth_provider) for s in rows
                 }
@@ -368,7 +368,10 @@ class GroupHub:
                     for server_id, *_ in entries
                     if aliases.get(server_id)
                 )
-                key |= frozenset(("owner", sid, owners[sid]) for sid in mounted.values() if owners[sid])
+                key |= frozenset(
+                    ("owner", sid, owners[sid]) for sid in mounted.values()
+                    if owners[sid] != (None, 0)
+                )
                 current = self._instances.get(name)
                 if current is not None and current.key == key:
                     continue  # topology unchanged — keep the live instance
@@ -393,7 +396,7 @@ class GroupHub:
         forward: bool = False,
         server_id: str | None = None,
         aliases: tuple = (),
-        owner_id: str | None = None,
+        owner: tuple[str | None, int] = (None, 0),
     ) -> FastMCP:
         # ProxyClient forwards the caller's inbound headers (Authorization included) by
         # default. On this INTERNAL hop that would send the group's bearer token — which
@@ -405,7 +408,7 @@ class GroupHub:
         # as the caller and so needs the caller's own credential.
         transport = self._transport_factory(url)
         if server_id is not None:
-            transport = MemberTransport(transport, server_id, owner_id)
+            transport = MemberTransport(transport, server_id, *owner)
         client = _TurnAwareProxyClient(
             transport, roots=_forward_roots, forward_incoming_headers=forward
         )
@@ -423,7 +426,7 @@ class GroupHub:
         members: dict[str, str] | None = None,
         forward: set[str] | None = None,
         aliases: dict[str, tuple] | None = None,
-        owners: dict[str, str | None] | None = None,
+        owners: dict[str, tuple[str | None, int]] | None = None,
     ) -> None:
         """Bring group ``name`` to ``entries``: build its instance if there's none, then
         install the new membership in it, in place."""
@@ -449,7 +452,7 @@ class GroupHub:
                 forward=server_id in (forward or ()),
                 server_id=server_id,
                 aliases=(aliases or {}).get(server_id, ()),
-                owner_id=(owners or {}).get(server_id),
+                owner=(owners or {}).get(server_id, (None, 0)),
             )
             members_provider.add_provider(proxy, namespace=slug)
         self._install(instance, members_provider)

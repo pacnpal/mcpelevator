@@ -1,7 +1,9 @@
 """Observe a typed SDK tool dispatch to a particular bridge."""
 
+import asyncio
 import time
 
+import httpx2
 from mcp import types
 from mcp.shared.exceptions import MCPError
 
@@ -9,7 +11,9 @@ from app.outcomes import store
 from app.usage.attribution import MAX_TOOL_NAME
 
 
-async def observe(server_id, owner_id, tool, route, call):
+async def observe(
+    server_id, owner_id, tool, route, call, *, owner_generation, deadline: asyncio.Timeout | None = None,
+):
     started = time.monotonic()
     name = tool if len(tool) <= MAX_TOOL_NAME and tool.isprintable() else store.OTHER_TOOLS
     category = "unknown"
@@ -33,8 +37,19 @@ async def observe(server_id, owner_id, tool, route, call):
             category = "cancelled" if exc.code == -32800 else "protocol_error"
             elapsed = (time.monotonic() - started) * 1000
         raise
-    except TimeoutError:
+    except asyncio.CancelledError:
+        # An enclosing timeout translates its cancellation only after we unwind.
+        if deadline is not None and deadline.expired():
+            category = "deadline"
+        raise
+    except (TimeoutError, httpx2.TimeoutException):
         category = "deadline"
         raise
+    except (httpx2.HTTPError, OSError):
+        category = "transport_failure"
+        raise
     finally:
-        store.record((server_id, owner_id, name), category, elapsed, route=route)
+        store.record(
+            (server_id, owner_id, name), category, elapsed, route=route,
+            owner_generation=owner_generation, observed_ms=(time.monotonic() - started) * 1000,
+        )

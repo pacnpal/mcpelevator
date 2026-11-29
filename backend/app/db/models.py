@@ -282,9 +282,20 @@ class Server(SQLModel, table=True):
     # owner must not bounce a running bridge. Indexed: every member request
     # filters on it (visibility), as does count_servers_owned.
     owner_id: Optional[str] = Field(default=None, index=True)
+    owner_generation: int = 0  # Advances on transfer, including transfer back.
 
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+
+
+class RecentOutcome(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    server_id: str = Field(index=True)
+    observed: float = Field(index=True)
+    tool: str
+    category: str
+    elapsed_ms: int | None
+    correlation_id: str | None
 
 
 class ServerRuntime(SQLModel, table=True):

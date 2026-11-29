@@ -132,7 +132,8 @@ def test_configured_readiness_check_has_its_own_outcome_route():
             client.delete(path)
 
 
-def test_playground_run_reports_verification_separately(gateway, monkeypatch):
+@pytest.mark.parametrize(("arguments", "outcome"), [({"q": "verified"}, "complete"), ({}, "tool_error")])
+def test_playground_run_reports_verification_separately(gateway, monkeypatch, arguments, outcome):
     from fastmcp.client.transports import FastMCPTransport, StreamableHttpTransport
     from test_groups import _make_upstream
     from test_playground import _running_unit
@@ -142,13 +143,16 @@ def test_playground_run_reports_verification_separately(gateway, monkeypatch):
     monkeypatch.setattr(StreamableHttpTransport, "connect_session", lambda *a, **kw: upstream.connect_session(**kw))
     monkeypatch.setitem(app.state.supervisor.units, server["id"], _running_unit([{"name": "sample"}]))
     response = client.post(f"/api/servers/{server['id']}/tools/sample/call",
-                           json={"arguments": {"q": "verified"}})
+                           json={"arguments": arguments})
     assert response.status_code == 200, response.text
-    assert "member:verified" in response.text
+    assert response.json()["is_error"] == (outcome == "tool_error")
     rows = outcomes(client, server)["hours"]
     assert [(r["route"], r["tool"], r["counts"]) for r in rows] == [
-        ("verification", "sample", {"complete": 1})
+        ("verification", "sample", {outcome: 1})
     ]
+
+    entries = client.get("/api/usage/outcomes/recent", params={"server_id": server["id"]}).json()["entries"]
+    assert [e["category"] for e in entries] == (["tool_error"] if outcome == "tool_error" else [])
 
 
 def test_late_rest_reply_after_disconnect_leaves_one_unknown(gateway, monkeypatch):
@@ -266,3 +270,114 @@ def test_closed_bridge_listener_cannot_receive_a_tool(gateway, monkeypatch, path
     assert response.is_server_error
     row, = outcomes(client, server)["hours"]
     assert (row["route"], row["attempts"], row["tool"], row["counts"]) == (route, 0, None, {"refused": 1})
+
+
+def test_group_keeps_only_failures_dispatched_after_owner_transfer(gateway, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from fastmcp import FastMCP
+    from fastmcp.client.transports import FastMCPTransport
+    from test_groups import _INIT_PARAMS
+
+    client, server = gateway
+    member = client.post("/api/users", json={"name": "group-outcome-owner", "role": "member"})
+    assert member.status_code == 201
+    uid = member.json()["id"]
+    upstream = FastMCP("member")
+    dispatched, release = Event(), Event()
+
+    @upstream.tool
+    def fail(delay: bool):
+        if delay:
+            dispatched.set()
+            assert release.wait(10)
+        raise ValueError("test member error")
+
+    monkeypatch.setattr(app.state.groups, "_transport_factory", lambda _: FastMCPTransport(upstream))
+    monkeypatch.setattr(app.state.supervisor, "running_endpoints",
+                        lambda: [(server["id"], server["slug"], "bridge", 80)])
+    group_path = "/api/groups/incident-test"
+    try:
+        assert client.put(group_path, json={"members": [server["id"]]}).status_code == 200
+        headers = {"accept": "application/json, text/event-stream"}
+        def rpc(method, params):
+            return client.post("/g/incident-test/mcp", headers=headers, json={
+                "jsonrpc": "2.0", "method": method, "id": 7, "params": params,
+            })
+        headers["mcp-session-id"] = rpc("initialize", _INIT_PARAMS).headers["mcp-session-id"]
+        def fail_call(delay):
+            return rpc("tools/call", {"name": server["slug"] + "_fail", "arguments": {"delay": delay}})
+        with ThreadPoolExecutor(1) as pool:
+            old = pool.submit(fail_call, True)
+            try:
+                assert dispatched.wait(5)
+                for owner in (uid, None):
+                    assert client.patch(f"/api/servers/{server['id']}", json={"owner_id": owner}).is_success
+            finally:
+                release.set()
+            assert 'test member error' in old.result().text
+        url = "/api/usage/outcomes/recent"
+        params = {"server_id": server["id"]}
+        assert client.get(url, params=params).json()["entries"] == []
+        assert 'test member error' in fail_call(False).text
+        entries = client.get(url, params=params).json()["entries"]
+        assert [(e["tool"], e["category"]) for e in entries] == [("fail", "tool_error")]
+    finally:
+        client.delete(group_path)
+        client.delete(f"/api/users/{uid}")
+
+
+def test_configured_health_deadline_is_a_failure_without_a_confirmed_reply(monkeypatch):
+    import sys
+    import time
+    from pathlib import Path
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "restart_budget", 1)
+    with TestClient(app, headers=LOOPBACK) as client:
+        response = client.post("/api/servers", json={
+            "name": "deadline-health", "runner": "command", "command": sys.executable,
+            "args": [str(Path(__file__).with_name("stderr_stdio_server_fixture.py").resolve())],
+            "health_check_tool": "ok", "health_check_arguments": {"delay": 60},
+            "start_timeout_s": 8, "enabled": True,
+        })
+        assert response.status_code == 201, response.text
+        server = response.json()
+        path = f"/api/servers/{server['id']}"
+        try:
+            limit = time.monotonic() + 30
+            while (detail := client.get(path).json())["state"] != "failed":
+                assert time.monotonic() < limit, detail
+                time.sleep(.05)
+            assert "health check failed: timed out" in detail["last_error"]
+            row, = outcomes(client, server)["hours"]
+            assert (row["route"], row["counts"], row["failures"], row["confirmed"]) == (
+                "health", {"deadline": 1}, 1, 0,
+            )
+            entries = client.get("/api/usage/outcomes/recent", params={"server_id": server["id"]}).json()["entries"]
+            assert [(e["tool"], e["category"]) for e in entries] == [("ok", "deadline")]
+        finally:
+            client.delete(path)
+
+
+def test_usage_reads_untagged_hourly_metrics_from_an_older_gateway(gateway):
+    import sqlite3
+    import time
+    from app.config import get_settings
+
+    client, server = gateway
+    # The original writer stored one unqualified metric per row in outcomes.db.
+    with sqlite3.connect(get_settings().data_dir / "outcomes.db") as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS outcome (
+            server TEXT, owner TEXT, hour INTEGER, tool TEXT, metric TEXT, bin INTEGER, n INTEGER,
+            PRIMARY KEY (server, owner, hour, tool, metric, bin)
+        ) WITHOUT ROWID""")
+        key = server["id"], server["owner_id"] or "", int(time.time()) // 3600, "old_tool"
+        db.executemany("INSERT INTO outcome VALUES (?, ?, ?, ?, ?, ?, ?)", [
+            (*key, "tool_error", 0, 2), (*key, "duration_ms", 16, 2),
+        ])
+    row, = outcomes(client, server)["hours"]
+    assert (row["route"], row["tool"], row["counts"], row["confirmed"], row["p95_ms"]) == (
+        "direct", "old_tool", {"tool_error": 2}, 2, 16,
+    )
