@@ -172,6 +172,29 @@ def test_replay_after_restart_preserves_ids_and_order(subscriber_app, receiver):
         assert [received.get(timeout=6), received.get(timeout=6)] == original
 
 
+def test_restart_delivers_the_boot_reset_before_reactivation(subscriber_app, receiver):
+    received, respond_with = receiver
+
+    async def accept(request):
+        return 204
+
+    respond_with(accept)
+    with TestClient(subscriber_app, headers=LOOPBACK) as client:
+        server_id = _fail_activation(client)
+        assert received.get(timeout=6)["state"] == "failed"
+        _until(lambda: client.get(SUBSCRIBER).json(), lambda body: body["cursor"] == 1)
+
+    with TestClient(create_app(), headers=LOOPBACK):
+        reset = received.get(timeout=6)
+        assert (reset["cursor"], reset["server_id"], reset["previous_state"], reset["state"]) == (
+            2, server_id, "failed", "stopped",
+        )
+        reactivated = received.get(timeout=6)
+        assert (reactivated["cursor"], reactivated["previous_state"], reactivated["state"]) == (
+            3, "stopped", "failed",
+        )
+
+
 def test_replay_takes_precedence_over_an_acknowledgement_in_flight(subscriber_app, receiver):
     received, respond_with = receiver
     release = Event()
