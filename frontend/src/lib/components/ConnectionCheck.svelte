@@ -1,17 +1,19 @@
 <script lang="ts">
 	import GroupCheckTarget from './GroupCheckTarget.svelte';
 	import { errorMessage } from '#lib/api.js';
+	import type { GroupInfo } from '#lib/types.js';
 	import { checkConnection, type ConnectionReport } from '#lib/diagnostics.js';
+	import ConnectionReportActions from './ConnectionReportActions.svelte';
 	import WakeAndRecheck from './WakeAndRecheck.svelte';
 
-	let { serverId }: { serverId: string } = $props();
+	let { serverId, endpoint }: { serverId: string; endpoint: string | null } = $props();
 	let report = $state<ConnectionReport | null>(null);
 	let busy = $state(false);
 	let error = $state('');
-	let group = $state('');
+	let group = $state<GroupInfo | null>(null);
 	let revision = $state('2026-07-28');
-	function selectTarget(name: string, protocol: string) {
-		group = name;
+	function selectTarget(selected: GroupInfo | null, protocol: string) {
+		group = selected;
 		revision = protocol;
 		report = null;
 		error = '';
@@ -22,7 +24,7 @@
 		report = null;
 		error = '';
 		try {
-			report = await checkConnection(serverId, group, revision);
+			report = await checkConnection(serverId, group?.name, revision);
 		} catch (err) {
 			error = errorMessage(err);
 		} finally {
@@ -60,6 +62,7 @@
 				</li>
 			{/each}
 		</ol>
+		<ConnectionReportActions {report} endpoint={group?.url ?? endpoint} />
 		{#if !group && report.can_wake}
 			<WakeAndRecheck {serverId} bind:busy onreport={(result) => (report = result)} />
 		{/if}

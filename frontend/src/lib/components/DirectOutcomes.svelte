@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RecentOutcomes from './RecentOutcomes.svelte';
 	import { errorMessage, request } from '#lib/api.js';
 	import type { UsageServerRow } from '#lib/types.js';
 
@@ -90,5 +91,10 @@
 	{/if}
 	{#if report?.dropped}
 		<p role="status" class="mt-2 text-xs">Dropped observations in this window: {report.dropped}. Coverage is incomplete.</p>
+	{/if}
+	{#if server}
+		{#key server.server_id}
+			<RecentOutcomes serverId={server.server_id} {labels} />
+		{/key}
 	{/if}
 </section>

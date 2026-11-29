@@ -49,6 +49,7 @@ from app.api.schemas import (
     Urls,
 )
 from app import mcpb, sealed, usage
+from app.api.tool_artifacts import project_tool_content
 from app.api.util import copy_base_url, oauth_public_base, resync_groups
 from app.auth import oauth_flow, policy
 from app.auth import principal as principal_mod
@@ -1312,7 +1313,9 @@ async def call_server_tool(
     structured = result.structured_content
     return ToolCallResult(
         is_error=bool(result.is_error),
-        content=[block.model_dump(mode="json") for block in result.content or []],
+        content=project_tool_content(
+            result.content or [], server, principal, getattr(unit, "config_hash", None)
+        ),
         structured_content=structured if isinstance(structured, dict) else None,
         duration_ms=int((time.monotonic() - started) * 1000),
     )

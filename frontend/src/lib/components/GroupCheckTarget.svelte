@@ -4,13 +4,16 @@
 	import type { GroupInfo } from '#lib/types.js';
 
 	let { group, revision, disabled, onchange }: {
-		group: string;
+		group: GroupInfo | null;
 		revision: string;
 		disabled: boolean;
-		onchange: (group: string, revision: string) => void;
+		onchange: (group: GroupInfo | null, revision: string) => void;
 	} = $props();
 	let groups = $state<GroupInfo[]>([]);
 	let error = $state('');
+	function selectGroup(name: string) {
+		onchange(groups.find(item => item.name === name) ?? null, revision);
+	}
 	onMount(async () => {
 		try {
 			const auth = await getAuthStatus();
@@ -24,8 +27,8 @@
 {#if groups.length}
 	<div class="flex flex-wrap items-center gap-3 text-sm">
 		<label>Route
-			<select aria-label="Connection route" value={group} {disabled}
-				onchange={e => onchange(e.currentTarget.value, revision)}>
+			<select aria-label="Connection route" value={group?.name ?? ''} {disabled}
+				onchange={e => selectGroup(e.currentTarget.value)}>
 				<option value="">Direct endpoint</option>
 				{#each groups as item (item.name)}
 					<option value={item.name}>Group · {item.name}</option>
