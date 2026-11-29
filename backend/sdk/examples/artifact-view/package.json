@@ -1,0 +1,19 @@
+{
+  "name": "@mcpelevator-example/artifact-view",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module nodenext view.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "rolldown": "1.2.19",
+    "typescript": "6.0.3"
+  }
+}
