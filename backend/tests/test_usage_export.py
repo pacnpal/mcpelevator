@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
+from app import sealed
 from app.db import get_engine, repo
 from app.main import app
 from app.outcomes import store
@@ -67,6 +68,78 @@ def test_changing_destination_does_not_reuse_old_bearer_token():
         assert status.json()["has_bearer"] is False
 
 
+def test_export_never_pairs_old_destination_with_new_bearer(monkeypatch):
+    observed = []
+    url_read = threading.Event()
+    resume_read = threading.Event()
+    original_get = repo.setting_get
+    first_reader = None
+
+    def interleaved_get(session, key, default=None):
+        nonlocal first_reader
+        value = original_get(session, key, default)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return value
+        if key == "usage_export_url" and first_reader is None:
+            first_reader = threading.get_ident()
+            url_read.set()
+            assert resume_read.wait(2), "destination update did not complete"
+        return value
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}'
+
+    async def receive(request):
+        if request.url.host == "bridge":
+            return httpx.Response(200, headers={"content-type": "application/json"}, stream=Body())
+        observed.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(204)
+
+    with TestClient(app, headers=LOOPBACK) as client:
+        server = create_server(client, name="atomic export config", auth="none")
+        app.state.supervisor.endpoint = lambda slug: ("bridge", 80)
+        app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+        try:
+            assert client.put("/api/usage/export", json={
+                "url": "https://first.example/usage", "bearer_token": "first-secret",
+            }).status_code == 200
+            call = {
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "lookup", "arguments": {}},
+            }
+            assert client.post(f"/s/{server['slug']}/mcp", json=call).status_code == 200
+            monkeypatch.setattr(repo, "setting_get", interleaved_get)
+            result = []
+            request = threading.Thread(target=lambda: result.append(
+                client.get("/api/usage/outcomes", params={"server_id": server["id"]})
+            ))
+            request.start()
+            url_read.wait(1)
+            with Session(get_engine()) as session:
+                repo.setting_set_many(session, {
+                    "usage_export_url": "https://second.example/usage",
+                    "usage_export_token": sealed.seal("second-secret"),
+                })
+            resume_read.set()
+            request.join(timeout=2)
+            assert result and result[0].status_code == 200
+            deadline = time.monotonic() + 1
+            while not observed and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert observed, "approved receiver did not receive the export"
+            assert observed[0] in {
+                ("https://first.example/usage", "Bearer first-secret"),
+                ("https://second.example/usage", "Bearer second-secret"),
+            }, observed
+        finally:
+            resume_read.set()
+            request.join(timeout=2) if "request" in locals() else None
+            client.delete(f"/api/servers/{server['id']}")
+
+
 def test_empty_bearer_token_clears_credential_for_same_destination():
     with TestClient(app, headers=LOOPBACK) as client:
         url = "https://observer.example/usage"
@@ -89,6 +162,43 @@ def test_destination_rejects_query_credentials():
             "url": "https://observer.example/usage?api_key=url-secret",
         })
         assert response.status_code == 422
+
+
+def test_export_uses_the_configured_trailing_slash():
+    delivered = threading.Event()
+    paths = []
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}'
+
+    async def receive(request):
+        if request.url.host == "bridge":
+            return httpx.Response(200, headers={"content-type": "application/json"}, stream=Body())
+        paths.append(request.url.path)
+        delivered.set()
+        return httpx.Response(204)
+
+    with TestClient(app, headers=LOOPBACK) as client:
+        server = create_server(client, name="slash export URL", auth="none")
+        app.state.supervisor.endpoint = lambda slug: ("bridge", 80)
+        app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+        try:
+            saved = client.put("/api/usage/export", json={
+                "url": "https://observer.example/usage/",
+            })
+            assert saved.status_code == 200
+            assert saved.json()["url"] == "https://observer.example/usage/"
+            call = {
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "lookup", "arguments": {}},
+            }
+            assert client.post(f"/s/{server['slug']}/mcp", json=call).status_code == 200
+            assert client.get("/api/usage/outcomes", params={"server_id": server["id"]}).status_code == 200
+            assert delivered.wait(1), "approved receiver did not receive the export"
+            assert paths == ["/usage/"]
+        finally:
+            client.delete(f"/api/servers/{server['id']}")
 
 
 def test_destination_requires_tls_for_bearer_credentials():
@@ -118,6 +228,57 @@ def test_admin_can_revoke_export_destination():
         status = client.get("/api/usage/export")
         assert status.status_code == 200
         assert status.json()["url"] is None
+
+
+@pytest.mark.parametrize("change", ["revoke", "replace"])
+def test_changing_export_while_rows_are_checked_prevents_old_delivery(monkeypatch, change):
+    checking = threading.Event()
+    release_check = threading.Event()
+    delivered = threading.Event()
+    current_rows = exporter._current_rows
+
+    def paused_check(rows):
+        checking.set()
+        assert release_check.wait(2), "row check was not released"
+        return current_rows(rows)
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}'
+
+    async def receive(request):
+        if request.url.host == "bridge":
+            return httpx.Response(200, headers={"content-type": "application/json"}, stream=Body())
+        delivered.set()
+        return httpx.Response(204)
+
+    monkeypatch.setattr(exporter, "_current_rows", paused_check)
+    with TestClient(app, headers=LOOPBACK) as client:
+        server = create_server(client, name="revoked in-flight export", auth="none")
+        app.state.supervisor.endpoint = lambda slug: ("bridge", 80)
+        app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+        try:
+            assert client.put("/api/usage/export", json={
+                "url": "https://observer.example/usage",
+            }).status_code == 200
+            call = {
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "lookup", "arguments": {}},
+            }
+            assert client.post(f"/s/{server['slug']}/mcp", json=call).status_code == 200
+            assert client.get("/api/usage/outcomes", params={"server_id": server["id"]}).status_code == 200
+            assert checking.wait(1), "export worker did not begin checking rows"
+            if change == "revoke":
+                assert client.delete("/api/usage/export").status_code == 204
+            else:
+                assert client.put("/api/usage/export", json={
+                    "url": "https://replacement.example/usage",
+                }).status_code == 200
+            release_check.set()
+            assert not delivered.wait(0.3), "old receiver got an in-flight export"
+        finally:
+            release_check.set()
+            client.delete(f"/api/servers/{server['id']}")
 
 
 def test_member_cannot_configure_or_read_instance_export():
@@ -303,6 +464,51 @@ def test_export_contains_only_successfully_persisted_route_and_loss_counts(monke
                     "counts": {"dropped_call": 1},
                 },
             ]
+        finally:
+            client.delete(f"/api/servers/{server['id']}")
+
+
+def test_export_uses_the_store_tool_overflow_bucket():
+    delivered = threading.Event()
+    received = []
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"jsonrpc":"2.0","id":1,"result":{"content":[]}}'
+
+    async def receive(request):
+        if request.url.host == "bridge":
+            return httpx.Response(200, headers={"content-type": "application/json"}, stream=Body())
+        received.append(await request.aread())
+        delivered.set()
+        return httpx.Response(204)
+
+    with TestClient(app, headers=LOOPBACK) as client:
+        server = create_server(client, name="bounded export tools", auth="none")
+        app.state.supervisor.endpoint = lambda slug: ("bridge", 80)
+        app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(receive))
+        try:
+            assert client.put("/api/usage/export", json={
+                "url": "https://observer.example/usage",
+            }).status_code == 200
+            for index in range(33):
+                call = {
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": f"tool-{index:02}", "arguments": {}},
+                }
+                assert client.post(f"/s/{server['slug']}/mcp", json=call).status_code == 200
+            report = client.get("/api/usage/outcomes", params={"server_id": server["id"]})
+            assert report.status_code == 200
+            assert {row["tool"]: row["counts"] for row in report.json()["hours"]} == {
+                **{f"tool-{index:02}": {"complete": 1} for index in range(32)},
+                "(other tools)": {"complete": 1},
+            }
+            assert delivered.wait(1), "approved receiver did not receive the export"
+            counts = json.loads(received[0])["counts"]
+            assert {row["tool"]: row["counts"] for row in counts} == {
+                **{f"tool-{index:02}": {"complete": 1} for index in range(32)},
+                "(other tools)": {"complete": 1},
+            }
         finally:
             client.delete(f"/api/servers/{server['id']}")
 

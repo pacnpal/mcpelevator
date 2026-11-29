@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections import Counter, deque
 from contextlib import asynccontextmanager, suppress
 from threading import Lock
 
+from sqlalchemy import select
 from sqlmodel import Session
 
 from app import sealed
 from app.db import get_engine, repo
+from app.db.models import Setting
 
 QUEUE_SIZE = 24
 MAX_ROWS_PER_EXPORT = 512
@@ -21,12 +24,21 @@ _lock = Lock()
 _pending: deque[tuple[float, int, list[tuple[dict, str, int | None]], int]] = deque()
 _dropped = 0
 _inflight: float | None = None
+_configuration_generation = 0
 
 
 def _destination() -> tuple[str | None, str | None]:
     with Session(get_engine()) as session:
-        url = repo.setting_get(session, "usage_export_url")
-        token = repo.setting_get(session, "usage_export_token")
+        values = {
+            key: json.loads(value)
+            for key, value in session.exec(
+                select(Setting.key, Setting.value).where(
+                    Setting.key.in_(("usage_export_url", "usage_export_token"))
+                )
+            ).all()
+        }
+    url = values.get("usage_export_url")
+    token = values.get("usage_export_token")
     if token:
         opened = sealed.unseal(token)
         if opened is None:
@@ -35,37 +47,27 @@ def _destination() -> tuple[str | None, str | None]:
     return url, token
 
 
-def offer(events, losses) -> None:
-    """Aggregate a successfully persisted flush without retaining request data."""
+def offer(persisted) -> None:
+    """Queue normalized counters from a successfully persisted store flush."""
     global _dropped
+    amount = sum(count for _key, count in persisted)
+    if not persisted:
+        return
     try:
         url, _ = _destination()
     except Exception:
-        _failed(len(events) + sum(n for batch in losses.values() for n in batch.values()))
+        _failed(amount)
         return
-    if not url or not (events or losses):
+    if not url:
         return
     grouped = {}
     unqualified = 0
-    for event in events:
-        if event.owner_generation is None:
-            unqualified += 1
+    for (server, owner, generation, hour, tool, route, category), count in persisted:
+        if generation is None:
+            unqualified += count
             continue
-        key = (
-            event.server, event.owner, event.owner_generation, event.hour,
-            event.tool or None, event.route,
-        )
-        grouped.setdefault(key, Counter())[event.category] += 1
-    for hour, counts in losses.items():
-        for loss_key, n in counts.items():
-            server, owner, is_call, route, generation = loss_key
-            if generation is None:
-                unqualified += n
-                continue
-            key = (server, owner, generation, hour, None, route)
-            grouped.setdefault(key, Counter())[
-                "dropped_call" if is_call else "dropped_post"
-            ] += n
+        key = (server, owner, generation, hour, tool, route)
+        grouped.setdefault(key, Counter())[category] += count
     by_hour = {}
     for (server, owner, generation, hour, tool, route), counts in grouped.items():
         by_hour.setdefault(hour, []).append(({
@@ -109,7 +111,19 @@ def _take():
             return None
         item = _pending.popleft()
         _inflight = item[0]
-        return item
+        return (*item, _configuration_generation)
+
+
+def configuration_changed() -> None:
+    """Invalidate batches selected under an older destination configuration."""
+    global _configuration_generation
+    with _lock:
+        _configuration_generation += 1
+
+
+def _configuration_is_current(generation):
+    with _lock:
+        return generation == _configuration_generation
 
 
 def _current_rows(scoped_rows):
@@ -143,13 +157,16 @@ async def run(app):
         if item is None:
             await asyncio.sleep(POLL_SECONDS)
             continue
-        _created, hour, scoped_rows, amount = item
+        _created, hour, scoped_rows, amount, generation = item
         try:
             url, token = _destination()
             if not url:
                 _failed(amount)
                 continue
             rows = await asyncio.to_thread(_current_rows, scoped_rows)
+            if not _configuration_is_current(generation):
+                _failed(amount)
+                continue
             if not rows:
                 continue
             payload = {
@@ -181,16 +198,18 @@ async def lifespan(app):
 
 def reset() -> None:
     """Reset process-local queue state for a freshly initialized application/test."""
-    global _dropped, _inflight
+    global _dropped, _inflight, _configuration_generation
     with _lock:
         _pending.clear()
         _dropped = 0
         _inflight = None
+        _configuration_generation = 0
 
 
 def disable() -> None:
     """Discard queued observations when an administrator revokes the destination."""
-    global _dropped
+    global _dropped, _configuration_generation
     with _lock:
+        _configuration_generation += 1
         _dropped += sum(item[3] for item in _pending)
         _pending.clear()

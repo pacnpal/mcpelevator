@@ -67,7 +67,7 @@ class ExportUpdate(BaseModel):
             raise ValueError(
                 "destination must be an HTTP(S) URL without embedded credentials or query data"
             )
-        return value.rstrip("/")
+        return value
 
     @model_validator(mode="after")
     def protect_bearer_token(self):
@@ -123,6 +123,7 @@ def put_usage_export(
                 raise HTTPException(403, "admin role required")
 
         repo.setting_set_many(session, values, guard=guard)
+    exporter.configuration_changed()
     return {"url": payload.url}
 
 
