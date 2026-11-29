@@ -1,14 +1,15 @@
 """The catalog source registry — the single source of truth for available directories.
 
-To add a registry: write a module exposing a ``Source`` (see ``catalog.base.Source``)
-and add one instance to ``_SOURCES`` below. Nothing else in the app enumerates sources —
-the API serves this list at ``GET /api/catalog/sources`` and the SPA renders whatever it
-returns, so a new registry shows up everywhere with no further wiring.
+Built-in sources retain their registry order and default. Approved contributions are
+appended to the list served at ``GET /api/catalog/sources`` and rendered by the SPA.
 """
 
 from __future__ import annotations
 
+from sqlmodel import Session
+
 from app.catalog.base import Source
+from app.catalog.contributed import CatalogPackage, approved_sources
 from app.catalog.glama import GlamaSource
 from app.catalog.official import OfficialSource
 
@@ -23,26 +24,19 @@ DEFAULT_SOURCE: str = _SOURCES[0].id
 
 
 def enabled_sources() -> list[Source]:
-    """The sources currently offered, in display order (see ``Source.enabled``)."""
+    """Enabled built-ins in display order, also used by the catalog mirror."""
     return [s for s in _SOURCES if s.enabled()]
 
 
-def get_source(source_id: str) -> Source | None:
-    """
-    Get the catalog source registered for the given identifier.
-    
-    Parameters:
-    	source_id (str): The source identifier.
-    
-    Returns:
-    	Source | None: The matching source, or None if none is registered for the identifier
-    	or it is disabled.
-    """
+def get_source(source_id: str, session: Session) -> Source | CatalogPackage | None:
+    """Resolve a currently enabled built-in or approved contributed source."""
     src = SOURCES.get(source_id)
-    return src if src is not None and src.enabled() else None
+    if src is not None:
+        return src if src.enabled() else None
+    return next((item for item in approved_sources(session) if item.id == source_id), None)
 
 
-def source_list() -> list[dict[str, str | None]]:
+def source_list(session: Session) -> list[dict[str, str | None]]:
     """
     Return the catalog source descriptors used by the browse view.
     
@@ -57,5 +51,5 @@ def source_list() -> list[dict[str, str | None]]:
             "install_support": s.install_support,
             "attribution_url": s.attribution_url,
         }
-        for s in enabled_sources()
+        for s in [*enabled_sources(), *approved_sources(session)]
     ]

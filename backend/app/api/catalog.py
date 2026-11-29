@@ -18,6 +18,7 @@ from sqlmodel import Session
 from app.api.schemas import CatalogDetail, CatalogList, CatalogSource, CatalogVersions
 from app.catalog import registry, repository
 from app.catalog.base import CatalogUpstreamError, Source
+from app.catalog.contributed import CatalogPackage
 from app.db import get_session
 from app.registry import settings as runtime_settings
 
@@ -55,40 +56,32 @@ def _gate_list_docker(data: CatalogList, docker_enabled: bool) -> CatalogList:
     return data
 
 
-def _source(source_id: str) -> Source:
-    """
-    Resolve a catalog source by its identifier.
-    
-    Parameters:
-    	source_id (str): The catalog source identifier.
-    
-    Returns:
-    	Source: The resolved catalog source.
-    
-    Raises:
-    	HTTPException: If the source identifier is unknown.
-    """
-    src = registry.get_source(source_id)
+def _source(
+    source: str = Query(registry.DEFAULT_SOURCE),
+    session: Session = Depends(get_session),
+) -> Source | CatalogPackage:
+    """Resolve a built-in or approved catalog source by its identifier."""
+    src = registry.get_source(source, session)
     if src is None:
-        raise HTTPException(status_code=400, detail=f"unknown catalog source {source_id!r}")
+        raise HTTPException(status_code=400, detail=f"unknown catalog source {source!r}")
     return src
 
 
 @router.get("/catalog/sources", response_model=list[CatalogSource])
-async def list_sources():
+def list_sources(session: Session = Depends(get_session)):
     """
     List the available catalog sources.
     
     Returns:
     	list[CatalogSource]: The configured catalog sources and their capabilities.
     """
-    return registry.source_list()
+    return registry.source_list(session)
 
 
 @router.get("/catalog/servers", response_model=CatalogList)
 async def list_catalog_servers(
     request: Request,
-    source: str = Query(registry.DEFAULT_SOURCE),
+    src: Source | CatalogPackage = Depends(_source),
     search: str | None = Query(None),
     cursor: str | None = Query(None),
     limit: int | None = Query(None, ge=1, le=100),
@@ -98,7 +91,7 @@ async def list_catalog_servers(
     List servers from a catalog source.
     
     Parameters:
-    	source (str): Catalog source identifier.
+        src: The selected catalog source.
     	search (str | None): Search term used to filter results.
     	cursor (str | None): Pagination cursor from a previous response.
     	limit (int | None): Maximum number of servers to return.
@@ -106,7 +99,6 @@ async def list_catalog_servers(
     Returns:
     	CatalogList: The servers for the selected source and the next pagination cursor, if any.
     """
-    src = _source(source)
     try:
         data = await src.list_servers(
             request.app.state.http, search=search, cursor=cursor, limit=limit
@@ -118,7 +110,7 @@ async def list_catalog_servers(
     except CatalogUpstreamError as exc:
         raise HTTPException(status_code=503, detail=f"{src.label} directory unavailable: {exc}") from exc
     return _gate_list_docker(
-        CatalogList(source=source, servers=data["servers"], next_cursor=data["next_cursor"]),
+        CatalogList(source=src.id, servers=data["servers"], next_cursor=data["next_cursor"]),
         runtime_settings.docker_runner(session),
     )
 
@@ -127,9 +119,8 @@ async def list_catalog_servers(
 async def get_catalog_versions(
     request: Request,
     id: str = Query(..., description="the per-source server id/name from the list view"),
-    source: str = Query(registry.DEFAULT_SOURCE),
+    src: Source | CatalogPackage = Depends(_source),
 ):
-    src = _source(source)
     try:
         versions = await src.list_versions(request.app.state.http, id=id)
     except httpx.HTTPStatusError as exc:
@@ -145,7 +136,7 @@ async def get_catalog_versions(
 async def get_catalog_server(
     request: Request,
     id: str = Query(..., description="the per-source server id/name from the list view"),
-    source: str = Query(registry.DEFAULT_SOURCE),
+    src: Source | CatalogPackage = Depends(_source),
     version: str = Query("latest"),
     session: Session = Depends(get_session),
 ):
@@ -162,7 +153,6 @@ async def get_catalog_server(
     Raises:
     	HTTPException: If the source is unknown, the server is not found, or the upstream directory is unavailable.
     """
-    src = _source(source)
     try:
         detail = await src.get_detail(request.app.state.http, id=id, version=version)
     except httpx.HTTPStatusError as exc:
