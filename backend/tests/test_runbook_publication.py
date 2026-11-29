@@ -339,3 +339,10 @@ def test_owner_reopens_authored_input_including_unpublished_page(
     assert response.status_code == 200
     assert response.json()["input"]["pages"][1]["body"] == "Unpublished draft"
     assert response.json()["revision"] == receipt["revision"]
+
+
+def test_clone_directs_owner_to_create_from_blueprint(gateway, approved):
+    receipt = commit(gateway, preview(gateway).json()).json()
+    response = gateway.post(f"/api/servers/{receipt['id']}/clone", json={})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Create another published Server by previewing and committing its blueprint."

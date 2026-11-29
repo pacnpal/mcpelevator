@@ -55,3 +55,33 @@ it('reviews the published page before creating the Server from its receipt', asy
 		vi.unstubAllGlobals();
 	}
 });
+
+it('submits displayed required defaults while leaving optional fields absent', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	let input: unknown;
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/blueprints?publishable=true') return Response.json([{
+			id: 'test/flags', inputSchema: { properties: {
+				enabled: { type: 'boolean' }, count: { type: 'integer' }, note: { type: 'string' }
+			}, required: ['enabled', 'count'] }
+		}]);
+		if (url === '/api/blueprints/test/flags/preview') {
+			input = JSON.parse(String(init?.body)).input;
+			return Response.json({ title: 'Flags', tools: [], resources: [], prompts: [] });
+		}
+		return Response.json({});
+	});
+	const page = mount(Page, { target });
+	const button = (name: string) => [...target.querySelectorAll('button')].find(b => b.textContent?.trim() === name);
+	try {
+		await vi.waitFor(() => expect(button('Flags')).toBeDefined());
+		button('Flags')!.click();
+		await vi.waitFor(() => expect(button('Preview')).toBeDefined());
+		button('Preview')!.click();
+		await vi.waitFor(() => expect(input).toEqual({ enabled: false, count: 0 }));
+	} finally {
+		await unmount(page);
+		target.remove();
+		vi.unstubAllGlobals();
+	}
+});

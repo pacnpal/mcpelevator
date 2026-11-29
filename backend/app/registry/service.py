@@ -2626,6 +2626,8 @@ def clone_server(
         raise KeyError(server_id)
     if src.runner == BUILTIN_RUNNER:
         raise ValueError("the built-in mcpelevator server can't be cloned")
+    if src.runner == "publication":
+        raise ValueError("Create another published Server by previewing and committing its blueprint.")
     new_name = (name or "").strip() or f"{src.name} copy"
     return create_server(
         session,

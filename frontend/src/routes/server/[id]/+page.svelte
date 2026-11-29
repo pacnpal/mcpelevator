@@ -1038,7 +1038,7 @@
 					/>
 				{/if}
 
-				{#if server.runner !== 'mcpelevator'}
+				{#if server.runner !== 'mcpelevator' && server.runner !== 'publication'}
 					<button
 						type="button"
 						onclick={doClone}

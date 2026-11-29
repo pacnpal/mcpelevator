@@ -5,10 +5,23 @@
 	import { label, submit, type AuthoringInput, type Edit, type Blueprint, type Plan, type Row, type Scalar, type Simple } from '#lib/publication.js';
 
 	let { blueprint, initial = {}, edit }: { blueprint: Blueprint; initial?: AuthoringInput; edit?: Edit } = $props();
-	let values = $state<AuthoringInput>(untrack(() => structuredClone($state.snapshot(initial))));
+	let values = $state<AuthoringInput>(untrack(() => {
+		const { properties, required } = blueprint.inputSchema;
+		const defaults = Object.fromEntries(required.map(name => {
+			const rule = properties[name];
+			return [name, rule.type === 'array' ? [] : scalarDefault(rule)];
+		}));
+		return { ...defaults, ...structuredClone($state.snapshot(initial)) };
+	}));
 	let plan = $state<Plan | null>(null);
 	let busy = $state(false);
 	let error = $state('');
+
+	function scalarDefault(rule: Simple): Scalar {
+		if (rule.type === 'boolean') return false;
+		if (rule.type === 'integer') return 0;
+		return '';
+	}
 
 	function rows(key: string): Row[] {
 		const value = values[key];
@@ -17,7 +30,7 @@
 
 	function addRow(key: string, properties: Record<string, Simple>) {
 		const row = Object.fromEntries(Object.entries(properties).map(([name, rule]) =>
-			[name, rule.type === 'boolean' ? false : rule.type === 'integer' ? 0 : '']
+			[name, scalarDefault(rule)]
 		));
 		values[key] = [...rows(key), row];
 		plan = null;
