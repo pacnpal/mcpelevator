@@ -12,6 +12,7 @@ def test_personal_endpoint_requires_an_owner_credential_even_when_open(client, b
     server = client.get(built.removesuffix("/account-setup")).raise_for_status().json()
     result = client.post(
         f"/s/{server['slug']}/mcp",
+        headers={"authorization": ""},
         json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
     )
     assert result.status_code == 401
@@ -62,22 +63,114 @@ async def stdio_group(servers):
         await hub.close()
 
 
-def test_group_credential_alone_cannot_read_a_personal_list(client, built):
-    import asyncio
+@pytest.mark.parametrize("desktop", ["unowned"], indirect=True)
+def test_assign_then_mint_owner_token_for_direct_and_group_reads(
+    client, desktop, monkeypatch
+):
+    from unittest.mock import patch
 
-    client.post(built + "/login").raise_for_status()
-    server = client.get(built.removesuffix("/account-setup")).json()
-    client.put("/api/groups/lab", json={"members": [server["id"]]}).raise_for_status()
-    group_token = mint(client, {}, "group:lab")
+    import httpx
+    from app.config import get_settings
+    from fastmcp import Client
+    from fastmcp.client.transports import StdioTransport
+    from fastmcp.server import create_proxy
 
-    async def call():
-        async with stdio_group([server]) as gateway:
-            return await group_read(gateway, server["slug"], group_token)
-
+    url = desktop.removesuffix("/account-setup")
+    sid = client.get(url).raise_for_status().json()["id"]
+    historical = mint(client, {}, sid)
+    admin = _bearer(mint(client, {}, "control"))
     try:
-        assert "Fixture owner list" not in str(asyncio.run(call()))
+        user = (
+            client.post(
+                "/api/users",
+                json={
+                    "name": "List owner",
+                    "role": "member",
+                    "local_runners": True,
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        credential = (
+            client.post(f"/api/users/{user['id']}/credentials")
+            .raise_for_status()
+            .json()
+        )
+        member = _bearer(credential["token"])
+        client.patch(
+            "/api/settings", headers=admin, json={"control_plane_auth": "always"}
+        ).raise_for_status()
+        client.patch(
+            url, headers=admin, json={"owner_id": user["id"]}
+        ).raise_for_status()
+        client.post(desktop + "/build", headers=member).raise_for_status()
+        client.post(desktop + "/login", headers=member).raise_for_status()
+        token = mint(client, member, sid)
+        credentials = client.get("/api/tokens", headers=admin).raise_for_status().json()
+        issuers = {c["prefix"]: c["user_id"] for c in credentials if c["scope"] == sid}
+        assert issuers[historical[:12]] is None
+        assert issuers[token[:12]] == user["id"]
+        server = client.get(url, headers=member).raise_for_status().json()
+        client.put(
+            "/api/groups/lab", headers=admin, json={"members": [sid]}
+        ).raise_for_status()
+        group_token = mint(client, admin, "group:lab")
+        client.patch(
+            "/api/settings", headers=admin, json={"default_auth_provider": "bearer"}
+        ).raise_for_status()
+        path = f"/s/{server['slug']}/mcp"
+        assert (
+            client.post(path, headers=_bearer(historical), json={}).status_code == 403
+        )
+
+        # Only the bridge's loopback socket is replaced. Both HTTP MCP routes
+        # dispatch to the signed-in CLI fixture through actual stdio transports.
+        transport = StdioTransport(
+            command=server["command"],
+            args=server["args"],
+            env=server["env"],
+            cwd=get_settings().data_dir / "repos" / sid,
+        )
+        bridge = create_proxy(Client(transport)).http_app(stateless_http=True)
+        monkeypatch.setattr(
+            client.app.state.supervisor, "endpoint", lambda slug: ("127.0.0.1", 49100)
+        )
+
+        async def reads():
+            async with (
+                bridge.router.lifespan_context(bridge),
+                httpx.AsyncClient(transport=httpx.ASGITransport(app=bridge)) as http,
+                stdio_group([server]) as gateway,
+            ):
+                with patch.dict(client.app.state._state, http=http):
+                    direct = await tool_result(client.app, path, "lists", token)
+                assert (
+                    not direct.is_error
+                    and "Fixture owner list" in direct.content[0].text
+                )
+                grouped = server["slug"] + "_lists"
+                for proof in (None, historical):
+                    assert (
+                        await tool_result(
+                            gateway, "/g/lab/mcp", grouped, group_token, proof
+                        )
+                    ).is_error
+                allowed = await tool_result(
+                    gateway, "/g/lab/mcp", grouped, group_token, token
+                )
+                assert (
+                    not allowed.is_error
+                    and "Fixture owner list" in allowed.content[0].text
+                )
+
+        client.portal.call(reads)
     finally:
-        client.delete("/api/groups/lab").raise_for_status()
+        client.patch(
+            "/api/settings", headers=admin, json={"default_auth_provider": "none"}
+        )
+        client.delete("/api/groups/lab", headers=admin)
+        _reset()
 
 
 async def group_read(gateway, slug, group_token, owner_token=None):
@@ -148,7 +241,7 @@ def test_transfer_ends_active_signin(client, built, tmp_path, monkeypatch):
     try:
         admin, _, uid = _setup(client, local_runners=True)
         with ThreadPoolExecutor() as pool:
-            login = pool.submit(client.post, built + "/login", headers=admin)
+            login = pool.submit(client.post, built + "/login")
             try:
                 wait_for_file(marker)
                 client.patch(
@@ -476,6 +569,7 @@ def test_transfer_keeps_owner_when_logout_leaves_local_session(
 ):
     url = built.removesuffix("/account-setup")
     client.post(built + "/login").raise_for_status()
+    old_owner = client.get(url).raise_for_status().json()["owner_id"]
     monkeypatch.setenv("FIXTURE_LOGOUT_RETAINS_SESSION", "1")
     if rejected:
         monkeypatch.setenv("FIXTURE_STATUS_REJECTED", "1")
@@ -483,7 +577,7 @@ def test_transfer_keeps_owner_when_logout_leaves_local_session(
         admin, _, uid = _setup(client, local_runners=True)
         handoff = client.patch(url, headers=admin, json={"owner_id": uid})
         assert handoff.status_code == 409
-        assert client.get(url, headers=admin).json()["owner_id"] is None
+        assert client.get(url, headers=admin).json()["owner_id"] == old_owner
     finally:
         _reset()
 
@@ -504,7 +598,7 @@ def test_editing_restored_setup_preserves_its_owner_gate(client, built):
         .json()
     )
     client.patch(f"/api/servers/{restored['id']}", json={"env": {}}).raise_for_status()
-    assert client.post(f"/s/{restored['slug']}/mcp", json={}).status_code == 401
+    assert client.post(f"/s/{restored['slug']}/mcp", headers={"authorization": ""}, json={}).status_code == 401
 
 
 def test_group_stops_dispatching_to_a_retired_member_before_next_sync(client):
@@ -550,3 +644,37 @@ def test_group_stops_dispatching_to_a_retired_member_before_next_sync(client):
     finally:
         client.delete("/api/groups/lab")
         client.delete(f"/api/servers/{server['id']}")
+
+
+@pytest.mark.parametrize("desktop", ["unowned"], indirect=True)
+def test_historical_null_owner_token_cannot_open_a_personal_server(client, desktop):
+    url = desktop.removesuffix("/account-setup")
+    unowned = client.get(url).raise_for_status().json()
+    historical = mint(client, {}, unowned["id"])
+    try:
+        admin, member, uid = _setup(client, local_runners=True)
+        client.patch(url, headers=admin, json={"owner_id": uid}).raise_for_status()
+        client.post(desktop + "/build", headers=member).raise_for_status()
+        client.patch(url, headers=admin, json={"owner_id": None}).raise_for_status()
+        read = client.post(f"/s/{unowned['slug']}/mcp", headers=_bearer(historical), json={})
+        assert read.status_code == 403
+    finally:
+        _reset()
+
+
+@pytest.mark.parametrize("desktop", ["unowned"], indirect=True)
+def test_unowned_setup_requires_assignment_before_provisioning(client, desktop):
+    for action in ("build", "login", "start"):
+        response = client.post(f"{desktop}/{action}")
+        assert response.status_code == 409
+        assert "named owner" in response.json()["detail"]
+    server = client.get(desktop.removesuffix("/account-setup")).raise_for_status().json()
+    assert server["env"] == {} and not server["enabled"]
+
+
+@pytest.mark.parametrize("desktop", ["unowned"], indirect=True)
+def test_unowned_setup_offers_assignment_instead_of_login_commands(client, desktop):
+    info = client.get(desktop).raise_for_status().json()
+    assert info["state"] == "owner-required"
+    assert "named owner" in info["remedy"]
+    assert "commands" not in info and "terminal" not in info

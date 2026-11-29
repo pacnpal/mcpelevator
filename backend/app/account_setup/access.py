@@ -31,7 +31,7 @@ def require_owner(session, server, token_hash):
     credential = repo.get_token_by_hash(session, token_hash)
     if (
         credential
-        and server.owner_id
+        and server.owner_id is not None
         and credential.user_id == server.owner_id
         and credential.scope == server.id
     ):

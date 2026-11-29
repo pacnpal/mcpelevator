@@ -50,7 +50,13 @@ MEMORY_HANDOFF = {
 }
 
 
-def owned_server(server_id: str, session: Db, principal: Caller):
+OWNER_REQUIRED = (
+    "Assign a named owner with local-runner permission in Edit Server, "
+    "enable control-plane authentication, and sign in as that owner."
+)
+
+
+def visible_setup_server(server_id: str, session: Db, principal: Caller):
     server = visible_server(principal, session, server_id)
     if server.owner_id != principal.user_id:
         raise HTTPException(403, "Only the Server owner can set up its account.")
@@ -58,13 +64,22 @@ def owned_server(server_id: str, session: Db, principal: Caller):
     return server
 
 
+def owned_server(server_id: str, session: Db, principal: Caller):
+    server = visible_setup_server(server_id, session, principal)
+    if server.owner_id is None:
+        raise HTTPException(409, OWNER_REQUIRED)
+    return server
+
+
 Owned = Annotated[Server, Depends(owned_server)]
 
 
 @router.get("")
-def describe(session: Db, server: Owned):
+def describe(session: Db, server: Annotated[Server, Depends(visible_setup_server)]):
     item = approved_provider(session, server)
     if item:
+        if server.owner_id is None:
+            return {"state": "owner-required", "remedy": OWNER_REQUIRED}
         p = item.provider
         terminal = None
         if p.terminal:

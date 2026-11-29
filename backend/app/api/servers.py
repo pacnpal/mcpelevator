@@ -644,10 +644,9 @@ async def update_server(
             )
             old_owner = current.owner_id
             if old_owner is not None and old_owner != new_owner:
-                # The former owner's data-plane tokens for this server: they can no
-                # longer see or manage it, so a token they minted must not keep
-                # authorizing its /s endpoint. Tokens minted by admins (user_id
-                # NULL or another user) are deliberate grants and stay.
+                # Revoke this owner's Server tokens on transfer. Other issuers'
+                # tokens retain their ordinary scope. Personal reads separately
+                # require the token issuer to be the current named owner.
                 stale = [
                     t.id
                     for t in repo.list_tokens(session)
