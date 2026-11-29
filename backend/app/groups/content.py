@@ -26,7 +26,7 @@ from fastmcp.skills.models import (
     ListSkillsResult,
 )
 from mcp.shared.exceptions import MCPError
-from mcp.types import InputRequiredResult, ResourceLink, TextResourceContents
+from mcp.types import InputRequiredResult, ResourceLink, TextContent, TextResourceContents
 from mcp_types import INVALID_PARAMS
 
 from app.api.tool_artifacts import ARTIFACT_META, _uri
@@ -38,6 +38,7 @@ from app.bridge.skills import SKILLS, VERSIONS, negotiated_settings
 _SKILL = "mcpe-content://group.content/"
 _LINK = "mcpe-link://group.content/"
 _VIEW = "ui://group.content/"
+_PUBLICATION_CITATION = "mcpelevator.io/publication-citation"
 logger = logging.getLogger(__name__)
 
 
@@ -200,14 +201,25 @@ class MemberLinks(Middleware):
     def project_result(self, result):
         if not any(isinstance(item, ResourceLink) for item in result.content):
             return result
-        return result.model_copy(
-            update={
-                "content": [
-                    self.resource_link(item) if isinstance(item, ResourceLink) else item
-                    for item in result.content
-                ]
-            }
-        )
+        content = []
+        citations = {}
+        for item in result.content:
+            if isinstance(item, ResourceLink):
+                link = self.resource_link(item)
+                if (item.meta or {}).get(_PUBLICATION_CITATION) is True:
+                    original, scoped = str(item.uri), str(link.uri)
+                    citations[original] = scoped
+                    if item.name == original:
+                        link = link.model_copy(update={"name": scoped})
+                item = link
+            content.append(item)
+        if citations:
+            for index, item in enumerate(content):
+                if isinstance(item, TextContent):
+                    citation, newline, original = item.text.rpartition("\n")
+                    if newline and (scoped := citations.get(original)):
+                        content[index] = item.model_copy(update={"text": f"{citation}\n{scoped}"})
+        return result.model_copy(update={"content": content})
 
 
 class ContentReads(Middleware):

@@ -2,7 +2,7 @@
 
 import secrets
 import time
-from typing import Annotated
+from typing import Annotated, Literal
 
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
@@ -32,10 +32,26 @@ ResourceUri = Annotated[
 Content = Annotated[str, Limit(min_length=1, max_length=131072)]
 
 
+class PublishedArtifact(WireModel):
+    title: str = Limit(min_length=1, max_length=200)
+    citation: str = Limit(min_length=1, max_length=1024)
+    kind: Literal["source", "preview", "export"]
+
+
+class WorkspaceTarget(WireModel):
+    id: str = Limit(min_length=1, max_length=200)
+    label: str = Limit(min_length=1, max_length=200)
+    revision: str | None = Limit(default=None, min_length=1, max_length=128)
+
+
 class Publication(WireModel):
     workflow: Graph | None = None
     pages: dict[ResourceUri, Content] = Limit(max_length=128)
     messages: dict[ComponentName, Content] = Limit(max_length=128)
+    artifacts: dict[ResourceUri, PublishedArtifact] = Limit(
+        default_factory=dict, max_length=128
+    )
+    workspace: WorkspaceTarget | None = None
 
 
 class PublishedRevision(SQLModel, table=True):
@@ -99,7 +115,7 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     )
     session.add(revision)
     session.commit()
-    return {
+    receipt = {
         **{
             k: v
             for k, v in plan.items()
@@ -112,6 +128,15 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
         "preview_id": revision.id,
         "expires_at": revision.expires,
     }
+    if workspace := (plan.get("publication") or {}).get("workspace"):
+        receipt["workspace"] = {
+            "target": {
+                **workspace,
+                "revision": workspace.get("revision") or "unknown",
+            },
+            "execution": {"location": "gateway", "native_target": "unknown"},
+        }
+    return receipt
 
 
 def editable_server(session, principal, key, server_id, expected):

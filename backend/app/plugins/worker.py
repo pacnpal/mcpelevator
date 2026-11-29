@@ -58,6 +58,7 @@ class PreviewPlan(WireModel):
         if (
             self.resources != list(self.publication.pages)
             or self.prompts != list(self.publication.messages)
+            or not self.publication.artifacts.keys() <= self.publication.pages.keys()
             or len(self.tools) > 1
             or any(
                 not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", name)
