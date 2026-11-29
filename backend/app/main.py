@@ -26,6 +26,7 @@ from app.api import catalog as catalog_api
 from app.api import diagnostics as diagnostics_api
 from app.api import groups as groups_api
 from app.api import health as health_api
+from app.api import playground_cases as playground_cases_api
 from app.api import scim as scim_api
 from app.api import servers as servers_api
 from app.api import settings as settings_api
@@ -328,6 +329,7 @@ def create_app() -> FastAPI:
     gated = [Depends(require_control_plane)]
     app.include_router(servers_api.router, prefix="/api", dependencies=gated)
     app.include_router(diagnostics_api.router, prefix="/api", dependencies=gated)
+    app.include_router(playground_cases_api.router, prefix="/api", dependencies=gated)
     app.include_router(catalog_api.router, prefix="/api", dependencies=gated)
     app.include_router(tokens_api.router, prefix="/api", dependencies=gated)
     app.include_router(settings_api.router, prefix="/api", dependencies=gated)

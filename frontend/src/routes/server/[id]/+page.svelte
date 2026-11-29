@@ -36,6 +36,7 @@
 	import StatePill from '#lib/components/StatePill.svelte';
 	import ToolLabelModal from '#lib/components/ToolLabelModal.svelte';
 	import ToolRunner from '#lib/components/ToolRunner.svelte';
+	import SavedPlaygroundCases from '#lib/components/SavedPlaygroundCases.svelte';
 	import UsageChart from '#lib/components/UsageChart.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
 	import { quoteIfNeeded, withPin } from '#lib/uvxPin.js';
@@ -1766,6 +1767,16 @@
 				{/if}
 			</div>
 		{/if}
+
+		{#key server.id}
+			<SavedPlaygroundCases
+				serverId={server.id}
+				route={`/s/${server.slug}/mcp`}
+				toolNames={server.tool_names ?? []}
+				runnable={server.state === 'running' && server.transports.mcp_http && !activeStartup}
+				requiresToken={server.auth !== 'none'}
+			/>
+		{/key}
 
 		<!-- Usage: what has actually been called, and what never has -->
 		<div

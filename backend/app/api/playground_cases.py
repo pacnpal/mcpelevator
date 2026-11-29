@@ -1,0 +1,475 @@
+"""Author and run synthetic verification cases against a Server's direct MCP tools."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+import httpx2
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastmcp import Client
+from fastmcp.client.transports import http as mcp_http
+from jsonschema import Draft202012Validator, SchemaError
+from jsonschema.validators import validator_for
+from mcp import MCPError, types
+from referencing import Registry
+from referencing.exceptions import Unresolvable
+from pydantic import (
+    BaseModel, ConfigDict, Field, JsonValue, StringConstraints, ValidationError, model_validator,
+)
+from sqlmodel import Session, select
+
+from app.auth import cf_access, policy
+from app.auth.middleware import enforce
+from app.auth.sign_in import BROWSER_HEADERS
+from app.auth.principal import Principal, current_principal, refresh
+from app.bridge.host import UPSTREAM_META_KEY
+from app.db import get_engine, repo
+from app.db.models import BUILTIN_RUNNER, Server
+from app.db.playground_case import SavedPlaygroundCase
+from app.registry.service import config_write_lock
+from app.runners.builtin import ORIGINAL_HOST_HEADER
+from app.util import hash_token
+
+router = APIRouter(prefix="/servers/{server_id}/playground/cases")
+Caller = Annotated[Principal, Depends(current_principal)]
+DirectToken = Annotated[str | None, Header(alias="X-MCPE-Verification-Token")]
+
+
+class Assertion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pointer: str = Field(max_length=512, pattern=r"^(?:/(?:[^~]|~[01])*)?$")
+    equals: JsonValue
+
+
+class CaseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    tool_name: str = Field(min_length=1, max_length=1024)
+    arguments: dict[str, JsonValue]
+    assertions: list[Assertion] = Field(min_length=1, max_length=32)
+    timeout_s: float = Field(default=60, ge=1, le=300)
+
+    @model_validator(mode="after")
+    def finite_json(self):
+        try:
+            json.dumps(self.arguments, allow_nan=False)
+            json.dumps([assertion.equals for assertion in self.assertions], allow_nan=False)
+        except ValueError as exc:
+            raise ValueError("case values must be valid JSON") from exc
+        return self
+
+
+class CaseView(CaseInput):
+    id: UUID
+    route: str
+    upstream_name: str
+    contract_revision: str
+    pending_run_id: UUID | None
+    reconcile_after: float | None
+
+
+class RunResult(BaseModel):
+    status: Literal["passed", "failed", "unknown"]
+    failure: Literal["target", "schema", "assertion", "tool", "protocol", "transport", "deadline"] | None = None
+    detail: str | None = None
+    pointer: str | None = None
+
+
+def _failure(category, *, unknown: bool = False, **details) -> RunResult:
+    return RunResult(status="unknown" if unknown else "failed", failure=category, **details)
+
+
+def _visible(session: Session, server_id: str, caller: Principal) -> Server:
+    fresh = refresh(session, caller)
+    if fresh is None:
+        raise HTTPException(
+            status_code=401, detail="control-plane auth required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return policy.require_visible_server(fresh, repo.get_server(session, server_id))
+
+
+def _case(session: Session, server: Server, case_id: UUID) -> SavedPlaygroundCase:
+    row = session.get(SavedPlaygroundCase, (server.id, str(case_id)))
+    if row is None or row.owner_id != server.owner_id:
+        raise HTTPException(status_code=404, detail="saved case not found")
+    return row
+
+
+def _view(row: SavedPlaygroundCase) -> CaseView:
+    return CaseView(
+        **row.definition, id=row.id, route=row.route, upstream_name=row.upstream_name,
+        contract_revision=row.contract_revision,
+        pending_run_id=row.pending_run_id, reconcile_after=row.reconcile_after,
+    )
+
+
+def _route(server: Server) -> str:
+    return f"/s/{server.slug}/mcp"
+
+
+def _target_snapshot(server: Server) -> tuple:
+    return server.owner_id, server.config_hash, server.slug, server.enabled, server.auth_provider
+
+
+async def _direct_headers(request: Request, server: Server, token: str | None) -> dict[str, str]:
+    if not server.mcp_http:
+        raise HTTPException(status_code=409, detail="direct MCP exposure is disabled")
+    # Judge the real endpoint's policy using this peer and Host/Origin. Never
+    # let an /api sign-in cookie or CSRF header reach the data plane.
+    headers = [(key, value) for key, value in request.scope["headers"]
+               if key.decode() not in BROWSER_HEADERS | {"x-mcpe-verification-token"}
+               and not (token is not None and key == b"authorization")]
+    if token is not None:
+        if len(token) > 8192 or not token.isascii() or any(ord(char) < 33 for char in token):
+            raise HTTPException(status_code=403, detail="invalid direct route credential")
+        headers.append((b"authorization", f"Bearer {token}".encode("ascii")))
+    path = _route(server)
+    target = Request({**request.scope, "path": path, "raw_path": path.encode(),
+                      "query_string": b"", "headers": headers, "state": {}})
+    try:
+        await enforce(target, server)
+        if server.runner == BUILTIN_RUNNER:
+            from app.control_mcp import authorize_edge
+
+            authorize_edge(target)
+    except HTTPException as exc:
+        # This is the target credential, which is independent of the dashboard login.
+        raise HTTPException(
+            status_code=403, detail=f"Direct route access refused: {exc.detail}",
+        ) from exc
+    if server.runner != BUILTIN_RUNNER:
+        return {}
+    return {
+        **{key: target.headers[key] for key in ("authorization", cf_access.HEADER)
+           if key in target.headers},
+        ORIGINAL_HOST_HEADER: target.headers.get("host", ""),
+    }
+
+
+def _running_unit(request: Request, server: Server):
+    unit = request.app.state.supervisor.unit(server.id)
+    if (
+        not server.enabled or unit is None or unit.state != "running" or unit.port is None
+        or unit.slug != server.slug or unit.config_hash != server.config_hash
+    ):
+        raise HTTPException(status_code=409, detail="current Server activation is not running")
+    return unit, unit.pid, unit.port
+
+
+class _BridgeWire:
+    unavailable = False
+
+    async def observe(self, response: httpx2.Response) -> None:
+        if response.request.method == "POST" and (
+            response.is_redirect or response.status_code >= 500
+        ):
+            self.unavailable = True
+
+    def http_client(self, *, headers=None, auth=None, timeout=None, follow_redirects=False):
+        client = mcp_http.create_mcp_http_client(headers=headers, auth=auth, timeout=timeout)
+        # The SDK can follow same-origin 307/308 even with httpx redirects off.
+        # The bridge's exact route needs no redirect, and following one could repeat a write.
+        client.max_redirects = 0
+        client.event_hooks.setdefault("response", []).append(self.observe)
+        return client
+
+    def client(self, unit, timeout: float, headers: dict[str, str]) -> Client:
+        transport = mcp_http.StreamableHttpTransport(
+            f"http://{unit.host}:{unit.port}/mcp", headers=headers, httpx_client_factory=self.http_client,
+        )
+        return Client(transport, timeout=timeout)
+
+
+def _upstream_name(tool: types.Tool) -> str:
+    identity = (tool.meta or {}).get(UPSTREAM_META_KEY)
+    if isinstance(identity, dict) and isinstance(identity.get("name"), str):
+        return identity["name"]
+    return tool.name
+
+
+def _choose_tool(
+    tools: list[types.Tool], server: Server, name: str, upstream_name: str | None = None,
+) -> types.Tool | None:
+    listed = [tool for tool in tools if tool.name == name]
+    if listed:
+        if len(listed) == 1 and (upstream_name is None or _upstream_name(listed[0]) == upstream_name):
+            return listed[0]
+        return None
+    if upstream_name is not None:
+        override = (server.tool_overrides or {}).get(upstream_name) or {}
+        if name in (override.get("aliases") or ()):
+            expected = override.get("name") or upstream_name
+            matches = [
+                tool for tool in tools
+                if tool.name == expected and _upstream_name(tool) == upstream_name
+            ]
+            if len(matches) == 1:
+                return matches[0]
+    return None
+
+
+@router.get("")
+def list_cases(server_id: str, caller: Caller) -> list[CaseView]:
+    with Session(get_engine()) as session:
+        server = _visible(session, server_id, caller)
+        rows = session.exec(select(SavedPlaygroundCase).where(
+            SavedPlaygroundCase.server_id == server.id, SavedPlaygroundCase.owner_id == server.owner_id,
+        )).all()
+        return sorted((_view(row) for row in rows), key=lambda case: (case.label.casefold(), case.id))
+
+
+@router.delete("/{case_id}", status_code=204)
+def delete_case(server_id: str, case_id: UUID, caller: Caller):
+    with config_write_lock(), Session(get_engine()) as session:
+        server = _visible(session, server_id, caller)
+        row = session.get(SavedPlaygroundCase, (server.id, str(case_id)))
+        if row is None or row.owner_id != server.owner_id:
+            return
+        if row.pending_run_id:
+            raise HTTPException(status_code=409, detail="reconcile the prior run before deleting")
+        session.delete(row)
+        session.commit()
+
+
+@router.get("/{case_id}")
+def get_case(server_id: str, case_id: UUID, caller: Caller) -> CaseView:
+    with Session(get_engine()) as session:
+        return _view(_case(session, _visible(session, server_id, caller), case_id))
+
+
+@router.put("/{case_id}")
+async def save_case(
+    server_id: str, case_id: UUID, payload: CaseInput, request: Request, caller: Caller,
+    direct_token: DirectToken = None,
+) -> CaseView:
+    with Session(get_engine()) as session:
+        server = _visible(session, server_id, caller)
+    activation = _running_unit(request, server)
+    supervisor = request.app.state.supervisor
+    try:
+        async with asyncio.timeout(payload.timeout_s):
+            headers = await _direct_headers(request, server, direct_token)
+            supervisor.request_started(server_id)
+            try:
+                async with _BridgeWire().client(activation[0], payload.timeout_s, headers) as client:
+                    tools = await client.list_tools()
+            finally:
+                supervisor.request_finished(server_id)
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="tool discovery timed out") from exc
+    except (MCPError, httpx2.HTTPError, OSError, RuntimeError, ValidationError) as exc:
+        raise HTTPException(status_code=502, detail="tool discovery failed") from exc
+    with Session(get_engine()) as session:
+        previous = session.get(SavedPlaygroundCase, (server_id, str(case_id)))
+        upstream_name = (
+            previous.upstream_name
+            if previous is not None and previous.owner_id == server.owner_id
+            and previous.definition["tool_name"] == payload.tool_name
+            else None
+        )
+    tool = _choose_tool(tools, server, payload.tool_name, upstream_name)
+    if tool is None:
+        raise HTTPException(status_code=404, detail="tool is not exposed")
+    contract = tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+    revision = hash_token(json.dumps(contract, sort_keys=True, separators=(",", ":")))
+    def persist() -> CaseView:
+        with config_write_lock(), Session(get_engine()) as session:
+            current = _visible(session, server_id, caller)
+            if (
+                _target_snapshot(current) != _target_snapshot(server)
+                or _running_unit(request, current) != activation
+            ):
+                raise HTTPException(status_code=409, detail="Server changed during discovery")
+            existing = session.get(SavedPlaygroundCase, (server_id, str(case_id)))
+            if existing is not None and existing.owner_id == server.owner_id and existing.pending_run_id:
+                raise HTTPException(status_code=409, detail="reconcile the prior run before editing")
+            definition = payload.model_dump(mode="json")
+            if (
+                existing is not None and existing.owner_id == server.owner_id
+                and existing.route == _route(server) and json.dumps(existing.definition, sort_keys=True) == json.dumps(definition, sort_keys=True)
+            ):
+                return _view(existing)
+            row = session.merge(SavedPlaygroundCase(
+                server_id=server_id, id=str(case_id), owner_id=server.owner_id,
+                route=_route(server), upstream_name=_upstream_name(tool),
+                contract_revision=revision, definition=definition,
+            ))
+            result = _view(row)
+            session.commit()
+            return result
+
+    return await run_in_threadpool(persist)
+
+
+def _valid(schema: dict, value: JsonValue) -> bool:
+    # Resolve local references only. A remote contract must never make the gateway
+    # retrieve arbitrary URLs during verification.
+    validator = validator_for(schema, default=Draft202012Validator)
+    try:
+        validator.check_schema(schema)
+        return validator(schema, registry=Registry()).is_valid(value)
+    except (SchemaError, Unresolvable, RecursionError):
+        return False
+
+
+def _assertion_matches(result: JsonValue, assertion: Assertion) -> bool:
+    current = result
+    if assertion.pointer:
+        for escaped in assertion.pointer.split("/")[1:]:
+            part = escaped.replace("~1", "/").replace("~0", "~")
+            if isinstance(current, dict) and part in current:
+                current = current[part]
+            elif (
+                isinstance(current, list) and part.isascii() and part.isdecimal()
+                and (part == "0" or not part.startswith("0")) and int(part) < len(current)
+            ):
+                current = current[int(part)]
+            else:
+                return False
+    return Draft202012Validator({"const": assertion.equals}).is_valid(current)
+
+
+def _claim_run(
+    server: Server, case: CaseView, caller: Principal, attempt: str,
+    deadline: float, reconcile_after: float,
+) -> None:
+    with config_write_lock(), Session(get_engine()) as session:
+        current = _visible(session, server.id, caller)
+        row = _case(session, current, case.id)
+        if row.pending_run_id:
+            raise HTTPException(status_code=409, detail="a prior run is pending or needs reconciliation")
+        if (
+            _target_snapshot(current) != _target_snapshot(server)
+            or _view(row).model_dump_json() != case.model_dump_json()
+        ):
+            raise HTTPException(status_code=409, detail="target or case changed before dispatch")
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        row.pending_run_id = attempt
+        row.reconcile_after = reconcile_after
+        session.commit()
+
+
+def _clear_run(server_id: str, case_id: UUID, attempt: str) -> None:
+    with config_write_lock(), Session(get_engine()) as session:
+        row = session.get(SavedPlaygroundCase, (server_id, str(case_id)))
+        if row is not None and row.pending_run_id == attempt:
+            row.pending_run_id = None
+            row.reconcile_after = None
+            session.commit()
+
+
+@router.post("/{case_id}/reconcile/{attempt_id}", status_code=204)
+def reconcile_run(server_id: str, case_id: UUID, attempt_id: UUID, caller: Caller):
+    with config_write_lock(), Session(get_engine()) as session:
+        row = _case(session, _visible(session, server_id, caller), case_id)
+        if row.pending_run_id is None:
+            return
+        if row.pending_run_id != str(attempt_id) or time.time() < row.reconcile_after:
+            raise HTTPException(status_code=409, detail="the requested run cannot be reconciled yet")
+        row.pending_run_id = None
+        row.reconcile_after = None
+        session.commit()
+
+
+@router.post("/{case_id}/run")
+async def run_case(
+    server_id: str, case_id: UUID, request: Request, caller: Caller, direct_token: DirectToken = None,
+) -> RunResult:
+    with Session(get_engine()) as session:
+        server = _visible(session, server_id, caller)
+        case = _view(_case(session, server, case_id))
+    if case.pending_run_id:
+        raise HTTPException(status_code=409, detail="a prior run is pending or needs reconciliation")
+    if case.route != _route(server):
+        return _failure("target", detail="Saved route has changed")
+
+    supervisor = request.app.state.supervisor
+    attempt = None
+    terminal = False
+    deadline = time.monotonic() + case.timeout_s
+    reconcile_after = time.time() + case.timeout_s
+    activation = _running_unit(request, server)
+    wire = _BridgeWire()
+    try:
+        async with asyncio.timeout(case.timeout_s):
+            headers = await _direct_headers(request, server, direct_token)
+            supervisor.request_started(server_id)
+            try:
+                async with wire.client(activation[0], case.timeout_s, headers) as client:
+                    tools = await client.list_tools()
+                    tool = _choose_tool(tools, server, case.tool_name, case.upstream_name)
+                    if tool is None:
+                        return _failure("target", detail="Saved name does not reach the recorded tool")
+                    if not _valid(tool.input_schema, case.arguments):
+                        return _failure("schema", detail="Input schema validation failed")
+                    # Recheck the data-plane policy after discovery, before any tool
+                    # dispatch. The claim also rechecks current Server and case ownership.
+                    attempt = str(uuid4())
+                    await run_in_threadpool(_claim_run, server, case, caller, attempt, deadline, reconcile_after)
+                    terminal = True  # No tool request has been sent at this point.
+                    await _direct_headers(request, server, direct_token)
+                    if _running_unit(request, server) != activation:
+                        return _failure("target", detail="Server activation changed before dispatch")
+                    with Session(get_engine()) as session:
+                        current = _visible(session, server_id, caller)
+                        if _target_snapshot(current) != _target_snapshot(server):
+                            return _failure("target", detail="Server changed before dispatch")
+                    terminal = False
+                    wire.unavailable = False
+                    # One wire request. The interactive driver can issue more tools/call.
+                    result = await client.session.send_request(
+                        types.CallToolRequest(params=types.CallToolRequestParams(
+                            name=case.tool_name, arguments=case.arguments,
+                        )),
+                        types.CallToolResult,
+                    )
+                    terminal = True
+            finally:
+                supervisor.request_finished(server_id)
+    except TimeoutError:
+        return _failure("deadline", unknown=attempt is not None and not terminal)
+    except MCPError as exc:
+        if exc.code == types.REQUEST_TIMEOUT:
+            return _failure("deadline", unknown=attempt is not None and not terminal)
+        if wire.unavailable or exc.code == types.CONNECTION_CLOSED:
+            return _failure("transport", unknown=attempt is not None and not terminal)
+        terminal = exc.code in (types.METHOD_NOT_FOUND, types.INVALID_PARAMS)
+        return _failure("protocol", unknown=attempt is not None and not terminal)
+    except ValidationError:
+        return _failure("protocol", unknown=attempt is not None and not terminal)
+    except (httpx2.HTTPError, OSError, RuntimeError):
+        return _failure("transport", unknown=attempt is not None and not terminal)
+    finally:
+        if attempt is not None:
+            if terminal:
+                await run_in_threadpool(_clear_run, server_id, case_id, attempt)
+            with Session(get_engine()) as session:
+                current = repo.get_server(session, server_id)
+                fresh = refresh(session, caller)
+                # A post-dispatch refusal must not trigger the dashboard's
+                # automatic Sign-in session refresh and retry on 401.
+                if (
+                    fresh is None or current is None or current.owner_id != server.owner_id
+                    or not policy.can_view_server(fresh, current)
+                ):
+                    raise HTTPException(status_code=404, detail="saved case not found")
+    if result.is_error:
+        return _failure("tool")
+    if tool.output_schema is not None and (
+        result.structured_content is None or not _valid(tool.output_schema, result.structured_content)
+    ):
+        return _failure("schema", detail="Output schema validation failed")
+    document = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+    for assertion in case.assertions:
+        if not _assertion_matches(document, assertion):
+            return _failure("assertion", pointer=assertion.pointer)
+    return RunResult(status="passed")
