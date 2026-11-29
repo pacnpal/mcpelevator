@@ -1,7 +1,7 @@
-"""Operator-initiated checks of one visible Server's direct MCP route."""
+"""Operator-initiated checks of one visible Server's direct or selected group MCP route."""
 
 import asyncio
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session
@@ -12,7 +12,8 @@ from app.auth.principal import Principal, current_principal
 from app.config import get_settings
 from app.db import get_session, repo
 from app.db.models import utcnow
-from app.diagnostics import diagnose, visible_now
+from app.diagnostics import VERSION, diagnose, visible_now
+from app.group_diagnostics import diagnose_group
 
 router = APIRouter()
 
@@ -23,15 +24,24 @@ async def check_connection(
     request: Request,
     session: Annotated[Session, Depends(get_session)],
     principal: Annotated[Principal, Depends(current_principal)],
+    group: str | None = None,
+    protocol_revision: Literal["2026-07-28", "2025-11-25"] = "2026-07-28",
 ):
     server = require_visible_server(principal, repo.get_server(session, server_id))
     supervisor = request.app.state.supervisor
     state, *_ = _live_state(server, supervisor, session)
     # The control gate shares this dependency. Release its read transaction before I/O.
     session.close()
-    report = await diagnose(request, server, principal, state)
+    if group is not None:
+        report = await diagnose_group(request, server, principal, state, group, protocol_revision)
+    else:
+        if protocol_revision != VERSION:
+            raise HTTPException(422, "Handshake diagnostics require a selected group.")
+        report = await diagnose(request, server, principal, state)
     current = visible_now(session, principal, server_id)
-    report["can_wake"] = state == "idle" and current.enabled and supervisor.is_idle(server_id)
+    report["can_wake"] = (
+        group is None and state == "idle" and current.enabled and supervisor.is_idle(server_id)
+    )
     return report
 
 
@@ -45,6 +55,8 @@ async def wake_and_recheck(
     supervisor = request.app.state.supervisor
     session.close()  # Drop the control gate's snapshot before authorizing activation.
     server = visible_now(session, principal, server_id)
+    if "group" in request.query_params:
+        raise HTTPException(422, "Wake and recheck requires the direct endpoint.")
     if (
         not server.enabled
         or supervisor.activation_requested_at(server_id) is not None

@@ -147,11 +147,16 @@ def build(app: FastAPI) -> "_Gate":
         return await api("GET", "/api/health/summary")
 
     @mcp.tool(annotations={**_READ, "openWorldHint": True})
-    async def run_server_diagnostics(server_id: str) -> Any:
-        """Check a visible Server's direct MCP route from the gateway with bounded discovery.
-        Returns staged observations, remedies, and the current activation log resource URI.
-        An idle Server stays idle."""
-        report = await api("POST", f"/api/servers/{_seg(server_id)}/diagnostics")
+    async def run_server_diagnostics(
+        server_id: str, group: str | None = None, protocol_revision: str | None = None
+    ) -> Any:
+        """Check a visible Server's direct route or, for admins, its selected group route.
+        Group checks support 2026-07-28 (default) and 2025-11-25.
+        Returns staged observations, remedies, and the current activation log resource URI. An idle Server stays idle."""
+        report = await api(
+            "POST", f"/api/servers/{_seg(server_id)}/diagnostics",
+            params={"group": group, "protocol_revision": protocol_revision},
+        )
         report["activation_log_uri"] = f"mcpelevator://servers/{server_id}/logs"
         return report
 
