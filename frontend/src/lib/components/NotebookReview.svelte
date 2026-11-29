@@ -19,14 +19,14 @@
 	let busy = $state(false);
 	let failure = $state('');
 
-	async function decide(review: Review, decision: 'approve' | 'decline') {
+	async function submit(review: Review, action: 'approve' | 'decline' | 'reconcile') {
 		if (busy) return;
 		busy = true;
 		failure = '';
 		const provider = review.blueprint.split('/').map(encodeURIComponent).join('/');
 		const server = encodeURIComponent(review.server_id);
 		try {
-			const url = decision === 'decline' ? `${path}/decline` :
+			const url = action === 'decline' ? `${path}/decline` :
 				`/blueprints/${provider}/servers/${server}/changes/${encodeURIComponent(operationId)}/apply`;
 			outcome = await request(url, { method: 'POST' });
 		} catch (err) {
@@ -42,6 +42,7 @@
 	{#await loaded}
 		<p>Loading review…</p>
 	{:then review}
+		{@const status = outcome?.status ?? review.status}
 		{#if 'target' in review}
 			<dl class="grid gap-2 break-words text-sm sm:grid-cols-2">
 				<div><dt>Server</dt><dd>{review.server_id}</dd></div>
@@ -57,11 +58,14 @@
 				<div><h3>Proposed replacement</h3><pre>{review.replacement}</pre></div>
 			</div>
 		{/if}
-		<p role="status">Review status: {outcome?.status ?? review.status}</p>
+		<p role="status">Review status: {status}</p>
 		{#if outcome?.revision}<p>Applied revision {outcome.revision}</p>{/if}
-		{#if 'target' in review && (outcome?.status ?? review.status) === 'pending'}
-			<button type="button" class="rounded-lg bg-[var(--color-ink)] px-3 py-2 text-[var(--color-surface)]" disabled={busy} onclick={() => decide(review, 'approve')}>Approve edit</button>
-			<button type="button" class="rounded-lg border border-[var(--color-line)] px-3 py-2" disabled={busy} onclick={() => decide(review, 'decline')}>Decline edit</button>
+		{#if 'target' in review && status === 'pending'}
+			<button type="button" class="rounded-lg bg-[var(--color-ink)] px-3 py-2 text-[var(--color-surface)]" disabled={busy} onclick={() => submit(review, 'approve')}>Approve edit</button>
+			<button type="button" class="rounded-lg border border-[var(--color-line)] px-3 py-2" disabled={busy} onclick={() => submit(review, 'decline')}>Decline edit</button>
+		{:else if 'target' in review && status === 'reconciliation_required'}
+			<p>The provider has yet to confirm the edit. Check for its recorded outcome.</p>
+			<button type="button" class="rounded-lg border border-[var(--color-line)] px-3 py-2" disabled={busy} onclick={() => submit(review, 'reconcile')}>Check edit outcome</button>
 		{/if}
 		{#if failure}<p role="alert">{failure}</p>{/if}
 	{:catch error}

@@ -14,10 +14,10 @@ const review = {
 let dispose: () => Promise<void>;
 afterEach(async () => { await dispose?.(); vi.unstubAllGlobals(); });
 
-function open(decision?: (url: string) => Response) {
+function open(decision?: (url: string) => Response, status = review.status) {
 	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
 		if (init.method === 'POST' && decision) return decision(url);
-		if (url === '/api/blueprints/changes/review-42') return Response.json(review);
+		if (url === '/api/blueprints/changes/review-42') return Response.json({ ...review, status });
 		if (url === '/api/servers') return Response.json([]);
 		if (url === '/api/auth/status') return Response.json({});
 		return new Response(null, { status: 404 });
@@ -65,4 +65,33 @@ it('accepts an operation ID on the dashboard', () => {
 	const form = target.querySelector('input[name="review"]')?.closest('form');
 	expect(form?.method).toBe('get');
 	expect(new URL(form!.action).pathname).toBe('/');
+});
+
+it('lets the owner check the provider outcome after an uncertain approval', async () => {
+	const post = vi.fn()
+		.mockReturnValueOnce(Response.json({ status: 'reconciliation_required' }))
+		.mockReturnValueOnce(Response.json({ status: 'applied', revision: 'rev-8' }));
+	const target = open(post);
+	const button = (name: string) => [...target.querySelectorAll('button')].find(b => b.textContent?.trim() === name);
+	await vi.waitFor(() => expect(button('Approve edit')).toBeDefined());
+	button('Approve edit')!.click();
+	await vi.waitFor(() => expect(target.textContent).toContain('reconciliation_required'));
+	expect(button('Approve edit')).toBeUndefined();
+	expect(post).toHaveBeenCalledTimes(1);
+	expect(button('Check edit outcome')).toBeDefined();
+	button('Check edit outcome')!.click();
+	await vi.waitFor(() => expect(target.textContent).toContain('Applied revision rev-8'));
+	expect(post).toHaveBeenNthCalledWith(2, '/api/blueprints/org/notebook/servers/lab-a/changes/review-42/apply');
+	expect(button('Check edit outcome')).toBeUndefined();
+});
+
+it('reopens an uncertain edit for an explicit receipt check', async () => {
+	const post = vi.fn(() => Response.json({ status: 'conflict' }));
+	const target = open(post, 'reconciliation_required');
+	await vi.waitFor(() => expect(target.textContent).toContain('Check edit outcome'));
+	expect(post).not.toHaveBeenCalled();
+	const check = [...target.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Check edit outcome')!;
+	check.click();
+	await vi.waitFor(() => expect(target.textContent).toContain('conflict'));
+	expect(post).toHaveBeenCalledExactlyOnceWith('/api/blueprints/org/notebook/servers/lab-a/changes/review-42/apply');
 });
