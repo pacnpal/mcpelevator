@@ -18,6 +18,7 @@ from fastmcp.server.providers.proxy import (
     _forwardable_request_meta,
     _forwardable_server_meta,
     default_proxy_elicitation_handler,
+    default_proxy_log_handler,
     default_proxy_sampling_handler,
 )
 from fastmcp.utilities.versions import VersionSpec
@@ -203,9 +204,11 @@ class TaskRelay(ServerExtension):
         if target is None:
             return await call_next()
         has = rc.session.check_client_capability
+        turn = self.current_turn()
         upstream = Client(
             target.transport,
             extensions=[advertise(TASKS)],
+            log_handler=turn.log if turn is not None else default_proxy_log_handler,
             roots=[] if has(ClientCapabilities(roots=RootsCapability())) else None,
             elicitation_handler=default_proxy_elicitation_handler
             if has(ClientCapabilities(elicitation=ElicitationCapability()))
@@ -216,7 +219,7 @@ class TaskRelay(ServerExtension):
         )
         async with upstream:
             if _supports_tasks(upstream):
-                result = await self._submit(upstream, target, params, context)
+                result = await self._submit(upstream, target, params, context, turn)
             else:
                 result = None
         if result is None:
@@ -228,10 +231,9 @@ class TaskRelay(ServerExtension):
         result["taskId"] = self.codec.seal(json.dumps(binding).encode())
         return _WireResult.model_validate(result)
 
-    async def _submit(self, upstream, target, params, context):
+    async def _submit(self, upstream, target, params, context, turn):
         # Match ProxyTool.run's x-mcp-header mirroring on the fresh modern session.
         upstream.session._x_mcp_header_maps[target.name] = x_mcp_header_map(target.parameters)
-        turn = self.current_turn()
 
         async def send(answers, state):
             call = CallToolRequestParams(

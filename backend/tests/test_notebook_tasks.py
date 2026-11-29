@@ -161,14 +161,16 @@ async def test_two_group_callers_answer_their_own_remote_tasks_in_reverse_order(
                 repo.delete_server(db, south.id)
 
 
-async def test_foreground_progress_reaches_the_tasks_client_across_an_input_round_trip(tasks_sdk):
+async def test_foreground_notifications_reach_the_tasks_client_across_an_input_round_trip(tasks_sdk):
     from mcp.types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult
 
     async def confirm(ctx: Context) -> str | InputRequiredResult:
         if ctx.input_responses:
+            await ctx.info("using the supplied units", logger_name="notebook")
             await ctx.report_progress(2, 2, "confirmed")
             return ctx.input_responses["units"].content["units"]
         await ctx.report_progress(1, 2, "choosing units")
+        await ctx.warning("units missing", logger_name="notebook")
         request = ElicitRequestFormParams(
             message="Units?",
             requested_schema={
@@ -186,11 +188,22 @@ async def test_foreground_progress_reaches_the_tasks_client_across_an_input_roun
     async def record_progress(value, total, message):
         progress.append((value, total, message))
 
+    logs = []
+
+    async def record_log(message):
+        logs.append((message.level, message.logger, message.data["msg"]))
+
     async with remote_bridge(add_tool=confirm, json_response=False) as edge:
-        async with Client(http_transport(edge), elicitation_handler=seconds) as rich:
+        async with Client(
+            http_transport(edge), elicitation_handler=seconds, log_handler=record_log
+        ) as rich:
             result = await rich.call_tool_mcp("confirm", {}, progress_handler=record_progress)
             assert result.content[0].text == "s"
     assert progress == [(1, 2, "choosing units"), (2, 2, "confirmed")]
+    assert logs == [
+        ("warning", "notebook", "units missing"),
+        ("info", "notebook", "using the supplied units"),
+    ]
 
 
 async def test_task_handle_from_a_previous_bridge_returns_explicit_loss(tasks_sdk):
