@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PublicationSkills from './PublicationSkills.svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { errorMessage } from '#lib/api.js';
@@ -110,6 +111,7 @@
 				<ul>{#each items as item}<li class="break-all font-mono text-sm">{item}</li>{/each}</ul>
 			{/if}
 		{/each}
+		<PublicationSkills skills={plan.skills ?? []} />
 		<button class="rounded border px-3 py-2" disabled={busy} onclick={create}>{edit ? 'Publish changes' : 'Create Server'}</button>
 	{/if}
 	{#if error}<p role="alert">{error}</p>{/if}

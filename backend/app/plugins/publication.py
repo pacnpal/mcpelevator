@@ -7,7 +7,8 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
-from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.blueprints import WireModel, approved_packages, catalog
+from app.plugins.publication_skills import effective_tools, skill_changes
 from app.registry import service
 from app.util import new_id
 from fastapi import APIRouter, Depends, HTTPException
@@ -72,14 +73,23 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     ).all()
     if len(pending) >= 64:
         raise HTTPException(429, "Too many pending previews")
+    server = repo.get_server(session, edit["server_id"]) if edit else None
+    skills = plan.get("skills", [])
+    previous = session.get(PublishedRevision, edit["revision"]) if edit else None
+    old_skills = previous.plan.get("skills", []) if previous else []
+    changes = skill_changes(
+        skills, old_skills, approved_packages(session) if old_skills else {}
+    )
+    if edit and changes:
+        edit["skill_tools"] = effective_tools(plan["tools"], server)
     revision = PublishedRevision(
         id=secrets.token_urlsafe(18),
         blueprint=key,
         principal=caller,
         pins=pins,
         expires=now() + 600,
-        title=plan.title,
-        plan=plan.model_dump(),
+        title=plan["title"],
+        plan=plan,
         authoring=authoring,
         edit=edit,
         target=target,
@@ -87,7 +97,8 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     session.add(revision)
     session.commit()
     return {
-        **plan.model_dump(exclude={"publication"}),
+        **{k: v for k, v in plan.items() if k not in {"skills", "publication"}},
+        "skills": changes,
         "preview_id": revision.id,
         "expires_at": revision.expires,
     }
@@ -134,7 +145,10 @@ def commit(
             raise HTTPException(410, "Preview expired")
         approved = approved_packages(session)
         current = catalog(session, approved).get(revision.blueprint)
-        if current is None or package_pins(current[0], approved) != revision.pins:
+        if current is None or any(
+            key not in approved or approved[key].pin != pin
+            for key, pin in revision.pins.items()
+        ):
             raise HTTPException(409, "Blueprint approval changed")
         if revision.target:
             target = revision.target
@@ -157,6 +171,11 @@ def commit(
             )
             if server.owner_generation != edit["generation"]:
                 raise HTTPException(409, "Server ownership changed")
+            if (
+                "skill_tools" in edit
+                and effective_tools(edit["skill_tools"], server) != edit["skill_tools"]
+            ):
+                raise HTTPException(409, "Reviewed tool names changed")
             revision.server_id = server.id
             server.command = revision.id
             server.name = revision.title

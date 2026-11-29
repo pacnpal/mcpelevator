@@ -8,6 +8,7 @@ from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
 from app.plugins import publication
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.publication_skills import skill_snapshot
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
@@ -76,6 +77,7 @@ async def preview(
     installed, blueprint = selected
     blueprint.inputSchema.check(body.input)
     edit = None
+    server = None
     if body.edit is not None:
         server = publication.editable_server(
             session, principal, key, body.edit.server_id, body.edit.revision
@@ -125,12 +127,15 @@ async def preview(
     if "server.publish" not in installed.package.requests:
         raise HTTPException(403, "Publication grant required")
     pins = package_pins(installed, approved)
+    skills = skill_snapshot(key, approved, plan, server)
+    for skill in skills:
+        pins.update(skill["pins"])
     return publication.save_preview(
         session,
         principal,
         key,
         pins,
-        plan,
+        {**plan.model_dump(), "skills": skills},
         edit,
         target,
         {

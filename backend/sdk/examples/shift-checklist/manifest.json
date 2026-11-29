@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "hostApi": "^1.0.0",
+  "id": "org.shift",
+  "name": "checklist",
+  "version": "1.0.0",
+  "requires": {"org.mcpelevator/runbook-studio": "1.0.0"},
+  "requests": ["server.publish"],
+  "contributes": [{
+    "point": "skill.pack@1",
+    "id": "shift-checklist",
+    "target": "org.mcpelevator/runbook-studio",
+    "description": "Check outstanding actions before a shift change.",
+    "tools": ["search_runbooks"]
+  }]
+}

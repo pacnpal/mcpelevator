@@ -65,6 +65,9 @@ def main():
     blueprint = commands.add_parser("pack-blueprint")
     blueprint.add_argument("manifest", type=Path)
     blueprint.add_argument("worker", type=Path)
+    skills = commands.add_parser("pack-skills")
+    skills.add_argument("manifest", type=Path)
+    skills.add_argument("guide", type=Path)
     client = commands.add_parser("preview")
     client.add_argument("url")
     client.add_argument("payload", type=Path)
@@ -83,6 +86,14 @@ def main():
                 else CONTRACT
             )
             print(bindings(args.namespace, descriptor))
+            return
+        if args.command == "pack-skills":
+            document = json.loads(args.manifest.read_text(encoding="utf-8"))
+            entry, = document["contributes"]
+            if entry["point"] != "skill.pack@1":
+                raise ValueError("Expected one skill.pack@1 contribution")
+            entry["instructions"] = args.guide.read_bytes().decode("utf-8")
+            print(json.dumps(document))
             return
         if args.command == "pack-blueprint":
             if args.worker.suffix != ".py":

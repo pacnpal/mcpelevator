@@ -92,6 +92,17 @@ class Blueprint(WireModel):
     inputSchema: InputSchema
 
 
+class SkillPack(WireModel):
+    point: Literal["skill.pack@1"]
+    id: Name
+    target: str = Field(max_length=161)
+    description: str = Field(min_length=1, max_length=1024)
+    instructions: str = Field(min_length=1, max_length=32_768)
+    files: dict[str, str] = Field(default_factory=dict, max_length=128)
+    prompt: str | None = None
+    tools: list[str] = Field(default_factory=list, max_length=16)
+
+
 class Package(WireModel):
     manifestVersion: Literal[1]
     hostApi: Literal["^1.0.0"]
@@ -100,8 +111,16 @@ class Package(WireModel):
     version: Version
     requests: list[Literal["server.name", "server.publish"]] = Field(max_length=2)
     requires: dict[str, Version] = Field(max_length=16)
-    worker: Worker
-    contributes: list[Blueprint] = Field(min_length=1, max_length=32)
+    worker: Worker | None = None
+    contributes: list[Blueprint | SkillPack] = Field(min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def blueprint_worker(self):
+        if self.worker is None and any(
+            isinstance(b, Blueprint) for b in self.contributes
+        ):
+            raise ValueError("Blueprint requires a worker")
+        return self
 
 
 @dataclass(frozen=True)
@@ -115,7 +134,11 @@ class Installed:
 
     @property
     def blueprint_ids(self):
-        return [f"{self.package.id}/{b.id}" for b in self.package.contributes]
+        return [
+            f"{self.package.id}/{b.id}"
+            for b in self.package.contributes
+            if isinstance(b, Blueprint)
+        ]
 
     @property
     def pin(self):
@@ -166,6 +189,29 @@ def collisions(entries):
 def validate_activation(candidate, installed, session):
     approved = {item.id: item for item in installed if item.review(session)["enabled"]}
     approved[candidate.id] = candidate
+    peer_targets = {
+        key
+        for peer in approved.values()
+        if peer.id == candidate.id or peer.id in candidate.package.requires
+        for key in peer.blueprint_ids
+    }
+    for entry in candidate.package.contributes:
+        if not isinstance(entry, SkillPack):
+            continue
+        if "server.publish" not in candidate.package.requests:
+            raise HTTPException(409, "Skill pack requires server.publish")
+        if entry.target not in peer_targets:
+            raise HTTPException(409, "Skill target requires an explicit blueprint peer")
+    skill_names = set()
+    for item in approved.values():
+        for entry in item.package.contributes:
+            if isinstance(entry, SkillPack):
+                identity = (entry.target, entry.id)
+                if identity in skill_names:
+                    raise HTTPException(
+                        409, f"Duplicate skill for {entry.target}: {entry.id}"
+                    )
+                skill_names.add(identity)
     ambiguous = collisions(approved.values())
     for dep in dependencies(candidate, {item.id: item for item in installed}).values():
         if dep.id not in approved:
@@ -220,5 +266,6 @@ def catalog(session, approved=None):
         except HTTPException:
             continue
         for blueprint in item.package.contributes:
-            entries[f"{item.package.id}/{blueprint.id}"] = (item, blueprint)
+            if isinstance(blueprint, Blueprint):
+                entries[f"{item.package.id}/{blueprint.id}"] = (item, blueprint)
     return entries
