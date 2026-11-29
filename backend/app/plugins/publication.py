@@ -9,6 +9,7 @@ from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
 from app.plugins import detached
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.publication_skills import effective_tools, skill_changes
 from app.plugins.workflow import Graph, editor_metadata
 from app.registry import service
 from app.util import new_id
@@ -91,6 +92,15 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     ).all()
     if len(pending) >= 64:
         raise HTTPException(429, "Too many pending previews")
+    server = repo.get_server(session, edit["server_id"]) if edit else None
+    skills = plan.get("skills", [])
+    previous = server_revision(session, server) if server else None
+    old_skills = previous.plan.get("skills", []) if previous else []
+    changes = skill_changes(
+        skills, old_skills, approved_packages(session) if old_skills else {}
+    )
+    if edit and changes:
+        edit["skill_tools"] = effective_tools(plan["tools"], server)
     revision = PublishedRevision(
         id=secrets.token_urlsafe(18),
         blueprint=key,
@@ -106,7 +116,12 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     session.add(revision)
     session.commit()
     receipt = {
-        **{k: v for k, v in plan.items() if k != "publication" and v is not None},
+        **{
+            k: v
+            for k, v in plan.items()
+            if k not in {"publication", "skills"} and v is not None
+        },
+        **({"skills": changes} if "skills" in plan or changes else {}),
         "preview_id": revision.id,
         "expires_at": revision.expires,
     }
@@ -154,11 +169,25 @@ def missing_restore_grants(revision, approved):
     )
 
 
+def unavailable_pins(pins, approved):
+    return sorted(
+        key for key, pin in pins.items()
+        if key not in approved or approved[key].pin != pin
+    )
+
+
+def pins_are_current(pins, blueprint_pins, approved):
+    # A publication may pin independent skill packs alongside its blueprint graph.
+    return all(pins.get(key) == pin for key, pin in blueprint_pins.items()) and not (
+        unavailable_pins(pins, approved)
+    )
+
+
 def require_restore_grants(revision, installed, approved):
     # Executable steps are dispatched only against the exact approved package graph.
-    if revision.plan["publication"].get(
-        "workflow"
-    ) is not None and revision.pins != package_pins(installed, approved):
+    if revision.plan["publication"].get("workflow") is not None and not pins_are_current(
+        revision.pins, package_pins(installed, approved), approved
+    ):
         raise HTTPException(
             409, "Restore requires the workflow's pinned packages to be approved"
         )
@@ -206,7 +235,9 @@ def commit_preview(key, preview_id, session, principal):
         approved = approved_packages(session)
         current = catalog(session, approved).get(revision.blueprint)
         expected = (revision.edit or {}).get("approval", revision.pins)
-        if current is None or package_pins(current[0], approved) != expected:
+        if current is None or not pins_are_current(
+            expected, package_pins(current[0], approved), approved
+        ):
             raise HTTPException(409, "Blueprint approval changed")
         if (revision.edit or {}).get("restore"):
             require_restore_grants(revision, current[0], approved)
@@ -222,6 +253,11 @@ def commit_preview(key, preview_id, session, principal):
             )
             if server.owner_generation != edit["generation"]:
                 raise HTTPException(409, "Server ownership changed")
+            if (
+                "skill_tools" in edit
+                and effective_tools(edit["skill_tools"], server) != edit["skill_tools"]
+            ):
+                raise HTTPException(409, "Reviewed tool names changed")
             revision.server_id = server.id
             server.command = revision.id
             server.name = revision.title
@@ -271,10 +307,7 @@ def missing_dependencies(revision, approved):
         and revision.plan["publication"].get("workflow") is None
     ):
         return missing_restore_grants(revision, approved)
-    return sorted(
-        package_id for package_id, pin in revision.pins.items()
-        if package_id not in approved or approved[package_id].pin != pin
-    )
+    return unavailable_pins(revision.pins, approved)
 
 
 def require_dependencies(session, server):
@@ -316,7 +349,7 @@ def definition(
             metadata.update(candidate_metadata)
         if (
             "server.publish" in installed.package.requests
-            and package_pins(installed, approved) != revision.pins
+            and not pins_are_current(revision.pins, package_pins(installed, approved), approved)
         ):
             upgrade = {
                 "id": key,

@@ -19,5 +19,13 @@
       },
       "required": ["title", "pages"]
     }
+  }, {
+    "id": "handoff",
+    "point": "skill.pack@1",
+    "target": "org.mcpelevator/runbook-studio",
+    "description": "Prepare a shift handoff from the published runbooks.",
+    "instructions": "Read each relevant guide and summarize the next action.",
+    "prompt": "handoff",
+    "tools": ["search_runbooks"]
   }]
 }

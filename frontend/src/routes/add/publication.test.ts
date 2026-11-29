@@ -21,7 +21,10 @@ it('reviews the published page before creating the Server from its receipt', asy
 		if (url === api + '/preview' && body.input.title === 'Response' &&
 			body.input.pages[0].slug === 'on-call' && body.input.pages[0].published)
 			return Response.json({ title: 'Response', tools: ['search_runbooks'],
-				resources: ['runbook://guides/on-call'], prompts: ['handoff'], preview_id: 'east' });
+				resources: ['runbook://guides/on-call'], prompts: ['handoff'], preview_id: 'east',
+				skills: [{ name: 'handoff', origin: 'org.shift/checklist', grants: ['server.publish'],
+					tools: ['find_guides'], change: 'added', files: { 'SKILL.md': 'Confirm the next action.' },
+					previous_files: {} }] });
 		if (url === api + '/commit' && body.preview_id === 'east') return Response.json({ id: 'owned' });
 		if (url === api + '/preview') throw new Error(JSON.stringify(body));
 		return Response.json({});
@@ -47,6 +50,10 @@ it('reviews the published page before creating the Server from its receipt', asy
 		field('Published').click();
 		button('Preview')!.click();
 		await vi.waitFor(() => expect(target.textContent).toContain('runbook://guides/on-call'));
+		expect(target.textContent).toContain('org.shift/checklist');
+		expect(target.textContent).toContain('server.publish');
+		expect(target.textContent).toContain('find_guides');
+		expect(target.textContent).toContain('Confirm the next action.');
 		button('Create Server')!.click();
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/server/owned'));
 	} finally {

@@ -6,8 +6,9 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
-from app.plugins import detached, publication, workflow
+from app.plugins import changes, detached, publication, workflow
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.publication_skills import skill_snapshot
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -16,6 +17,7 @@ from sqlmodel import Session
 
 router = APIRouter(prefix="/blueprints")
 router.include_router(publication.router)
+router.include_router(changes.router)
 Database = Annotated[Session, Depends(get_session)]
 
 
@@ -101,6 +103,7 @@ async def preview(
     pins = package_pins(installed, approved)
     target_id = body.target
     edit = None
+    server = None
     if body.edit is not None:
         server = publication.editable_server(
             session, principal, key, body.edit.server_id, body.edit.revision
@@ -118,7 +121,7 @@ async def preview(
                 old.plan["publication"]
             ).workflow
             reviewed = review_workflow(graph, installed, approved)
-            edit["approval"] = pins
+            edit["approval"] = {**pins, **{key: approved[key].pin for key in old.pins}}
             plan = publication.save_preview(
                 session,
                 principal,
@@ -131,7 +134,11 @@ async def preview(
             )
             return {**plan, **reviewed, "input": old.authoring["input"]}
         saved = session.get(publication.PublishedRevision, server.command)
-        if saved is None or (not body.edit.upgrade and saved.pins != pins):
+        if saved is None:
+            raise HTTPException(409, "Published runtime revision is unavailable")
+        # An edit can remove revoked optional packs. Switching an approved pin needs an upgrade.
+        retained = {key: pin for key, pin in saved.pins.items() if key in approved}
+        if not body.edit.upgrade and not publication.pins_are_current(retained, pins, approved):
             raise HTTPException(
                 409, "Preview an explicit upgrade to change the plugin binding"
             )
@@ -200,12 +207,15 @@ async def preview(
     if "server.publish" not in installed.package.requests:
         raise HTTPException(403, "Publication grant required")
     reviewed = review_workflow(plan.publication.workflow, installed, approved)
+    skills = skill_snapshot(key, approved, plan, server)
+    for skill in skills:
+        pins.update(skill["pins"])
     receipt = publication.save_preview(
         session,
         principal,
         key,
         pins,
-        plan.model_dump(),
+        {**plan.model_dump(), "skills": skills},
         edit,
         target,
         {

@@ -40,7 +40,12 @@ def workflow_tool(database, plugins, blueprint, pins, definition, server_id, rev
             selected = catalog(session, approved).get(blueprint)
             if not server or server.command != revision:
                 raise ToolError("Workflow revision changed")
-            if selected is None or package_pins(selected[0], approved) != pins:
+            # Skill packs can add independent pins to the same publication.
+            # Recheck the exact builder and all of its execution dependencies.
+            if selected is None or any(
+                pins.get(key) != pin
+                for key, pin in package_pins(selected[0], approved).items()
+            ):
                 raise ToolError(f"Workflow step approval changed: {node.step}")
             return resolve_steps(graph, selected[0], approved)[node.step]
 
