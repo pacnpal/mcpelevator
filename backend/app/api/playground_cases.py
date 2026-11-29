@@ -34,6 +34,8 @@ from app.db.playground_case import SavedPlaygroundCase
 from app.groups import registry as group_registry
 from app.outcomes.calls import observe
 from app.outcomes.member import VERIFICATION_GUARD, VerificationDispatch
+from app.plugins import rehearsal
+from app.plugins.publication_cases import RehearsalEvidence
 from app.registry.settings import default_auth_provider
 from app.registry.service import config_write_lock
 from app.runners.builtin import ORIGINAL_HOST_HEADER
@@ -58,6 +60,8 @@ class CaseInput(BaseModel):
     tool_name: str = Field(min_length=1, max_length=1024)
     arguments: dict[str, JsonValue]
     assertions: list[Assertion] = Field(min_length=1, max_length=32)
+    required_for_publication: bool = False
+    publication_group: str | None = Field(default=None, max_length=128, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     timeout_s: float = Field(default=60, ge=1, le=300)
 
     @model_validator(mode="after")
@@ -435,15 +439,57 @@ def reconcile_run(server_id: str, case_id: UUID, attempt_id: UUID, caller: Calle
 async def run_case(
     server_id: str, case_id: UUID, request: Request, caller: Caller, token: VerificationToken = None,
     group: Annotated[str | None, Query(min_length=1)] = None,
+    preview_id: str | None = None,
 ) -> RunResult:
-    with Session(get_engine()) as session:
-        server = _visible(session, server_id, caller)
-        case = _view(_case(session, server, case_id))
-    if case.pending_run_id:
-        raise HTTPException(status_code=409, detail="a prior run is pending or needs reconciliation")
-    if case.route != _route(server):
+    source, case, server, rehearsal_id = await run_in_threadpool(
+        _prepare_run, caller, server_id, case_id, preview_id
+    )
+    if case.route != _route(source):
         return _failure("target", detail="Saved route has changed")
+    result = await _execute_case(request, caller, source, server, case, token, group)
+    if rehearsal_id and result.status == "passed" and group == case.publication_group:
+        await run_in_threadpool(
+            _record_pass, caller, source, case, server, preview_id, rehearsal_id, result.target.route
+        )
+    return result
 
+
+def _prepare_run(caller, server_id, case_id, preview_id):
+    with config_write_lock(), Session(get_engine(), expire_on_commit=False) as session:
+        source = _visible(session, server_id, caller)
+        case = _view(_case(session, source, case_id))
+        if case.pending_run_id:
+            raise HTTPException(status_code=409, detail="a prior run is pending or needs reconciliation")
+        server, rehearsal_id = (
+            rehearsal.begin(session, caller, source, case, preview_id)
+            if preview_id and case.route == _route(source) else (source, None)
+        )
+        return source, case, server, rehearsal_id
+
+
+def _record_pass(caller, source, case, server, preview_id, rehearsal_id, route):
+    with config_write_lock(), Session(get_engine()) as session:
+        fresh = refresh(session, caller)
+        if fresh is None:
+            # Do not trigger browser credential refresh and replay after dispatch.
+            raise HTTPException(404, "Saved case unavailable")
+        current = policy.require_visible_server(fresh, repo.get_server(session, server.id))
+        owner = policy.require_visible_server(fresh, repo.get_server(session, source.id))
+        receipt = session.get(RehearsalEvidence, (source.id, str(case.id), preview_id))
+        if (
+            _target_snapshot(current) != _target_snapshot(server)
+            or _target_snapshot(owner) != _target_snapshot(source)
+            or _view(_case(session, owner, case.id)) != case
+            or not receipt or receipt.attempt != rehearsal_id
+        ):
+            raise HTTPException(409, "Rehearsal target or case changed")
+        receipt.route = route
+        session.commit()
+
+
+async def _execute_case(request, caller, source, server, case, token, group):
+    server_id = server.id
+    case_id = case.id
     supervisor = request.app.state.supervisor
     attempt = None
     target = None
@@ -452,7 +498,7 @@ async def run_case(
     reconcile_after = time.time() + case.timeout_s
     activation = _running_unit(request, server)
     prefix = ""
-    route = case.route
+    route = _route(server)
     url = _bridge_url(activation[0])
     wire = _BridgeWire()
     if group is not None:
@@ -515,7 +561,7 @@ async def run_case(
                     # Recheck the data-plane policy after discovery, before any tool
                     # dispatch. The claim also rechecks current Server and case ownership.
                     attempt = str(uuid4())
-                    await run_in_threadpool(_claim_run, server, case, caller, attempt, deadline, reconcile_after)
+                    await run_in_threadpool(_claim_run, source, case, caller, attempt, deadline, reconcile_after)
                     terminal = True  # No tool request has been sent at this point.
                     if group is None:
                         await _direct_headers(request, server, token)
@@ -558,7 +604,7 @@ async def run_case(
             terminal = True  # The group edge refused before forwarding to MCP.
         if attempt is not None:
             if terminal:
-                await run_in_threadpool(_clear_run, server_id, case_id, attempt)
+                await run_in_threadpool(_clear_run, source.id, case_id, attempt)
             with Session(get_engine()) as session:
                 current = repo.get_server(session, server_id)
                 fresh = refresh(session, caller)

@@ -1794,6 +1794,7 @@
 		{#key server.id}
 			<NotebookPlayground serverId={server.id} />
 			<SavedPlaygroundCases
+				publication={server.runner === 'publication'}
 				serverId={server.id}
 				route={`/s/${server.slug}/mcp`}
 				toolNames={server.tool_names ?? []}

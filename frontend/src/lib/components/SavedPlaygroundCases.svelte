@@ -6,12 +6,13 @@
 		type CaseInput, type CaseResult, type SavedCase
 	} from '#lib/playground-cases.js';
 
-	let { serverId, route, toolNames, runnable, requiresToken }: {
+	let { serverId, route, toolNames, runnable, requiresToken, publication = false }: {
 		serverId: string;
 		route: string;
 		toolNames: string[];
 		runnable: boolean;
 		requiresToken: boolean;
+		publication?: boolean;
 	} = $props();
 
 	const toolList = $props.id();
@@ -26,7 +27,7 @@
 	let group = $derived(selectedRoute === 'group' ? groupName.trim() : undefined);
 	let result = $state<{ id: string; run: CaseResult } | null>(null);
 	let draft = $state<{
-		id: string; label: string; name: string; argumentsText: string; assertionsText: string; timeout: number;
+		id: string; label: string; name: string; argumentsText: string; assertionsText: string; timeout: number; required: boolean; group: string;
 	} | null>(null);
 
 	const fieldClass = 'w-full rounded-md border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2 py-1.5 text-[var(--color-ink)]';
@@ -44,6 +45,8 @@
 		const bytes = saved ? null : crypto.getRandomValues(new Uint8Array(16));
 		draft = {
 			id: saved?.id ?? Array.from(bytes ?? [], (byte) => byte.toString(16).padStart(2, '0')).join(''),
+			required: saved?.required_for_publication ?? false,
+			group: saved?.publication_group ?? '',
 			label: saved?.label ?? '',
 			name: saved?.tool_name ?? toolNames[0] ?? '',
 			argumentsText: JSON.stringify(saved?.arguments ?? {}, null, 2),
@@ -83,6 +86,9 @@
 				throw new Error('Add at least one assertion with a JSON Pointer and an expected value.');
 			}
 			const input: CaseInput = {
+				...(editing.required ? {
+					required_for_publication: true, publication_group: editing.group.trim() || null
+				} : {}),
 				label: editing.label,
 				tool_name: editing.name,
 				arguments: args,
@@ -171,6 +177,14 @@
 				<textarea class={fieldClass + ' font-mono'} rows="3" required bind:value={draft.assertionsText}
 					placeholder={'[{"pointer":"/structuredContent/result","equals":42}]'}></textarea>
 			</label>
+			{#if publication}
+				<label><input type="checkbox" bind:checked={draft.required} /> Required for publication</label>
+				{#if draft.required}
+					<label class="grid gap-1">Required group (leave blank for direct)
+						<input class={fieldClass} bind:value={draft.group} />
+					</label>
+				{/if}
+			{/if}
 			<label class="flex items-center gap-2">Deadline (seconds)
 				<input type="number" min="1" max="300" step="any" required class={fieldClass + ' max-w-24'} bind:value={draft.timeout} />
 			</label>
@@ -187,6 +201,7 @@
 					<div class="flex flex-wrap items-start justify-between gap-2">
 						<div class="min-w-0 break-all">
 							<p class="font-semibold text-[var(--color-ink)]">{saved.label}</p>
+							{#if saved.required_for_publication}<p>Required for publication · {saved.publication_group || 'Direct'}</p>{/if}
 							<p class="font-mono text-[var(--color-ink-muted)]">{saved.tool_name} · {saved.route}</p>
 							<p class="text-[var(--color-ink-dim)]" title={saved.contract_revision}>
 								Contract revision {saved.contract_revision.slice(0, 12)}

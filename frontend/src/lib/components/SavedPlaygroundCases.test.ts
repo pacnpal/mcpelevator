@@ -7,7 +7,7 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
-it('authors synthetic inputs and sends them only when explicitly saved', async () => {
+it.each([false, true])('saves the explicitly selected publication requirement (%s)', async (required) => {
 	const cases = '/api/servers/srv-1/playground/cases';
 	let saved: unknown;
 	const fetchBoundary = vi.fn(async (url: string, init?: RequestInit) => {
@@ -25,7 +25,7 @@ it('authors synthetic inputs and sends them only when explicitly saved', async (
 		target: document.body,
 		props: {
 			serverId: 'srv-1', route: '/s/lab/mcp', toolNames: ['echo'],
-			runnable: true, requiresToken: false
+			runnable: true, requiresToken: false, publication: true
 		}
 	});
 	try {
@@ -44,6 +44,14 @@ it('authors synthetic inputs and sends them only when explicitly saved', async (
 		enter('Case name', 'Fixture echo');
 		enter('Synthetic arguments', '{"sample":"fixture-only"}');
 		enter('Assertions', '[{"pointer":"/structuredContent/sample","equals":"fixture-only"}]');
+		if (required) {
+			const box = Array.from(document.querySelectorAll('label')).find(label =>
+				label.textContent?.includes('Required for publication'))?.querySelector('input');
+			expect(box?.type).toBe('checkbox');
+			box!.click();
+			flushSync();
+			enter('Required group', 'science');
+		}
 		expect(saved).toBeUndefined();
 		button('Save case')?.click();
 		await vi.waitFor(() => expect(saved).toEqual({
@@ -51,7 +59,8 @@ it('authors synthetic inputs and sends them only when explicitly saved', async (
 			payload: {
 				label: 'Fixture echo', tool_name: 'echo', arguments: { sample: 'fixture-only' },
 				assertions: [{ pointer: '/structuredContent/sample', equals: 'fixture-only' }],
-				timeout_s: 60
+				timeout_s: 60,
+				...(required ? { required_for_publication: true, publication_group: 'science' } : {})
 			}
 		}));
 	} finally {
