@@ -1,4 +1,5 @@
 const { chromium } = require(require.resolve('playwright-core', { paths: [process.cwd()] }));
+const assert = require('node:assert/strict');
 
 function listeners() {
   if (process.platform !== 'linux') return [];
@@ -25,12 +26,19 @@ async function exercise() {
       return;
     }
     const before = listeners();
+    const isViewer = method => response =>
+      response.url().endsWith('/account-setup/viewer') && response.request().method() === method;
+    const opened = page.waitForResponse(isViewer('POST'));
     await page.getByRole('button', {name: 'Sign in here', exact: true}).click();
+    const {attempt} = await (await opened).json();
+    assert.ok(attempt, 'opening must return an attempt');
     const viewer = page.getByRole('button', {name: 'Interact with private browser'});
     await viewer.waitFor();
+    const reconnected = page.waitForResponse(isViewer('GET'));
     await page.reload();
     await viewer.waitFor();
-    require('node:assert/strict').deepEqual(listeners(), before, 'viewer opened a TCP listener');
+    assert.equal((await (await reconnected).json()).attempt, attempt, 'reload must reconnect to the same attempt');
+    assert.deepEqual(listeners(), before, 'viewer opened a TCP listener');
     const done = page.getByRole('status').filter({hasText: /^signed in$/});
     for (let i = 0; i < 30 && !(await done.isVisible()); i++) {
       if (await viewer.isVisible()) {

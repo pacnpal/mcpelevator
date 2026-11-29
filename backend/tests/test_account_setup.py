@@ -322,6 +322,19 @@ def test_verify_locked_vault_identifies_unlock_remedy(client, built, monkeypatch
     }
 
 
+def test_verify_unavailable_secret_service_identifies_vault_remedy(
+    client, built, monkeypatch
+):
+    monkeypatch.setenv(
+        "FIXTURE_ERROR", "Couldn't access platform storage: PermissionDenied"
+    )
+    result = client.post(built + "/verify").raise_for_status().json()
+    assert result["state"] == "vault-unavailable"
+    assert result["remedy"] == (
+        "Unlock or enable the OS credential vault for the serving OS account, then retry."
+    )
+
+
 def test_rejected_session_and_offline_verification_have_distinct_remedies(
     client, built, monkeypatch
 ):

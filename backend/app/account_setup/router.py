@@ -386,15 +386,15 @@ INCONCLUSIVE = {
 
 
 def failure(error):
-    text = error.lower()
-    if text.lstrip().startswith("unable to reach giftful:"):
+    text = error.lstrip().lower()
+    if text.startswith("unable to reach giftful:"):
         return INCONCLUSIVE
     if "giftful rejected the saved session" in text:
         return {
             "state": "sign-in-required",
             "remedy": "Sign in on the serving machine.",
         }
-    if any(
+    if text.startswith("couldn't access platform storage:") or any(
         tag in text
         for tag in (
             "keyring",
