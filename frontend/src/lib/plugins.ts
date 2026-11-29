@@ -1,0 +1,31 @@
+import { request } from './api';
+
+const plugins = '/settings/plugins';
+
+export interface PluginReview {
+	namespace: string;
+	name: string;
+	version: string;
+	digest: string;
+	grants: string[];
+	enabled: boolean;
+}
+
+export interface ClientRecipe {
+	id: string;
+	config: Record<string, string>;
+}
+
+export const inventory = () => request<PluginReview[]>(plugins);
+
+export function setApproval(row: PluginReview) {
+	const path = `${plugins}/${encodeURIComponent(row.namespace)}/${encodeURIComponent(row.name)}/approval`;
+	return request<void>(path, row.enabled ? { method: 'DELETE' } : {
+		method: 'PUT',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ digest: row.digest, grants: row.grants })
+	});
+}
+
+export const recipesFor = (target: string) =>
+	request<ClientRecipe[]>(`${plugins}/recipes?target=${encodeURIComponent(target)}`);

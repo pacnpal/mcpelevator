@@ -1,0 +1,57 @@
+<script lang="ts">
+	import { errorMessage } from '#lib/api.js';
+	import { checkConnection, type ConnectionReport } from '#lib/diagnostics.js';
+	import WakeAndRecheck from './WakeAndRecheck.svelte';
+
+	let { serverId }: { serverId: string } = $props();
+	let report = $state<ConnectionReport | null>(null);
+	let busy = $state(false);
+	let error = $state('');
+	async function check() {
+		if (busy) return;
+		busy = true;
+		report = null;
+		error = '';
+		try {
+			report = await checkConnection(serverId);
+		} catch (err) {
+			error = errorMessage(err);
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<section aria-label="Connection diagnosis" class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
+	<div class="flex flex-wrap items-center justify-between gap-2">
+		<h2 class="text-sm font-semibold">Direct connection</h2>
+		<button class="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm disabled:opacity-60"
+			disabled={busy} onclick={check}>{busy ? 'Checking…' : 'Check connection'}</button>
+	</div>
+	{#if error}
+		<p role="alert" class="text-sm">{error}</p>
+	{/if}
+	{#if report}
+		<p role="status" class="break-words text-sm">
+			Checked <code>{report.route}</code> from the {report.probe_location} at
+			<time datetime={report.checked_at}>{new Date(report.checked_at).toLocaleString()}</time>.
+		</p>
+		<p class="text-xs text-[var(--color-ink-muted)]">
+			Control role {report.caller_role} · Route credential {report.route_credential}
+			{#if report.protocol_revision} · MCP {report.protocol_revision}{/if}
+			{#if report.generation} · Run <code>{report.generation}</code>{/if}
+		</p>
+		<ol class="divide-y divide-[var(--color-line)] text-sm">
+			{#each report.stages as stage (stage.stage)}
+				<li class="py-2">
+					<strong class="capitalize">{stage.stage}</strong> · {stage.status} · {stage.elapsed_ms} ms
+					<p>{stage.evidence} {stage.remedy ?? ''}</p>
+					<code class="text-xs text-[var(--color-ink-muted)]">{stage.reason}</code>
+				</li>
+			{/each}
+		</ol>
+		{#if report.can_wake}
+			<WakeAndRecheck {serverId} bind:busy onreport={(result) => (report = result)} />
+		{/if}
+	{/if}
+</section>

@@ -434,6 +434,116 @@ def test_resources_and_prompts(client):
     assert {"install_server", "diagnose_server"} <= {p["name"] for p in msg["result"]["prompts"]}
 
 
+def test_diagnosis_prompt_points_to_the_current_activation_log(client):
+    server = _call(
+        client, "create_server", {"spec": {"name": "echo", "runner": "command", "command": "echo"}}
+    )[1]
+    _, msg = _rpc(
+        client,
+        "prompts/get",
+        {"name": "diagnose_server", "arguments": {"server_id": server["id"]}},
+    )
+    guidance = msg["result"]["messages"][0]["content"]["text"]
+    assert f"mcpelevator://servers/{server['id']}/logs" in guidance
+
+
+def test_control_mcp_log_tool_and_resource_read_the_current_snapshot(client, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import httpx2
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    server = _call(
+        client, "create_server", {"spec": {"name": "echo", "runner": "command", "command": "echo"}}
+    )[1]
+    lines = ["[attempt 1] starting", "startup sentinel: package missing"]
+    unit = SimpleNamespace(state="failed", logs=SimpleNamespace(snapshot=lambda: lines))
+    monkeypatch.setattr(client.app.state.supervisor, "unit", lambda sid: unit if sid == server["id"] else None)
+
+    async def exercise_sdk_client():
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=client.app),
+            headers={**LOOPBACK, "authorization": f"Bearer {mint_token('control')}"},
+        ) as http:
+            async with streamable_http_client("http://test/api/mcp", http_client=http) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tool_result = await session.call_tool("get_server_logs", {"server_id": server["id"]})
+                    resource_result = await session.read_resource(
+                        f"mcpelevator://servers/{server['id']}/logs"
+                    )
+                    return tool_result, resource_result
+
+    tool_result, resource_result = asyncio.run(exercise_sdk_client())
+    assert not tool_result.is_error
+    assert json.loads(tool_result.content[0].text)["lines"] == lines
+    assert resource_result.contents[0].text == "\n".join(lines)
+
+
+def test_control_mcp_diagnostic_links_snapshot_without_exporting_lines(client, monkeypatch):
+    from types import SimpleNamespace
+
+    raw_line = "startup private detail sentinel"
+    server = _call(
+        client,
+        "create_server",
+        {"spec": {"name": "echo", "runner": "command", "command": "echo", "enabled": True}},
+    )[1]
+    with Session(get_engine()) as session:
+        row = repo.get_server(session, server["id"])
+        repo.upsert_runtime(session, server["id"], state="failed", last_error="failure", tools=[])
+        unit = SimpleNamespace(
+            config_hash=row.config_hash,
+            state="failed",
+            startup_status=None,
+            last_error="failure",
+            tools=[],
+            pid=123,
+            port=4567,
+            logs=SimpleNamespace(snapshot=lambda: [raw_line]),
+        )
+    monkeypatch.setattr(client.app.state.supervisor, "unit", lambda sid: unit if sid == server["id"] else None)
+
+    is_error, report = _call(client, "run_server_diagnostics", {"server_id": server["id"]})
+    assert not is_error
+    assert report["activation_log_uri"] == f"mcpelevator://servers/{server['id']}/logs"
+    assert raw_line not in json.dumps(report)
+
+
+def test_control_mcp_log_snapshot_tracks_current_owner(client, monkeypatch):
+    from types import SimpleNamespace
+
+    with Session(get_engine()) as session:
+        runtime_settings.write(session, {"control_plane_auth": "always"})
+    admin = {**LOOPBACK, "authorization": f"Bearer {mint_token('control')}"}
+    first_owner, first_token = _member_control_token(client, admin, "First owner")
+    next_owner, next_token = _member_control_token(client, admin, "Next owner")
+    server = _call(
+        client, "create_server", {"spec": {"name": "echo", "runner": "command", "command": "echo"}}, admin
+    )[1]
+    path = f"/api/servers/{server['id']}"
+    assert client.patch(path, json={"owner_id": first_owner["id"]}, headers=admin).is_success
+    lines = ["startup snapshot for current owner"]
+    unit = SimpleNamespace(state="failed", logs=SimpleNamespace(snapshot=lambda: lines))
+    monkeypatch.setattr(client.app.state.supervisor, "unit", lambda sid: unit if sid == server["id"] else None)
+    first = {"authorization": f"Bearer {first_token}"}
+    next_ = {"authorization": f"Bearer {next_token}"}
+
+    assert _call(client, "get_server_logs", {"server_id": server["id"]}, first)[1]["lines"] == lines
+    assert _call(client, "get_server_logs", {"server_id": server["id"]}, next_)[0]
+    assert client.patch(path, json={"owner_id": next_owner["id"]}, headers=admin).is_success
+    assert _call(client, "get_server_logs", {"server_id": server["id"]}, first)[0]
+    assert _call(client, "get_server_logs", {"server_id": server["id"]}, next_)[1]["lines"] == lines
+
+    uri = f"mcpelevator://servers/{server['id']}/logs"
+    _, denied = _rpc(client, "resources/read", {"uri": uri}, first)
+    assert "error" in denied
+    _, allowed = _rpc(client, "resources/read", {"uri": uri}, next_)
+    assert allowed["result"]["contents"][0]["text"] == "\n".join(lines)
+
+
 def test_path_arguments_cannot_escape_their_route(client):
     token = client.post("/api/tokens", json={"name": "keep"}, headers=LOOPBACK).json()
     for bad in (f"../tokens/{token['id']}", ".."):

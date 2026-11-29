@@ -146,6 +146,15 @@ def build(app: FastAPI) -> "_Gate":
         """Instance health: version and a per-state count of servers."""
         return await api("GET", "/api/health/summary")
 
+    @mcp.tool(annotations={**_READ, "openWorldHint": True})
+    async def run_server_diagnostics(server_id: str) -> Any:
+        """Check a visible Server's direct MCP route from the gateway with bounded discovery.
+        Returns staged observations, remedies, and the current activation log resource URI.
+        An idle Server stays idle."""
+        report = await api("POST", f"/api/servers/{_seg(server_id)}/diagnostics")
+        report["activation_log_uri"] = f"mcpelevator://servers/{server_id}/logs"
+        return report
+
     @mcp.tool(annotations=_READ)
     async def server_health(slug: str) -> Any:
         """Health of one server by slug (its live state and readiness)."""
@@ -807,8 +816,10 @@ def build(app: FastAPI) -> "_Gate":
     async def diagnose_server(server_id: str) -> str:
         """Work out why a server isn't running and fix what can be fixed."""
         return await _localized(
-            f"Diagnose server {server_id}. Read get_server for its state, startup status and "
-            "last error, and get_server_logs for the log. Explain the root cause in plain "
+            f"Diagnose server {server_id}. Start with run_server_diagnostics for its direct route. "
+            "Read get_server for its state, startup status and "
+            f"last error, and get_server_logs or mcpelevator://servers/{server_id}/logs "
+            "for its current activation log. Explain the root cause in plain "
             "words. If it's a config problem (a missing env var, a wrong package or URL), "
             "propose the exact update_server change and apply it once I agree, then "
             "restart_server and wait_for_server to confirm."

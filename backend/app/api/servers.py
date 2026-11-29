@@ -21,6 +21,11 @@ from fastmcp.client.transports import StreamableHttpTransport
 from sqlmodel import Session
 from starlette.responses import Response, StreamingResponse
 
+from app.api import library
+from app.api.server_access import bridge_caller_headers
+from app.api.server_access import visible_server as _visible
+from app.api.server_access import visible_enabled_now as _visible_enabled_now
+from app.api.server_access import visible_now as _visible_now
 from app.api.schemas import (
     CacheCleared,
     ImportResult,
@@ -45,7 +50,7 @@ from app.api.schemas import (
 )
 from app import mcpb, sealed, usage
 from app.api.util import copy_base_url, oauth_public_base, resync_groups
-from app.auth import cf_access, oauth_flow, policy
+from app.auth import oauth_flow, policy
 from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal
 from app.auth.oauth_store import ServerTokenStorage
@@ -54,12 +59,12 @@ from app.db import get_engine, get_session, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.runners import cache as server_cache
 from app.runners import repo as repo_checkout
-from app.runners.builtin import ORIGINAL_HOST_HEADER
 from app.groups import registry as group_registry
 from app.registry import service
 from app.registry import settings as runtime_settings
 
 router = APIRouter()
+router.include_router(library.router)
 
 
 def _queued_status(server: Server, started_at=None, message=None) -> StartupStatus:
@@ -129,14 +134,6 @@ def _owner_name(session: Session, owner_id: str | None) -> str | None:
     return user.name if user is not None else None
 
 
-def _visible(
-    principal: Principal, session: Session, server_id: str
-) -> Server:
-    """Resolve + authorize a /servers/{id}-shaped route in one step: a server the
-    principal can't see 404s exactly like one that doesn't exist (policy module)."""
-    return policy.require_visible_server(principal, repo.get_server(session, server_id))
-
-
 _LAUNCH_FIELDS = {
     "runner", "command", "args", "run_args", "env", "cwd", "setup_script", "pin_mcp1",
     "repo_url", "repo_ref", "post_clone_script", "openapi_document", "graphql_schema",
@@ -194,24 +191,6 @@ def _fresh(session: Session, principal: Principal) -> Principal:
         )
     return fresh
 
-
-def _visible_enabled_now(server_id: str, principal: Principal) -> tuple[bool, bool]:
-    """``(visible, enabled)`` judged on a fresh session (committed truth, no
-    request-session identity map). For revalidating after an await — a long playground
-    call, a supervisor stop, a live log stream — where an owner reassignment or a
-    desired-state toggle may have landed since the entry-time check. Both flags are read
-    inside the session, so no caller touches a detached row."""
-    with Session(get_engine()) as check:
-        row = repo.get_server(check, server_id)
-        fresh = principal_mod.refresh(check, principal)
-        if row is None or fresh is None or not policy.can_view_server(fresh, row):
-            return (False, False)
-        return (True, bool(row.enabled))
-
-
-def _visible_now(server_id: str, principal: Principal) -> bool:
-    """Is the server visible to the principal RIGHT NOW? (See ``_visible_enabled_now``.)"""
-    return _visible_enabled_now(server_id, principal)[0]
 
 
 def _set_enabled_visible(
@@ -1302,10 +1281,8 @@ async def call_server_tool(
     # The built-in server's tools authorize as the caller (app.runners.builtin), so
     # its bridge needs the caller's credential: a bearer token, or the Cloudflare
     # Access assertion an OAuth-only client signs in with. No other bridge gets either.
-    extra = {}
-    creds = {k: request.headers[k] for k in ("authorization", cf_access.HEADER) if k in request.headers}
-    if server.runner == BUILTIN_RUNNER and creds:
-        extra["headers"] = {**creds, ORIGINAL_HOST_HEADER: request.headers.get("host", "")}
+    headers = bridge_caller_headers(server, request)
+    extra = {"headers": headers} if headers else {}
     if not any(t.get("name") == tool_name for t in unit.tools or []):
         raise HTTPException(status_code=404, detail=f"tool {tool_name!r} not found")
     timeout = min(max(float(payload.timeout_s), 1.0), 300.0)

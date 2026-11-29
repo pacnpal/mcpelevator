@@ -20,8 +20,9 @@ from app.auth import policy
 from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal
 from app.db import get_engine, repo
+from app.outcomes import store
 
-router = APIRouter()
+router = APIRouter(lifespan=store.lifespan)
 
 
 @router.get("/usage", response_model=InstanceUsage)
@@ -69,3 +70,26 @@ async def get_instance_usage(
     payload = await asyncio.to_thread(_compute)
     response.headers["Cache-Control"] = "no-store"
     return InstanceUsage(**payload)
+
+
+@router.get("/usage/outcomes")
+def get_direct_outcomes(
+    server_id: str, response: Response,
+    days: int = Query(default=1, ge=1, le=usage.MAX_DAYS),
+    principal: Principal = Depends(current_principal),
+):
+    def visible(session):
+        fresh = principal_mod.refresh(session, principal)
+        if fresh is None:
+            raise HTTPException(status_code=401, detail="control-plane auth required")
+        return policy.require_visible_server(fresh, repo.get_server(session, server_id))
+
+    with Session(get_engine()) as session:
+        server = visible(session)
+    store.flush()
+    payload = store.report(server, days)
+    with Session(get_engine()) as session:
+        if visible(session).owner_id != server.owner_id:
+            raise HTTPException(status_code=409, detail="Server owner changed")
+    response.headers["Cache-Control"] = "no-store"
+    return payload
