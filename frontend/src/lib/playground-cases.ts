@@ -22,6 +22,13 @@ export type CaseResult = {
 	failure: 'target' | 'schema' | 'assertion' | 'tool' | 'protocol' | 'transport' | 'deadline' | null;
 	detail: string | null;
 	pointer: string | null;
+	target: {
+		route: string;
+		server_id: string;
+		server_slug: string;
+		tool_name: string;
+		upstream_name: string;
+	} | null;
 };
 
 function casePath(serverId: string, caseId?: string): string {
@@ -45,8 +52,9 @@ export function saveCase(serverId: string, id: string, input: CaseInput, token: 
 	});
 }
 
-export function runCase(serverId: string, id: string, token: string): Promise<CaseResult> {
-	return request(`${casePath(serverId, id)}/run`, {
+export function runCase(serverId: string, id: string, token: string, group?: string): Promise<CaseResult> {
+	const query = group ? `?${new URLSearchParams({ group })}` : '';
+	return request(`${casePath(serverId, id)}/run${query}`, {
 		method: 'POST',
 		headers: verificationHeader(token)
 	});

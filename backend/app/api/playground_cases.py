@@ -1,4 +1,4 @@
-"""Author and run synthetic verification cases against a Server's direct MCP tools."""
+"""Author and run synthetic verification cases against a Server's MCP tools."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import httpx2
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastmcp import Client
 from fastmcp.client.transports import http as mcp_http
@@ -31,14 +31,17 @@ from app.bridge.host import UPSTREAM_META_KEY
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.db.playground_case import SavedPlaygroundCase
+from app.groups import registry as group_registry
 from app.outcomes.calls import observe
+from app.outcomes.member import VERIFICATION_GUARD, VerificationDispatch
+from app.registry.settings import default_auth_provider
 from app.registry.service import config_write_lock
 from app.runners.builtin import ORIGINAL_HOST_HEADER
-from app.util import hash_token
+from app.util import hash_token, slugify
 
 router = APIRouter(prefix="/servers/{server_id}/playground/cases")
 Caller = Annotated[Principal, Depends(current_principal)]
-DirectToken = Annotated[str | None, Header(alias="X-MCPE-Verification-Token")]
+VerificationToken = Annotated[str | None, Header(alias="X-MCPE-Verification-Token")]
 
 
 class Assertion(BaseModel):
@@ -76,11 +79,20 @@ class CaseView(CaseInput):
     reconcile_after: float | None
 
 
+class RunTarget(BaseModel):
+    route: str
+    server_id: str
+    server_slug: str
+    tool_name: str
+    upstream_name: str
+
+
 class RunResult(BaseModel):
     status: Literal["passed", "failed", "unknown"]
     failure: Literal["target", "schema", "assertion", "tool", "protocol", "transport", "deadline"] | None = None
     detail: str | None = None
     pointer: str | None = None
+    target: RunTarget | None = None
 
 
 def _failure(category, *, unknown: bool = False, **details) -> RunResult:
@@ -123,18 +135,23 @@ def _target_snapshot(server: Server) -> tuple:
     )
 
 
-async def _direct_headers(request: Request, server: Server, token: str | None) -> dict[str, str]:
-    if not server.mcp_http:
-        raise HTTPException(status_code=409, detail="direct MCP exposure is disabled")
-    # Judge the real endpoint's policy using this peer and Host/Origin. Never
-    # let an /api sign-in cookie or CSRF header reach the data plane.
+def _verification_headers(request: Request, token: str | None) -> list[tuple[bytes, bytes]]:
     headers = [(key, value) for key, value in request.scope["headers"]
                if key.decode() not in BROWSER_HEADERS | {"x-mcpe-verification-token"}
                and not (token is not None and key == b"authorization")]
     if token is not None:
         if len(token) > 8192 or not token.isascii() or any(ord(char) < 33 for char in token):
-            raise HTTPException(status_code=403, detail="invalid direct route credential")
+            raise HTTPException(status_code=403, detail="invalid verification route credential")
         headers.append((b"authorization", f"Bearer {token}".encode("ascii")))
+    return headers
+
+
+async def _direct_headers(request: Request, server: Server, token: str | None) -> dict[str, str]:
+    if not server.mcp_http:
+        raise HTTPException(status_code=409, detail="direct MCP exposure is disabled")
+    # Judge the real endpoint's policy using this peer and Host/Origin. Never
+    # let an /api sign-in cookie or CSRF header reach the data plane.
+    headers = _verification_headers(request, token)
     path = _route(server)
     target = Request({**request.scope, "path": path, "raw_path": path.encode(),
                       "query_string": b"", "headers": headers, "state": {}})
@@ -170,15 +187,29 @@ def _running_unit(request: Request, server: Server):
 
 class _BridgeWire:
     unavailable = False
+    refusal: HTTPException | None = None
+
+    def __init__(self, transport: httpx2.ASGITransport | None = None):
+        self.transport = transport
 
     async def observe(self, response: httpx2.Response) -> None:
+        if self.transport is not None and response.request.method == "POST":
+            if response.status_code in (401, 403):
+                self.refusal = HTTPException(403, "Group route access refused")
+            elif response.status_code in (404, 409):
+                self.refusal = HTTPException(409, "Selected group cannot serve this Server")
         if response.request.method == "POST" and (
             response.is_redirect or response.status_code >= 500
         ):
             self.unavailable = True
 
     def http_client(self, *, headers=None, auth=None, timeout=None, follow_redirects=False):
-        client = mcp_http.create_mcp_http_client(headers=headers, auth=auth, timeout=timeout)
+        if self.transport is None:
+            client = mcp_http.create_mcp_http_client(headers=headers, auth=auth, timeout=timeout)
+        else:
+            client = httpx2.AsyncClient(
+                transport=self.transport, headers=headers, auth=auth, timeout=timeout,
+            )
         # The SDK can follow same-origin 307/308 even with httpx redirects off.
         # The bridge's exact route needs no redirect, and following one could repeat a write.
         client.max_redirects = 0
@@ -196,26 +227,31 @@ class _BridgeWire:
                 raise ConnectionError("Bridge did not acknowledge the tool call") from exc
             raise
 
-    def client(self, unit, timeout: float, headers: dict[str, str]) -> Client:
+    def client(self, url: str, timeout: float, headers: dict[str, str]) -> Client:
         transport = mcp_http.StreamableHttpTransport(
-            f"http://{unit.host}:{unit.port}/mcp", headers=headers, httpx_client_factory=self.http_client,
+            url, headers=headers, httpx_client_factory=self.http_client,
         )
         return Client(transport, timeout=timeout)
 
 
-def _upstream_name(tool: types.Tool) -> str:
+def _bridge_url(unit) -> str:
+    return f"http://{unit.host}:{unit.port}/mcp"
+
+
+def _upstream_name(tool: types.Tool, prefix: str = "") -> str:
     identity = (tool.meta or {}).get(UPSTREAM_META_KEY)
     if isinstance(identity, dict) and isinstance(identity.get("name"), str):
         return identity["name"]
-    return tool.name
+    return tool.name.removeprefix(prefix)
 
 
 def _choose_tool(
     tools: list[types.Tool], server: Server, name: str, upstream_name: str | None = None,
+    *, prefix: str = "",
 ) -> types.Tool | None:
-    listed = [tool for tool in tools if tool.name == name]
+    listed = [tool for tool in tools if tool.name == prefix + name]
     if listed:
-        if len(listed) == 1 and (upstream_name is None or _upstream_name(listed[0]) == upstream_name):
+        if len(listed) == 1 and (upstream_name is None or _upstream_name(listed[0], prefix) == upstream_name):
             return listed[0]
         return None
     if upstream_name is not None:
@@ -224,7 +260,7 @@ def _choose_tool(
             expected = override.get("name") or upstream_name
             matches = [
                 tool for tool in tools
-                if tool.name == expected and _upstream_name(tool) == upstream_name
+                if tool.name == prefix + expected and _upstream_name(tool, prefix) == upstream_name
             ]
             if len(matches) == 1:
                 return matches[0]
@@ -263,7 +299,7 @@ def get_case(server_id: str, case_id: UUID, caller: Caller) -> CaseView:
 @router.put("/{case_id}")
 async def save_case(
     server_id: str, case_id: UUID, payload: CaseInput, request: Request, caller: Caller,
-    direct_token: DirectToken = None,
+    direct_token: VerificationToken = None,
 ) -> CaseView:
     with Session(get_engine()) as session:
         server = _visible(session, server_id, caller)
@@ -274,7 +310,7 @@ async def save_case(
             headers = await _direct_headers(request, server, direct_token)
             supervisor.request_started(server_id)
             try:
-                async with _BridgeWire().client(activation[0], payload.timeout_s, headers) as client:
+                async with _BridgeWire().client(_bridge_url(activation[0]), payload.timeout_s, headers) as client:
                     tools = await client.list_tools()
             finally:
                 supervisor.request_finished(server_id)
@@ -397,7 +433,8 @@ def reconcile_run(server_id: str, case_id: UUID, attempt_id: UUID, caller: Calle
 
 @router.post("/{case_id}/run")
 async def run_case(
-    server_id: str, case_id: UUID, request: Request, caller: Caller, direct_token: DirectToken = None,
+    server_id: str, case_id: UUID, request: Request, caller: Caller, token: VerificationToken = None,
+    group: Annotated[str | None, Query(min_length=1)] = None,
 ) -> RunResult:
     with Session(get_engine()) as session:
         server = _visible(session, server_id, caller)
@@ -409,29 +446,79 @@ async def run_case(
 
     supervisor = request.app.state.supervisor
     attempt = None
+    target = None
     terminal = False
     deadline = time.monotonic() + case.timeout_s
     reconcile_after = time.time() + case.timeout_s
     activation = _running_unit(request, server)
+    prefix = ""
+    route = case.route
+    url = _bridge_url(activation[0])
     wire = _BridgeWire()
+    if group is not None:
+        if slugify(group) != group:
+            raise HTTPException(422, "Invalid group name")
+        prefix = f"{server.slug}_"
+        route = f"/g/{group}/mcp"
+        url = f"{request.scope['scheme']}://verification.internal{route}"
+
+        hub = request.app.state.groups
+        endpoint = activation[0].host, activation[2]
+
+        def guard() -> None:
+            # The registry can change before the hub finishes resyncing.
+            with Session(get_engine()) as session:
+                current = _visible(session, server_id, caller)
+                default = default_auth_provider(session)
+                effective = default if current.auth_provider == "inherit" else current.auth_provider
+                members = group_registry.resolve(session, group)
+                if (
+                    _target_snapshot(current) != _target_snapshot(server)
+                    or _running_unit(request, current) != activation
+                    or not current.mcp_http or effective not in ("none", default)
+                    or members is None or server_id not in members
+                    or hub.mounted_endpoint(group, server.slug, server_id) != endpoint
+                ):
+                    raise HTTPException(409, "Selected group cannot serve this Server")
+
+        async def selected_route(scope, receive, send):
+            # Carry the original peer into /g so its normal edge policy applies.
+            scope[VERIFICATION_GUARD] = VerificationDispatch(guard, budget)
+            await request.app(scope, receive, send)
+
+        peer = tuple(request.client) if request.client else ("", 0)
+        wire = _BridgeWire(httpx2.ASGITransport(app=selected_route, client=peer))
     try:
         async with asyncio.timeout(case.timeout_s) as budget:
-            headers = await _direct_headers(request, server, direct_token)
+            if group is None:
+                headers = await _direct_headers(request, server, token)
+            else:
+                forwarded = {"host", "origin", "authorization", cf_access.HEADER, "x-forwarded-proto"}
+                headers = {
+                    key.decode(): value.decode("latin-1")
+                    for key, value in _verification_headers(request, token)
+                    if key.decode() in forwarded
+                }
             supervisor.request_started(server_id)
             try:
-                async with wire.client(activation[0], case.timeout_s, headers) as client:
+                async with wire.client(url, case.timeout_s, headers) as client:
                     tools = await client.list_tools()
-                    tool = _choose_tool(tools, server, case.tool_name, case.upstream_name)
+                    tool = _choose_tool(tools, server, case.tool_name, case.upstream_name, prefix=prefix)
                     if tool is None:
                         return _failure("target", detail="Saved name does not reach the recorded tool")
+                    target = RunTarget(
+                        route=route, server_id=server_id, server_slug=server.slug,
+                        tool_name=prefix + case.tool_name, upstream_name=case.upstream_name,
+                    )
                     if not _valid(tool.input_schema, case.arguments):
-                        return _failure("schema", detail="Input schema validation failed")
+                        return _failure("schema", detail="Input schema validation failed", target=target)
                     # Recheck the data-plane policy after discovery, before any tool
                     # dispatch. The claim also rechecks current Server and case ownership.
                     attempt = str(uuid4())
                     await run_in_threadpool(_claim_run, server, case, caller, attempt, deadline, reconcile_after)
                     terminal = True  # No tool request has been sent at this point.
-                    await _direct_headers(request, server, direct_token)
+                    if group is None:
+                        await _direct_headers(request, server, token)
                     if _running_unit(request, server) != activation:
                         return _failure("target", detail="Server activation changed before dispatch")
                     with Session(get_engine()) as session:
@@ -440,30 +527,35 @@ async def run_case(
                             return _failure("target", detail="Server changed before dispatch")
                     terminal = False
                     call = types.CallToolRequest(params=types.CallToolRequestParams(
-                        name=case.tool_name, arguments=case.arguments,
+                        name=target.tool_name, arguments=case.arguments,
                     ))
-                    result = await observe(
-                        server.id, server.owner_id, case.tool_name, "verification",
-                        wire.send_tool(client.session, call),
-                        owner_generation=server.owner_generation, deadline=budget,
-                    )
+                    if group is None:
+                        result = await observe(
+                            server.id, server.owner_id, target.tool_name, "verification",
+                            wire.send_tool(client.session, call),
+                            owner_generation=server.owner_generation, deadline=budget,
+                        )
+                    else:
+                        result = await wire.send_tool(client.session, call)
                     terminal = True
             finally:
                 supervisor.request_finished(server_id)
     except TimeoutError:
-        return _failure("deadline", unknown=attempt is not None and not terminal)
+        return _failure("deadline", unknown=attempt is not None and not terminal, target=target)
     except MCPError as exc:
         if exc.code == types.REQUEST_TIMEOUT:
-            return _failure("deadline", unknown=attempt is not None and not terminal)
+            return _failure("deadline", unknown=attempt is not None and not terminal, target=target)
         if wire.unavailable or exc.code == types.CONNECTION_CLOSED:
-            return _failure("transport", unknown=attempt is not None and not terminal)
+            return _failure("transport", unknown=attempt is not None and not terminal, target=target)
         terminal = exc.code in (types.METHOD_NOT_FOUND, types.INVALID_PARAMS)
-        return _failure("protocol", unknown=attempt is not None and not terminal)
+        return _failure("protocol", unknown=attempt is not None and not terminal, target=target)
     except ValidationError:
-        return _failure("protocol", unknown=attempt is not None and not terminal)
+        return _failure("protocol", unknown=attempt is not None and not terminal, target=target)
     except (httpx2.HTTPError, OSError, RuntimeError):
-        return _failure("transport", unknown=attempt is not None and not terminal)
+        return _failure("transport", unknown=attempt is not None and not terminal, target=target)
     finally:
+        if wire.refusal is not None:
+            terminal = True  # The group edge refused before forwarding to MCP.
         if attempt is not None:
             if terminal:
                 await run_in_threadpool(_clear_run, server_id, case_id, attempt)
@@ -478,14 +570,16 @@ async def run_case(
                     or not policy.can_view_server(fresh, current)
                 ):
                     raise HTTPException(status_code=404, detail="saved case not found")
+        if wire.refusal is not None:
+            raise wire.refusal
     if result.is_error:
-        return _failure("tool")
+        return _failure("tool", target=target)
     if tool.output_schema is not None and (
         result.structured_content is None or not _valid(tool.output_schema, result.structured_content)
     ):
-        return _failure("schema", detail="Output schema validation failed")
+        return _failure("schema", detail="Output schema validation failed", target=target)
     document = result.model_dump(mode="json", by_alias=True, exclude_none=True)
     for assertion in case.assertions:
         if not _assertion_matches(document, assertion):
-            return _failure("assertion", pointer=assertion.pointer)
-    return RunResult(status="passed")
+            return _failure("assertion", pointer=assertion.pointer, target=target)
+    return RunResult(status="passed", target=target)
