@@ -20,11 +20,13 @@
 	} from '#lib/serverFilter.js';
 	import { hasActiveStartup, pollingInterval } from '#lib/startup.js';
 	import type { AuthUser, Runner, ServerSummary } from '#lib/types.js';
+	import NotebookReview from '#lib/components/NotebookReview.svelte';
 	import ServerCard from '#lib/components/ServerCard.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
 
 	type LoadState = 'loading' | 'ready' | 'error';
 
+	const reviewId = $derived(page.url.searchParams.get('review'));
 	let servers = $state<ServerSummary[]>([]);
 	let loadState = $state<LoadState>('loading');
 
@@ -201,6 +203,9 @@
 </script>
 
 <section class="flex flex-col gap-6">
+	{#if reviewId}
+		{#key reviewId}<NotebookReview operationId={reviewId} />{/key}
+	{/if}
 	<!-- Page heading -->
 	<div class="flex flex-wrap items-end justify-between gap-4">
 		<div>
@@ -522,4 +527,13 @@
 			</div>
 		{/if}
 	{/if}
+	<details class="text-sm">
+		<summary class="cursor-pointer">Open a notebook edit review</summary>
+		<form action="/" method="get" class="mt-2 flex flex-wrap items-end gap-2">
+			<label>Operation ID
+				<input name="review" required pattern="[A-Za-z0-9_\-]+" class="block rounded-lg border border-[var(--color-line)] px-3 py-2" />
+			</label>
+			<button class="rounded-lg border border-[var(--color-line)] px-3 py-2">Open review</button>
+		</form>
+	</details>
 </section>

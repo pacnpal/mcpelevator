@@ -18,6 +18,7 @@ from sqlmodel import Session
 router = APIRouter(prefix="/blueprints")
 router.include_router(publication.router)
 router.include_router(changes.router)
+router.include_router(changes.reviews)
 Database = Annotated[Session, Depends(get_session)]
 
 
