@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PublicationSkills from './PublicationSkills.svelte';
 	import WorkflowGraph from './WorkflowGraph.svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -130,6 +131,7 @@
 				<ul>{#each items as item}<li class="break-all font-mono text-sm">{item}</li>{/each}</ul>
 			{/if}
 		{/each}
+		<PublicationSkills skills={plan.skills ?? []} />
 		{#if plan.workflow}
 			<h3 class="text-sm font-medium">Reviewed workflow</h3>
 			<ol aria-label="Reviewed workflow" class="grid gap-2">

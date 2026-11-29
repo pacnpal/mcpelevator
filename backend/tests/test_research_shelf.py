@@ -1,6 +1,7 @@
 """Publish the externally packed Research Shelf through the public gateway."""
 
 import asyncio
+import json
 import os
 import socket
 import subprocess
@@ -131,6 +132,37 @@ def test_preview_reports_observable_workspace_facts(gateway):
         "target": {"id": "inland", "label": "Inland collection", "revision": "unknown"},
         "execution": {"location": "gateway", "native_target": "unknown"},
     }
+
+
+def test_shelf_review_keeps_workspace_and_attached_pack_pin(gateway, mounted, sdk_cli):
+    from test_blueprints import approve as approve_package
+
+    example = SDK / "examples/shift-checklist"
+    manifest = json.loads((example / "manifest.json").read_text())
+    manifest["requires"] = {PACKAGE: "1.0.0"}
+    manifest["contributes"][0].update(target=PACKAGE, tools=["find_papers"])
+    authored = mounted / "pack.json"
+    authored.write_text(json.dumps(manifest))
+    pack = "org.shift/checklist"
+    bundle = mounted / "plugins" / f"{pack}.json"
+    bundle.parent.mkdir()
+    bundle.write_bytes(subprocess.check_output(
+        [sdk_cli, "pack-skills", authored, example / "guide.md"], cwd=mounted
+    ))
+    approve_package(gateway, pack).raise_for_status()
+
+    review = preview(gateway, "coast")
+    assert [(skill["origin"], skill["tools"]) for skill in review["skills"]] == [
+        (pack, ["find_papers"]),
+    ]
+    assert review["workspace"]["target"]["id"] == "coast"
+    receipt = gateway.post(
+        f"{API}/commit", json={"preview_id": review["preview_id"]}
+    ).raise_for_status().json()
+    bundle.write_bytes(bundle.read_bytes() + b"\n")
+    approve_package(gateway, pack).raise_for_status()
+    definition = gateway.get(f"{API}/servers/{receipt['id']}").raise_for_status().json()
+    assert definition["missing_dependencies"] == [pack]
 
 
 ADMIN = {"Authorization": "Bearer fixture-admin"}

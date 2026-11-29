@@ -19,8 +19,19 @@ export function definition(id: string, serverId: string) {
 	);
 }
 
+export type SkillChange = {
+	name: string;
+	origin: string;
+	grants: string[];
+	tools: string[];
+	change: 'added' | 'modified' | 'removed' | 'unchanged';
+	files: Record<string, string>;
+	previous_files: Record<string, string>;
+};
+
 type ReviewedNode = WorkflowStep & { source: string; step: string; prefix: string };
 export type Plan = {
+	skills?: SkillChange[];
 	preview_id?: string;
 	title: string;
 	tools: string[];

@@ -62,6 +62,13 @@ try {
     if (!response.ok) throw Error('Preview returned ' + response.status + ': ' + result.slice(0, 4096));
     console.log(result);
   }
+  else if (command === 'pack-skills' && arg && flag) {
+    const document = JSON.parse(readFileSync(arg, 'utf8'));
+    if (document.contributes?.length !== 1 || document.contributes[0].point !== 'skill.pack@1')
+      throw Error('Expected one skill.pack@1 contribution');
+    document.contributes[0].instructions = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(readFileSync(flag));
+    console.log(JSON.stringify(document));
+  }
   else if (command === 'pack-blueprint' && arg && flag?.endsWith('.mts')) {
     const document = JSON.parse(readFileSync(arg, 'utf8'));
     const adapter = readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8');

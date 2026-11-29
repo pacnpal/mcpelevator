@@ -446,3 +446,33 @@ def test_policy_bound_detached_clone_cannot_lose_its_pinned_policy(client, polic
     clone_policies = client.get(f"{SERVERS}/{copy.json()['id']}/tool-policies").json()
     exported = client.get(source + "/definition")
     assert (clone_policies, exported.status_code) == (saved, 409)
+
+
+def test_workspace_change_grant_cannot_issue_a_detached_plan(client, mount_blueprint):
+    mount_blueprint(
+        grants=["workspace.change"],
+        worker=launch_worker("remote", "https://upstream.example/mcp"),
+    )
+    approve(client).raise_for_status()
+    response = preview(client)
+    assert (response.status_code, response.json()["detail"]) == (
+        403, "Detached plan grant required"
+    )
+
+
+def test_detached_commit_rechecks_local_runner_permission(
+    client, local_wizard, member_credentials
+):
+    from conftest import mint_token
+
+    ada, _ = member_credentials
+    admin = {"Authorization": "Bearer " + mint_token("control")}
+    users = client.get("/api/users", headers=admin).json()
+    user = next(row for row in users if row["name"] == "Ada")
+    permission = f"/api/users/{user['id']}"
+    client.patch(permission, headers=admin, json={"local_runners": True}).raise_for_status()
+    reviewed = preview(client, ada)
+    reviewed.raise_for_status()
+    client.patch(permission, headers=admin, json={"local_runners": False}).raise_for_status()
+    assert commit(client, reviewed.json(), ada).status_code == 403
+    assert client.get(SERVERS, headers=ada).json() == []
