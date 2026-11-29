@@ -24,6 +24,7 @@ from app import __version__, control_mcp, debug, logconfig, usage
 from app.api import auth as auth_api
 from app.api import catalog as catalog_api
 from app.account_setup import router as account_setup_api
+from app.account_setup import viewer as account_viewer
 from app.api import diagnostics as diagnostics_api
 from app.api import groups as groups_api
 from app.api import health as health_api
@@ -242,7 +243,9 @@ async def lifespan(app: FastAPI):
     app.state.http = httpx.AsyncClient(
         timeout=None, limits=httpx.Limits(max_connections=None, max_keepalive_connections=20)
     )
+    app.state.cancel_account_viewer = account_viewer.cancel_server
     supervisor = Supervisor()
+    supervisor.cancel_account_viewer = app.state.cancel_account_viewer
     await supervisor.boot_reset()  # observed runtime from a prior process is stale
     app.state.supervisor = supervisor
     # The group hub (constructed in create_app) tracks the running topology: every
@@ -268,6 +271,7 @@ async def lifespan(app: FastAPI):
         async with control.router.lifespan_context(control):
             yield
     finally:
+        await account_viewer.shutdown()
         await supervisor.shutdown()
         for task in tasks:
             task.cancel()
@@ -338,6 +342,7 @@ def create_app() -> FastAPI:
     gated = [Depends(require_control_plane)]
     app.include_router(servers_api.router, prefix="/api", dependencies=gated)
     app.include_router(account_setup_api.router, prefix="/api", dependencies=gated)
+    app.include_router(account_viewer.router, prefix="/api", dependencies=gated)
     app.include_router(diagnostics_api.router, prefix="/api", dependencies=gated)
     app.include_router(playground_cases_api.router, prefix="/api", dependencies=gated)
     app.include_router(catalog_api.router, prefix="/api", dependencies=gated)
