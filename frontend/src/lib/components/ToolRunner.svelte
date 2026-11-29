@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { callServerTool, errorMessage } from '#lib/api.js';
 	import type { ServerTool, ToolCallResult } from '#lib/types.js';
+	import ToolResult from './ToolResult.svelte';
 
 	let {
 		serverId,
@@ -70,7 +71,8 @@
 
 	let busy = $state(false);
 	let formError = $state<string | null>(null);
-	let result = $state<ToolCallResult | null>(null);
+	let lastResult = $state<{ serverId: string; output: ToolCallResult } | null>(null);
+	const result = $derived(lastResult?.serverId === serverId ? lastResult.output : null);
 	let callError = $state<string | null>(null);
 
 	function buildArguments(): Record<string, unknown> {
@@ -131,25 +133,20 @@
 			formError = err instanceof Error ? err.message : 'Invalid arguments.';
 			return;
 		}
+		const requestedServer = serverId;
 		busy = true;
 		try {
-			result = await callServerTool(serverId, tool.name, args);
+			const output = await callServerTool(requestedServer, tool.name, args);
+			if (requestedServer === serverId) lastResult = { serverId: requestedServer, output };
 		} catch (err) {
-			result = null;
-			callError = errorMessage(err);
+			if (requestedServer === serverId) {
+				lastResult = null;
+				callError = errorMessage(err);
+			}
 		} finally {
 			busy = false;
 		}
 	}
-
-	// Text blocks render as plain text; everything else falls back to JSON.
-	function textOf(block: Record<string, unknown>): string | null {
-		return block.type === 'text' && typeof block.text === 'string' ? block.text : null;
-	}
-
-	const resultJson = $derived(
-		result?.structured_content ? JSON.stringify(result.structured_content, null, 2) : null
-	);
 </script>
 
 <div class="flex flex-col gap-2">
@@ -311,21 +308,9 @@
 					>
 						{result.is_error ? 'TOOL ERROR' : 'OK'}
 					</span>
-					{#if resultJson}
-						<pre
-							class="m-0 max-h-72 overflow-auto rounded-md border border-[var(--color-line)] bg-[var(--color-surface)] px-2.5 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--color-ink)]">{resultJson}</pre>
-					{/if}
-					{#each result.content as block, i (i)}
-						{#if textOf(block) !== null}
-							{#if !resultJson || result.is_error}
-								<pre
-									class="m-0 max-h-72 overflow-auto rounded-md border border-[var(--color-line)] bg-[var(--color-surface)] px-2.5 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--color-ink)]">{textOf(block)}</pre>
-							{/if}
-						{:else}
-							<pre
-								class="m-0 max-h-72 overflow-auto rounded-md border border-[var(--color-line)] bg-[var(--color-surface)] px-2.5 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[var(--color-ink-muted)]">{JSON.stringify(block, null, 2)}</pre>
-						{/if}
-					{/each}
+					{#key result}
+						<ToolResult {serverId} {result} />
+					{/key}
 				</div>
 			{/if}
 		</div>
