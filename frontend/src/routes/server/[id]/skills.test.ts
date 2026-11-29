@@ -19,7 +19,7 @@ const button = (label: string) => [...target.querySelectorAll('button')].find(
 	(item) => item.textContent?.includes(label)
 );
 
-async function openSkills() {
+async function openSkills(contents: { text?: string; blob?: string } = { text: 'Use milligrams' }) {
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		if (url === '/api/auth/status') return Response.json({});
 		if (url === '/api/servers/lab') return Response.json({
@@ -37,7 +37,7 @@ async function openSkills() {
 			return Response.json({ approved: true });
 		if (url === path + '/load') return Response.json({ text: 'Reviewed instructions' });
 		if (url === path + '/read' && JSON.parse(String(init?.body)).revision === 'reviewed')
-			return Response.json({ uri: file, text: 'Use milligrams' });
+			return Response.json({ uri: file, ...contents });
 		return new Response(null, { status: 404 });
 	});
 	document.body.append(target);
@@ -85,4 +85,15 @@ it('can inspect a root URI supplied outside the catalog', async () => {
 	await vi.waitFor(() => expect(button('Inspect URI')!.disabled).toBe(false));
 	button('Inspect URI')!.click();
 	await vi.waitFor(() => expect(target.textContent).toContain('Unlisted lab notes'));
+});
+
+it('shows whole UTF-8 characters when a blob preview ends mid-character', async () => {
+	const blob = btoa('\xc3\xa9'.repeat(30_000));
+	await openSkills({ blob });
+	await vi.waitFor(() => expect(button(file)).toBeDefined());
+	button(file)!.click();
+	await vi.waitFor(() => expect(target.querySelector('pre')).toBeTruthy());
+	const preview = target.querySelector('pre')!.textContent ?? '';
+	expect([...new Set(preview)]).toEqual(['é']);
+	expect(preview).toHaveLength(25_000);
 });

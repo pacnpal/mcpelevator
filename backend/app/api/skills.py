@@ -1,6 +1,7 @@
 """Inspect skills from the selected live Server as the dashboard caller."""
 
 import base64
+import binascii
 import hashlib
 import json
 from collections import OrderedDict
@@ -37,7 +38,12 @@ async def skill_client(server_id, request, session, principal):
     )
     origin = (actor, server_id, server.owner_id, server.config_hash)
     async with library_client(
-        server_id, request, session, principal, extensions=[SkillsClientExtension()]
+        server_id,
+        request,
+        session,
+        principal,
+        config_hash=server.config_hash,
+        extensions=[SkillsClientExtension()],
     ) as client:
         yield client, origin
 
@@ -132,12 +138,15 @@ async def preview_file(
             raise HTTPException(409, "Skill changed. Review the current manifest.")
         try:
             block = await verified_file(client, entry, payload.file)
-        except HTTPException as exc:
-            if exc.status_code == 409:
-                _approved.pop((*origin, entry.uri), None)
+        except FileIntegrityError:
+            _approved.pop((*origin, entry.uri), None)
             raise
         response.headers["Cache-Control"] = "no-store"
         return block.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+class FileIntegrityError(HTTPException):
+    """The Server supplied content that cannot be verified against the manifest."""
 
 
 async def verified_file(client, entry, uri):
@@ -150,29 +159,33 @@ async def verified_file(client, entry, uri):
         raise HTTPException(422, "File is outside the declared manifest")
     blocks = await client.read_resource(uri)
     if len(blocks) != 1 or str(blocks[0].uri) != uri:
-        raise HTTPException(502, "Server returned a different resource")
+        raise FileIntegrityError(502, "Server returned a different resource")
     block = blocks[0]
-    data = (
-        block.text.encode()
-        if isinstance(block, TextResourceContents)
-        else base64.b64decode(block.blob, validate=True)
-    )
+    if isinstance(block, TextResourceContents):
+        data = block.text.encode()
+    else:
+        try:
+            data = base64.b64decode(block.blob, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise FileIntegrityError(502, "Invalid base64 in resource") from exc
     if len(data) > 16 * 1024 * 1024:
-        raise HTTPException(413, "Skill exceeds the 16 MiB limit")
+        raise FileIntegrityError(413, "Skill exceeds the 16 MiB limit")
     if record and (
         len(data) != record.size
         or "sha256:" + hashlib.sha256(data).hexdigest() != record.digest
     ):
-        raise HTTPException(409, f"Manifest verification failed for {uri}")
+        raise FileIntegrityError(409, f"Manifest verification failed for {uri}")
     if uri == entry.uri:
         try:
             frontmatter = parse_frontmatter(data)
         except ValueError as exc:
-            raise HTTPException(409, "Invalid SKILL.md frontmatter") from exc
+            raise FileIntegrityError(409, "Invalid SKILL.md frontmatter") from exc
         if json.dumps(frontmatter.root, sort_keys=True) != json.dumps(
             entry.frontmatter.root, sort_keys=True
         ):
-            raise HTTPException(409, "SKILL.md frontmatter differs from the manifest")
+            raise FileIntegrityError(
+                409, "SKILL.md frontmatter differs from the manifest"
+            )
     return block
 
 

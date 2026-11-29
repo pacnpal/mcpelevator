@@ -53,11 +53,13 @@
 
 	function display(block: Contents) {
 		if (block.text !== undefined) return block.text.slice(0, 50_000);
-		const bytes = Uint8Array.from(atob((block.blob ?? '').slice(0, 66_668)), c => c.charCodeAt(0));
+		const blob = block.blob ?? '';
+		const prefix = blob.slice(0, 66_668);
+		const bytes = Uint8Array.from(atob(prefix), c => c.charCodeAt(0));
 		try {
-			return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+			return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: prefix.length < blob.length });
 		} catch {
-			return 'Binary file · base64 preview\n' + (block.blob ?? '').slice(0, 50_000);
+			return 'Binary file · base64 preview\n' + blob.slice(0, 50_000);
 		}
 	}
 
