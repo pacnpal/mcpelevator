@@ -15,6 +15,7 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import core_mcp_fixture
 import httpx
 from fastmcp import Client
 from fastmcp.skills import SkillsClientExtension
@@ -82,7 +83,7 @@ def run_process(command, cwd, env):
 
 
 async def wait_http(url, process, headers=None):
-    async with asyncio.timeout(45), httpx.AsyncClient() as http:
+    async with asyncio.timeout(45), httpx.AsyncClient(trust_env=False) as http:
         while process.poll() is None:
             try:
                 if (await http.get(url, headers=headers)).is_success:
@@ -93,19 +94,23 @@ async def wait_http(url, process, headers=None):
     raise RuntimeError(f"Process exited before {url} was ready")
 
 
-async def register(http, name, command, args=(), env=None):
+async def register(http, name, command, args=(), env=None, *, tool_policies=()):
     response = await http.post(
         "/api/servers",
         json={
-            "name": name, "runner": "command", "enabled": True,
+            "name": name, "runner": "command", "enabled": not tool_policies,
             "auth_provider": "none", "command": command,
             "args": list(args), "env": env or {},
         },
     )
     server = response.raise_for_status().json()
+    path = f"/api/servers/{server['id']}"
+    if tool_policies:
+        (await http.put(f"{path}/tool-policies", json={"policies": list(tool_policies)})).raise_for_status()
+        (await http.post(f"{path}/enable")).raise_for_status()
     async with asyncio.timeout(45):
         while True:
-            status = (await http.get(f"/api/servers/{server['id']}")).raise_for_status().json()
+            status = (await http.get(path)).raise_for_status().json()
             if status["state"] == "running":
                 return server
             if status["state"] == "failed":
@@ -265,10 +270,21 @@ async def qualify(data, args):
     root = data / "notebooks"
     notebooks = write_notebooks(root)
     base = f"http://127.0.0.1:{args.port or loopback_port()}"
+    gateway_data = data / "gateway"
+    cwd = ROOT / "backend"
+    inherited_env = os.environ
+    if args.core_evidence:
+        cwd = data
+        inherited_env = {
+            "PATH": os.defpath,
+            "PYTHONPATH": str(ROOT / "backend"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        policy_digest = core_mcp_fixture.write_policy(gateway_data)
     env = {
-        **os.environ,
-        "MCPE_DATA_DIR": str(data / "gateway"),
-        "MCPE_CONTROL_MCP": "false",
+        **inherited_env,
+        "MCPE_DATA_DIR": str(gateway_data),
+        "MCPE_CONTROL_MCP": "true" if args.core_evidence else "false",
         "MCPE_CATALOG_MIRROR": "false",
         "MCPE_PORT_RANGE_START": "26530",
         "MCPE_PORT_RANGE_END": "26539",
@@ -277,17 +293,26 @@ async def qualify(data, args):
     with run_process(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
          "--port", base.rsplit(":", 1)[1], "--log-level", "warning"],
-        ROOT / "backend",
+        cwd,
         env,
     ) as gateway:
         await wait_http(base + "/api/health", gateway)
-        async with httpx.AsyncClient(base_url=base, timeout=20) as http:
+        async with httpx.AsyncClient(base_url=base, timeout=20, trust_env=False) as http:
+            publisher = Path(core_mcp_fixture.__file__) if args.core_evidence else PUBLISHER
+            if args.core_evidence:
+                await core_mcp_fixture.approve_policy(http, policy_digest)
             servers = {}
             for lab, path in notebooks.items():
-                servers[lab] = await register(http, lab.title(), sys.executable, [str(PUBLISHER), str(path)])
+                policies = (core_mcp_fixture.POLICY,) if args.core_evidence and lab == "north" else ()
+                servers[lab] = await register(
+                    http, lab.title(), sys.executable, [str(publisher), str(path)], tool_policies=policies,
+                )
             ids = [item["id"] for item in servers.values()]
             group_api = "/api/groups/labs"
             (await http.put(group_api, json={"members": ids})).raise_for_status()
+            if args.core_evidence:
+                await core_mcp_fixture.qualify(base, http, group_api, GROUP, ids[0], notebooks, report)
+                return
             expected_labs = {"north": "ms", "south": "s"}
             grouped = await skill_records(base, GROUP)
             assert grouped == expected_labs, grouped
@@ -311,7 +336,10 @@ def main():
     parser.add_argument("--port", type=int, help="Use a specific loopback gateway port")
     parser.add_argument("--hold", action="store_true", help="Keep the routes up for an interactive client")
     parser.add_argument("--jupyter-bin", type=Path, help="Bin directory for the pinned Datalayer and JupyterLab installation")
+    parser.add_argument("--core-evidence", action="store_true", help="Run supplemental core MCP and cost probes")
     args = parser.parse_args()
+    if args.core_evidence and (args.hold or args.jupyter_bin):
+        parser.error("--core-evidence runs separately from --hold and --jupyter-bin")
     if args.jupyter_bin:
         args.jupyter_bin = args.jupyter_bin.resolve(strict=True)
     try:
