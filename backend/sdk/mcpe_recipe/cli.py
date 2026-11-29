@@ -1,7 +1,10 @@
 import argparse
 import json
+import os
 import re
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from . import CONTRACT, manifest
 
@@ -34,15 +37,45 @@ def bindings(namespace: str, descriptor: dict) -> str:
     return "\n".join(lines)
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def preview(url, payload):
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("HTTP preview URL required")
+    headers = {"Content-Type": "application/json"}
+    if token := os.environ.get("MCPE_PREVIEW_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
+    request = Request(url, data=payload.read_bytes(), headers=headers, method="POST")
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=25) as response:
+            return response.read(1024 * 1024).decode()
+    except HTTPError as exc:
+        raise ValueError(
+            f"Preview returned {exc.code}: {exc.read(4096).decode(errors='replace')}"
+        ) from None
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("pack").add_argument("recipe", type=Path)
+    blueprint = commands.add_parser("pack-blueprint")
+    blueprint.add_argument("manifest", type=Path)
+    blueprint.add_argument("worker", type=Path)
+    client = commands.add_parser("preview")
+    client.add_argument("url")
+    client.add_argument("payload", type=Path)
     generate = commands.add_parser("bindings")
     generate.add_argument("namespace")
     generate.add_argument("--descriptor", type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "preview":
+            print(preview(args.url, args.payload))
+            return
         if args.command == "bindings":
             descriptor = (
                 json.loads(args.descriptor.read_text(encoding="utf-8"))
@@ -50,6 +83,18 @@ def main():
                 else CONTRACT
             )
             print(bindings(args.namespace, descriptor))
+            return
+        if args.command == "pack-blueprint":
+            if args.worker.suffix != ".py":
+                raise ValueError("Expected Python blueprint source (.py)")
+            document = json.loads(args.manifest.read_text(encoding="utf-8"))
+            source = args.worker.read_text(encoding="utf-8")
+            adapter = Path(__file__).with_name("worker.py").read_text(encoding="utf-8")
+            document["worker"] = {
+                "runtime": "python",
+                "source": source + "\n" + adapter + "\n_serve(preview)\n",
+            }
+            print(json.dumps(document, sort_keys=True, separators=(",", ":")))
             return
         recipe = manifest(json.loads(args.recipe.read_text(encoding="utf-8")))
     except (ValueError, TypeError, KeyError, OSError) as exc:

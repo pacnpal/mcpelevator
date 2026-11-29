@@ -52,6 +52,22 @@ try {
   if (command === 'bindings' && (!flag || flag === '--descriptor')) {
     console.log(bindings(arg, flag ? JSON.parse(readFileSync(path, 'utf8')) : contract));
   }
+  else if (command === 'preview' && arg && flag) {
+    const headers = {'Content-Type': 'application/json'};
+    if (process.env.MCPE_PREVIEW_TOKEN) headers.Authorization = 'Bearer ' + process.env.MCPE_PREVIEW_TOKEN;
+    const response = await fetch(arg, {
+      method: 'POST', headers, body: readFileSync(flag), redirect: 'error', signal: AbortSignal.timeout(25000)
+    });
+    const result = await response.text();
+    if (!response.ok) throw Error('Preview returned ' + response.status + ': ' + result.slice(0, 4096));
+    console.log(result);
+  }
+  else if (command === 'pack-blueprint' && arg && flag?.endsWith('.mts')) {
+    const document = JSON.parse(readFileSync(arg, 'utf8'));
+    const adapter = readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8');
+    document.worker = {runtime: 'typescript', source: readFileSync(flag, 'utf8') + '\n' + adapter};
+    console.log(JSON.stringify(document));
+  }
   else if (command === 'pack' && arg) console.log(pack(arg));
   else throw Error('Usage: mcpe-recipe pack FILE | bindings NAMESPACE');
 } catch (error) {

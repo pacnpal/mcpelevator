@@ -44,3 +44,34 @@ Open **Settings → Plugins**, review the version, SHA-256 digest and grants, th
 Run `bash backend/sdk/tests/external.sh` from the checkout with the backend dev environment and frontend dependencies installed. The [uv version pinned in CI](../../.github/workflows/ci.yml) includes a compatible build backend and can build the wheel offline with an empty cache. If your uv resolves the backend through PEP 517, run `uv build --force-pep517 --wheel backend/sdk -o dist` once while online. Use the same writable uv cache and package index for the offline check. Set `UV_CACHE_DIR` for both commands if the default cache is read-only.
 
 The check builds with the caller’s cache, then installs the wheel and npm tarball into a temporary external project with fresh install caches. It generates bindings and exercises both bundles in an isolated gateway.
+
+## Preview an executable Server blueprint
+
+A trusted operator can mount a self-contained Python or TypeScript authoring package at `plugins/<namespace>/<package>.json`. Approval uses the same Settings workflow as a static recipe. The digest covers the manifest, author code and worker adapter. Executable workers run with the gateway OS identity. Mount only code trusted at that level. The host gives each preview a temporary working directory, an empty environment and a private stdio channel.
+
+Start with the [example manifest](tests/blueprints/manifest.json) and the [Python](tests/blueprints/plugin.py) or [TypeScript](tests/blueprints/plugin.mts) author. Each blueprint declares an object with named string, integer or boolean fields and a required-field list. Implement `preview(input, read)` and return a title and ordered lists of tools, resources and prompts. Return `{"invalidField":"title"}` to flag a declared field. The TypeScript implementation may be asynchronous.
+
+```sh
+mcpe-recipe pack-blueprint manifest.json plugin.py > plugins/org.example/handbook.json
+# With the npm installation
+./node_modules/.bin/mcpe-recipe pack-blueprint manifest.json plugin.mts > plugins/org.example/handbook.json
+```
+
+Use `GET /api/blueprints` to discover approved contributions and their schemas. Either installed CLI can call the host, including a blueprint authored in the other language. Set `MCPE_PREVIEW_TOKEN` to the caller's control token when authentication is enabled.
+
+```sh
+echo '{"input":{"title":"on call"}}' > input.json
+mcpe-recipe preview https://gateway.example/api/blueprints/org.example/studio/preview input.json
+```
+
+The optional `target` in the preview request selects a visible Server by ID. A package approved for `server.name` can call `read("server.name")` once during dispatch (use `await` in TypeScript). The host checks the current credential, package approval and Server visibility at redemption. The worker receives an opaque handle specific to this preview.
+
+Each `requires` entry maps a qualified package name to an exact three-part version. Approve required packages first. A missing or incompatible dependency, cycle or duplicate qualified blueprint ID rejects the whole approval. Changing or disabling a required package removes dependent blueprints from discovery and preview.
+
+### Worker contract
+
+The SDK uses newline-delimited JSON-RPC 2.0. The host sends `initialize` with `versions: ["blueprint/1"]` and accepts `{"version":"blueprint/1"}`. It sends `dispatch` with the qualified blueprint, validated input and granted handles. Responses must match the request ID. A worker can issue one `service.read` request with its handle before sending the plan. Invalid author input uses error code `-32602` and `data.field`. The host returns the declared field and a stable code in a 422 response.
+
+One short-lived worker serves each preview. The host allows four concurrent previews per contribution and sixteen per gateway process. A full slot returns 429. Handshake and dispatch have five- and fifteen-second deadlines. Frames are limited to 1 MiB and packages to 128 KiB. The host sends a shutdown notification on success or a cancel notification with the pending request ID on failure. It allows 200 ms for exit and reaps the process group when the preview ends. Worker faults return sanitized 502 responses and deadlines return 504.
+
+Run `bash backend/sdk/tests/blueprints/external.sh` with a writable uv cache to build both SDKs offline and reverse the provider and consumer languages over a real authenticated gateway socket.

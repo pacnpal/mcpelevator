@@ -17,12 +17,14 @@ from app.auth.control_plane import (
 )
 from app.auth.principal import Principal, require_admin
 from app.db import get_engine, get_session
+from app.plugins.preview import router as blueprint_router
 from app.plugins.router import router as plugins_router
 from app.registry import service
 from app.registry import settings as runtime_settings
 
 router = APIRouter()
 router.include_router(plugins_router)
+router.include_router(blueprint_router)
 
 
 def _info(values: dict, session: Session, request: Request) -> SettingsInfo:

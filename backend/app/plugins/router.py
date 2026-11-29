@@ -7,6 +7,7 @@ from app.auth import policy
 from app.auth.principal import Principal, admin_now, current_principal, require_admin
 from app.db import get_session, repo
 from app.groups import registry
+from app.plugins.blueprints import Installed, packages, validate_activation
 from app.plugins.recipes import discover, pin_key
 from app.registry import service
 from app.registry.settings import default_auth_provider
@@ -19,7 +20,7 @@ router = APIRouter(prefix="/settings/plugins")
 
 @router.get("", dependencies=[Depends(require_admin)])
 def inventory(session: Annotated[Session, Depends(get_session)]):
-    return [bundle.review(session) for bundle in discover()]
+    return [bundle.review(session) for bundle in [*discover(), *packages()]]
 
 
 class Approval(BaseModel):
@@ -37,19 +38,22 @@ def approve(
     principal: Annotated[Principal, Depends(require_admin)],
 ):
     with service.config_write_lock():
-        for bundle in discover():
-            if (bundle.recipe["namespace"], bundle.recipe["name"]) != (namespace, name):
+        installed = packages()
+        for bundle in [*discover(), *installed]:
+            if bundle.pin_key != pin_key(namespace, name):
                 continue
             expected = bundle.pin
             if pin.digest != expected["digest"] or sorted(pin.grants) != sorted(
                 expected["grants"]
             ):
                 raise HTTPException(
-                    409, "Recipe or grants changed. Review the current inventory."
+                    409, "Package or grants changed. Review the current inventory."
                 )
+            if isinstance(bundle, Installed):
+                validate_activation(bundle, installed, session)
             write_pin(session, principal, bundle.pin_key, expected)
             return
-        raise HTTPException(404, "Recipe not found")
+        raise HTTPException(404, "Package not found")
 
 
 @router.delete("/{namespace}/{name}/approval", status_code=204)
