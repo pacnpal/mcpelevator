@@ -57,7 +57,9 @@ from mcp_types import SubscriptionsListenRequestParams
 from fastmcp.client.transports import ClientTransport, StreamableHttpTransport
 from fastmcp.server import create_proxy
 from fastmcp.server.providers.aggregate import AggregateProvider
+from fastmcp.server.providers.proxy import ProxyClient
 from fastmcp.server.transforms import Transform
+from fastmcp.skills import SkillsClientExtension
 from sqlmodel import Session
 from starlette.types import ASGIApp
 
@@ -76,7 +78,7 @@ from app.bridge.tasks import TaskRelay, request_state_security
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.groups import registry
-from app.groups.publication_citations import PublicationCitations
+from app.groups.content import ContentReads, GroupSkills, MemberLinks
 from app.outcomes.member import MemberTransport
 from app.registry import settings as runtime_settings
 
@@ -219,7 +221,7 @@ class _Instance:
 
     __slots__ = (
         "app", "runner", "key", "members", "bundle", "slot", "runtime", "sessions", "bus",
-        "listen",
+        "listen", "skills",
     )
 
     def __init__(
@@ -245,6 +247,7 @@ class _Instance:
         self.sessions: _Sessions | None = None
         self.bus: InMemorySubscriptionBus | None = None
         self.listen: ListenHandler | None = None
+        self.skills: GroupSkills | None = None
         # slug -> server id for exactly the members mounted in this instance.
         # Captured at build time from the supervisor's running set, so a caller
         # that needs the id behind a namespace (usage attribution) reads it from
@@ -310,6 +313,10 @@ class GroupHub:
                 return entry[2], entry[3]
         return None
 
+    def _live_process(self, server_id):
+        unit = getattr(self._supervisor, "units", {}).get(server_id)
+        return getattr(unit, "proc", None)
+
     async def sync(self, supervisor) -> None:
         """Converge every group's mounted set to (registry x running units). Called
         after every reconcile pass; serialized so overlapping syncs can't race a
@@ -334,6 +341,7 @@ class GroupHub:
                 builtin = {s.id for s in rows if s.runner == BUILTIN_RUNNER}
 
             running = supervisor.running_endpoints()
+            processes = {sid: self._live_process(sid) for sid, *_ in running}
 
             for name in list(self._instances):
                 if name not in groups:  # group removed from the registry
@@ -384,11 +392,15 @@ class GroupHub:
                     ("owner", sid, owners[sid]) for sid in mounted.values()
                     if owners[sid] != (None, 0)
                 )
+                key |= frozenset(
+                    ("process", sid, id(processes[sid])) for sid in mounted.values()
+                    if processes[sid] is not None
+                )
                 current = self._instances.get(name)
                 if current is not None and current.key == key:
                     continue  # topology unchanged — keep the live instance
                 try:
-                    await self._swap(name, entries, key, mounted, builtin, aliases, owners)
+                    await self._swap(name, entries, key, processes, mounted, builtin, aliases, owners)
                 except Exception:
                     # Isolate per group: one group's build/start failure must not abort the
                     # whole pass and starve every group after it in iteration order (the
@@ -407,6 +419,7 @@ class GroupHub:
         url: str,
         forward: bool = False,
         server_id: str | None = None,
+        activation: str | None = None,
         aliases: tuple = (),
         owner: tuple[str | None, int] = (None, 0),
     ) -> FastMCP:
@@ -420,13 +433,12 @@ class GroupHub:
         # as the caller and so needs the caller's own credential.
         transport = self._transport_factory(url)
         if server_id is not None:
-            transport = MemberTransport(transport, server_id, *owner)
+            transport = MemberTransport(transport, server_id, *owner, activation=activation)
         client = _TurnAwareProxyClient(
             transport, roots=_forward_roots, forward_incoming_headers=forward
         )
         client.member = server_id
         proxy = create_proxy(client, name=slug)
-        proxy.add_middleware(PublicationCitations(slug))
         if aliases:
             proxy.add_transform(_MemberAliases(aliases))
         return proxy
@@ -436,6 +448,7 @@ class GroupHub:
         name: str,
         entries: list[tuple[str, str, str, int]],
         key: frozenset,
+        processes: dict[str, object],
         members: dict[str, str] | None = None,
         forward: set[str] | None = None,
         aliases: dict[str, tuple] | None = None,
@@ -458,17 +471,32 @@ class GroupHub:
             instance = await self._build(name, parked)
             self._instances[name] = instance
         members_provider = AggregateProvider()  # built offline: nothing runs it yet
+        content_members = {}
         for server_id, slug, host, port in sorted(entries):
+            url = f"http://{host}:{port}/mcp"
+            owner = (owners or {}).get(server_id, (None, 0))
+            forward_headers = server_id in (forward or ())
+            upstream = ProxyClient(
+                self._transport_factory(url),
+                mode="auto",
+                extensions=[SkillsClientExtension()],
+                forward_incoming_headers=forward_headers,
+            )
+            member = instance.skills.bind(server_id, url, upstream, owner[1], processes[server_id])
+            content_members[server_id] = member
             proxy = self._make_proxy(
                 slug,
-                f"http://{host}:{port}/mcp",
-                forward=server_id in (forward or ()),
+                url,
+                forward=forward_headers,
                 server_id=server_id,
                 aliases=(aliases or {}).get(server_id, ()),
-                owner=(owners or {}).get(server_id, (None, 0)),
+                owner=owner,
+                activation=member.activation,
             )
+            proxy.add_middleware(MemberLinks(instance.skills, server_id, member.activation))
             members_provider.add_provider(proxy, namespace=slug)
         self._install(instance, members_provider)
+        instance.skills.members = content_members
         instance.key = key
         instance.members = members or {}
         if not fresh:
@@ -536,7 +564,12 @@ class GroupHub:
 
     async def _build(self, name: str, parked: dict) -> _Instance:
         bundle = FastMCP(f"mcpelevator-{name}", request_state_security=self._request_state)
-        bundle.add_extension(TaskRelay(_CURRENT_TURN.get))
+        skills = GroupSkills(self._live_process)
+        bundle.add_extension(
+            TaskRelay(_CURRENT_TURN.get, project_member_result=skills.project_member_result)
+        )
+        bundle.add_extension(skills)
+        bundle.add_middleware(ContentReads(skills))
         sessions = _Sessions()
         bundle.add_middleware(sessions)
         bundle.add_middleware(
@@ -565,6 +598,7 @@ class GroupHub:
         runner = _AppRunner(app)
         await runner.start()
         instance = _Instance(_Counting(app), runner, frozenset(), bundle=bundle)
+        instance.skills = skills
         instance.slot = len(bundle.providers) - 1
         instance.sessions, instance.bus, instance.listen = sessions, bus, listen
         return instance

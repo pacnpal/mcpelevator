@@ -27,6 +27,7 @@
 	import AccountSetup from '#lib/components/AccountSetup.svelte';
 	import ConnectionCheck from '#lib/components/ConnectionCheck.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
+	import DetachedDefinitionActions from '#lib/components/DetachedDefinitionActions.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
 	import { endpointReach } from '#lib/endpoint.js';
 	import LogViewer from '#lib/components/LogViewer.svelte';
@@ -474,7 +475,7 @@
 			const copy = await cloneServer(sourceId);
 			if (requestedId !== id) return; // navigated away mid-flight
 			// Land on the copy so the operator can review/edit, then enable it.
-			await goto(`/server/${copy.id}`);
+			await goto(`/server/${copy.id}${server.execution === 'detached' ? '/edit' : ''}`);
 		} catch (err) {
 			if (requestedId === id) flashToast(errorMessage(err));
 		} finally {
@@ -1468,6 +1469,11 @@
 					</svg>
 					<span>Idle: the first request wakes it, so it may take a few seconds to answer.</span>
 				</p>
+			{/if}
+			{#if server.execution === 'detached'}
+				<DetachedDefinitionActions {server} onerror={flashToast} />
+			{:else if server.execution === 'plugin-backed'}
+				<p class="text-xs text-[var(--color-ink-muted)]">Plugin-backed execution · {server.source}</p>
 			{/if}
 			{#if server.mcpb_exportable}
 				<!-- A different way to run it, not an endpoint: one quiet line, last. -->

@@ -2,6 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const store = path.join(__dirname, process.env.LISTS_PROFILE + '.json');
+if (process.env.FIXTURE_ACTION_LOG)
+  fs.appendFileSync(process.env.FIXTURE_ACTION_LOG, process.argv.slice(2).join(' ') + '\n');
 if (process.env.FIXTURE_ERROR) {
   console.error(process.env.FIXTURE_ERROR, 'PRIVATE-UPSTREAM-DATA');
   process.exit(1);
@@ -18,6 +20,7 @@ switch (process.argv[2]) {
     waitForRelease(process.env.FIXTURE_BUILD_MARKER, 60000);
     break;
   case 'status':
+    waitForRelease(process.env.FIXTURE_VERIFY_MARKER);
     console.log(JSON.stringify({authenticated: fs.existsSync(store), validated: fs.existsSync(store)}));
     break;
   case 'login-browser':

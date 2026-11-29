@@ -278,16 +278,21 @@ def test_stock_client_reaches_two_collections_directly_and_through_group(live_ga
                 f"research://{coast['slug']}/coast/tides/passages/dawn",
                 f"research://{second_coast['slug']}/coast/tides/passages/dawn",
             }
-            for shelf, query, uri, passage in (
-                (coast, "Ada Chen", coast_uri, "Wind measurements at dawn."),
-                (inland, "Cora Shah", inland_uri, "Valley wind measurements at dawn."),
-                (second_coast, "Ada Chen", second_coast_uri, "Wind measurements at dawn."),
+            for shelf, query, collection, passage in (
+                (coast, "Ada Chen", "coast", "Wind measurements at dawn."),
+                (inland, "Cora Shah", "inland", "Valley wind measurements at dawn."),
+                (second_coast, "Ada Chen", "coast", "Wind measurements at dawn."),
             ):
                 result = await client.call_tool(f"{shelf['slug']}_find_papers", {"query": query})
                 citation, link = result.content
                 assert link.type == "resource_link"
                 assert (await client.read_resource(link.uri)).contents[0].text == passage
-                assert str(link.uri) == uri
+                uri = str(link.uri)
+                prefix = f"mcpe-link://group.content/{shelf['id']}/"
+                assert uri.startswith(prefix)
+                assert uri.removeprefix(prefix).partition("/")[2] == (
+                    f"research://{collection}/winds/passages/dawn"
+                )
                 assert citation.type == "text" and citation.text.splitlines()[-1] == uri
 
     asyncio.run(inspect())

@@ -249,13 +249,22 @@ def test_author_can_discover_typed_steps_for_workflow_form(gateway, mount):
 
 
 def test_revoked_formatter_remains_visible_in_editable_graph(gateway, mount):
-    install_pair(gateway, mount)
+    install_pair(
+        gateway, mount,
+        requests=["server.plan", "server.publish", "workflow.invoke:org.words/format"],
+    )
     server = publish(gateway, node())
     gateway.delete(PLUGINS + "/org.words/formatters/approval").raise_for_status()
-    saved = gateway.get(API + "/servers/" + server["id"]).json()
-    assert (saved.get("workflowSteps"), saved["input"]["nodes"][0]["step"]) == (
+    saved = gateway.get(API + "/servers/" + server["id"]).raise_for_status().json()
+    assert (saved["workflowSteps"], saved["input"]["nodes"][0]["step"]) == (
         [],
         "org.words/format",
+    )
+    assert saved["missing_dependencies"] == ["org.words/formatters"]
+    start = gateway.post("/api/servers/" + server["id"] + "/enable")
+    assert (start.status_code, start.json()["detail"]) == (
+        409,
+        "Missing pinned dependencies: org.words/formatters",
     )
 
 

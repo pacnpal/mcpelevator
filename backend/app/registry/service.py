@@ -2099,8 +2099,18 @@ def published_server(session, *, server_id, title, owner_id, blueprint, revision
     return server
 
 
+def effective_runner(runner: str, command: str) -> str:
+    if runner in _LOCAL_EXEC_RUNNERS and _is_docker_launcher(command):
+        return "docker"
+    return runner
+
+
 @_serialized_write
-def create_server(
+def create_server(session: Session, **fields) -> Server:
+    return repo.create_server(session, prepare_server(session, **fields))
+
+
+def prepare_server(
     session: Session,
     *,
     name: str,
@@ -2143,7 +2153,9 @@ def create_server(
     owner_id: Optional[str] = None,
     inherited_tool_policies: Optional[list[dict[str, Any]]] = None,
     warnings_sink: Optional[list[str]] = None,
+    required_env: list[str] | None = None,
 ) -> Server:
+    """Validate a Server without saving it. Rebuild inside the lock before writing."""
     if runner not in RUNNERS:
         raise ValueError(f"unknown runner {runner!r}; must be one of {RUNNERS}")
     if not command.strip() and not (runner == "openapi" and (openapi_document or "").strip()):
@@ -2152,9 +2164,8 @@ def create_server(
     # route it through the docker machinery (normalize + validate + gate + hardening +
     # minimal_env) so it can't launch containers ungated/unhardened with the full control-plane
     # env (choosing a different runner string must not sidestep the root-equivalent gate).
-    if runner in _LOCAL_EXEC_RUNNERS and _is_docker_launcher(command):
-        runner = "docker"
-    elif enabled and local_exec_invokes_docker(runner, command, args):
+    runner = effective_runner(runner, command)
+    if enabled and local_exec_invokes_docker(runner, command, args):
         raise ValueError("Docker CLI invocations require the docker runner")
     setup_script = _normalize_setup_script(runner, setup_script)
     repo_url, repo_ref, post_clone_script = _normalize_repo_fields(
@@ -2239,6 +2250,7 @@ def create_server(
         args=list(args or []),
         run_args=run_args,
         env=env,
+        required_env=required_env,
         cwd=cwd,
         setup_script=setup_script,
         repo_url=repo_url,
@@ -2279,7 +2291,7 @@ def create_server(
     # Same gate as update_server: a config the bridge could never be exec'd with is
     # refused here rather than deterministically failing activation later.
     _require_launchable_spec(server)
-    return repo.create_server(session, server)
+    return server
 
 
 _MUTABLE_FIELDS = {
@@ -2596,13 +2608,20 @@ def update_server(
         # Compared after normalization, so the form resending the same config doesn't
         # count as a move; a hidden `Host` sent back as "<hidden>" is the stored one.
         destination_after = _destination(server, env_before)
+        incoming_env = dict(server.env or {})
         secret = changes.get("secret_env")
+        if server.required_env:
+            if secret is None:
+                secret = set(sealed.secret_keys(env_before)) & incoming_env.keys()
+            secret = set(secret) | (set(server.required_env) & incoming_env.keys())
         server.env = sealed.resolve(
             env_before,
-            dict(server.env or {}),
+            incoming_env,
             secret=set(secret) if secret is not None else None,
             retargeted=not editor_runs_code and destination_after != destination_before,
         )
+        if server.enabled:
+            _require_bindings(server)
         _require_launchable_spec(server)
     except ValueError:
         session.rollback()
@@ -2634,6 +2653,17 @@ def clone_server(
     if src.runner == "publication":
         raise ValueError("Create another published Server by previewing and committing its blueprint.")
     new_name = (name or "").strip() or f"{src.name} copy"
+    if src.required_env is not None:
+        from app.plugins.detached import definition
+
+        return create_server(
+            session,
+            name=new_name,
+            source=src.source,
+            owner_id=owner_id,
+            inherited_tool_policies=src.tool_policies,
+            **definition(src).launch.model_dump(),
+        )
     return create_server(
         session,
         name=new_name,
@@ -2684,6 +2714,26 @@ def clone_server(
     )
 
 
+def missing_bindings(server: Server) -> list[str]:
+    if not server.required_env:
+        return []
+    env = server.env or {}
+    missing = []
+    for key in sorted(set(server.required_env)):
+        value = env.get(key, "")
+        if sealed.is_sealed(value):
+            value = sealed.unseal(value)
+        if not value or not value.strip():
+            missing.append(key)
+    return missing
+
+
+def _require_bindings(server: Server) -> None:
+    missing = missing_bindings(server)
+    if missing:
+        raise ValueError("Missing bindings: " + ", ".join(missing))
+
+
 @_serialized_write
 def set_enabled(session: Session, server_id: str, enabled: bool) -> Server:
     server = repo.get_server(session, server_id)
@@ -2699,6 +2749,8 @@ def set_enabled(session: Session, server_id: str, enabled: bool) -> Server:
                 server.runner, server.setup_script, server.post_clone_script,
                 server.health_check_command)):
         raise ValueError("Docker CLI invocations require the docker runner")
+    if enabled:
+        _require_bindings(server)
     server.enabled = enabled
     return repo.save_server(session, server)
 

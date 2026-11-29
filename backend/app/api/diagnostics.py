@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session
 
+from app.account_setup.readiness import add_readiness
 from app.api.servers import _live_state
 from app.auth.policy import require_visible_server
 from app.auth.principal import Principal, current_principal
@@ -39,6 +40,8 @@ async def check_connection(
             raise HTTPException(422, "Handshake diagnostics require a selected group.")
         report = await diagnose(request, server, principal, state)
     current = visible_now(session, principal, server_id)
+    if group is None:
+        add_readiness(report, session, current, principal)
     report["can_wake"] = (
         group is None and state == "idle" and current.enabled and supervisor.is_idle(server_id)
     )
@@ -87,7 +90,8 @@ async def wake_and_recheck(
             await asyncio.sleep(poll_interval)
 
         report = await diagnose(request, server, principal, state)
-        visible_now(session, principal, server_id)
+        current = visible_now(session, principal, server_id)
+        add_readiness(report, session, current, principal)
         return report
     finally:
         supervisor.request_finished(server_id)

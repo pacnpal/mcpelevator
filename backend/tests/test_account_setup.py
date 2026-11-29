@@ -133,19 +133,24 @@ def desktop(client, mounted_provider, tmp_path, monkeypatch, request):
         json={k: pin[k] for k in ("digest", "grants")},
     )
     assert approved.status_code == 204, approved.text
-    server = client.post(
-        "/api/servers",
-        json={
+    launch = {
+        "runner": "command",
+        "command": doc["runtime"][0],
+        "args": doc["runtime"][1:],
+        "repo_url": url,
+        "repo_ref": doc["repo_ref"],
+        "post_clone_script": doc["build"],
+    }
+    if getattr(request, "param", "") == "detached":
+        response = client.post("/api/servers/import-definition", json={
+            "version": 1,
             "name": "Owner lists",
-            "runner": "command",
-            "command": doc["runtime"][0],
-            "args": doc["runtime"][1:],
-            "repo_url": url,
-            "repo_ref": doc["repo_ref"],
-            "post_clone_script": doc["build"],
-        },
-    ).json()
-    return f"/api/servers/{server['id']}/account-setup"
+            "launch": {**launch, "required_env": ["LISTS_PROFILE", "LISTS_API_TOKEN"]},
+        })
+    else:
+        response = client.post("/api/servers", json={"name": "Owner lists", **launch})
+    response.raise_for_status()
+    return f"/api/servers/{response.json()['id']}/account-setup"
 
 
 def test_unapproved_provider_cannot_launch_login(client, mounted_provider):
@@ -243,6 +248,17 @@ def test_start_requires_verification_and_queues_existing_server(client, built):
         assert client.get(server_url).json()["enabled"] is True
     finally:
         client.post(server_url + "/disable").raise_for_status()
+
+
+@pytest.mark.parametrize("desktop", ["detached"], indirect=True)
+def test_setup_start_requires_the_detached_servers_remaining_bindings(client, built):
+    client.post(built + "/login").raise_for_status()
+    result = client.post(built + "/start")
+    assert (result.status_code, result.json()["detail"]) == (
+        400, "Missing bindings: LISTS_API_TOKEN"
+    )
+    server = client.get(built.removesuffix("/account-setup")).json()
+    assert server["enabled"] is False
 
 
 def test_disconnect_removes_fresh_process_access(client, built):

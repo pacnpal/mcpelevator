@@ -52,12 +52,12 @@
 	}
 
 	async function create() {
-		if (busy || !plan) return;
+		if (busy || !plan?.preview_id) return;
 		busy = true;
 		error = '';
 		try {
 			const result = await submit<{ id: string }>(blueprint.id, 'commit', { preview_id: plan.preview_id });
-			await goto(`/server/${result.id}`);
+			await goto(`/server/${result.id}${plan.detached?.required_env.length ? '/edit' : ''}`);
 		} catch (err) {
 			error = errorMessage(err);
 		} finally {
@@ -107,6 +107,15 @@
 	</fieldset>
 	{#if plan}
 		<h2 class="font-semibold">{plan.title}</h2>
+		{#if plan.detached}
+			<p class="text-sm font-medium">Detached execution · {plan.detached.runner}</p>
+			<code class="block break-all text-sm">{[plan.detached.command, ...(plan.detached.args ?? [])].join(' ')}</code>
+			{#if plan.detached.required_env.length}
+				<p class="text-sm">Required before Start: {plan.detached.required_env.join(', ')}</p>
+			{/if}
+		{:else if plan.execution === 'plugin-backed'}
+			<p class="text-sm font-medium">Plugin-backed execution · {blueprint.id}</p>
+		{/if}
 		{#if plan.workspace}
 			<dl class="grid gap-2 text-sm sm:grid-cols-2">
 				<div><dt class="font-medium">Target</dt><dd>{plan.workspace.target.label} ({plan.workspace.target.id})</dd></div>
@@ -133,7 +142,9 @@
 				{/each}
 			</ol>
 		{/if}
-		<button class="rounded border px-3 py-2" disabled={busy} onclick={create}>{edit ? 'Publish changes' : 'Create Server'}</button>
+		{#if plan.preview_id}
+			<button class="rounded border px-3 py-2" disabled={busy} onclick={create}>{edit ? 'Publish changes' : 'Create Server'}</button>
+		{/if}
 	{/if}
 	{#if error}<p role="alert">{error}</p>{/if}
 </section>
