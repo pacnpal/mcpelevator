@@ -1,11 +1,13 @@
 """Owner-facing guided setup on the machine serving a local Server."""
 
+import hashlib
 import json
 import os
 import shlex
 import shutil
 import socket
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Annotated, Literal
 
 from app.api.server_access import visible_server
@@ -13,7 +15,7 @@ from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.config import get_settings
 from app.db import get_session
-from app.db.models import Server
+from app.db.models import Server, utcnow
 from app.registry import service
 from app.runners.repo import checkout_dir
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -45,6 +47,16 @@ class SetupResult(BaseModel):
         "inconclusive",
     ]
     remedy: str | None = None
+
+
+class VerifyObservation(BaseModel):
+    observed_at: datetime
+    machine_ref: str
+    profile_ref: str
+
+
+class VerifyResult(SetupResult):
+    observation: VerifyObservation | None = None
 
 
 MEMORY_HANDOFF = {
@@ -234,7 +246,7 @@ async def login_account(session, server):
     return {"state": "signed-in"}
 
 
-@router.post("/verify", response_model=SetupResult, response_model_exclude_none=True)
+@router.post("/verify", response_model=VerifyResult, response_model_exclude_none=True)
 async def verify(session: Db, principal: Caller, server: Exclusive):
     item = required_provider(session, server)
     expected = binding(server, item)
@@ -244,8 +256,18 @@ async def verify(session: Db, principal: Caller, server: Exclusive):
     recheck(session, server_id, principal, expected)
     session.close()
     result = await verify_account(desktop, item.provider)
-    recheck(session, server_id, principal, expected)
-    return result
+    current = recheck(session, server_id, principal, expected)
+    if item.provider.storage == "memory":
+        return result
+    machine = hashlib.sha256(socket.gethostname().encode()).hexdigest()[:16]
+    return {
+        **result,
+        "observation": VerifyObservation(
+            observed_at=utcnow(),
+            machine_ref=f"machine-{machine}",
+            profile_ref=profile_for(current),
+        ),
+    }
 
 
 async def read_account_status(desktop, provider):

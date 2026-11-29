@@ -28,7 +28,7 @@ def test_viewer_runs_the_approved_login_in_the_serving_profile(
         if result.json().get("state") == "verified":
             break
         time.sleep(0.02)
-    assert result.json() == {"state": "verified"}
+    assert result.json()["state"] == "verified"
 
 
 def install_display(tmp_path, monkeypatch):

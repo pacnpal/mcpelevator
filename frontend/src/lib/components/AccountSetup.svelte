@@ -1,4 +1,6 @@
 <script lang="ts">
+	import VerificationDetails from './VerificationDetails.svelte';
+	import type { VerifyObservation } from '#lib/diagnostics.js';
 	import AccountViewer from './AccountViewer.svelte';
 	import { onMount } from 'svelte';
 	import { request } from '#lib/api.js';
@@ -7,7 +9,7 @@
 		build: 'Build', login: 'Sign in', verify: 'Verify account', start: 'Start Server', disconnect: 'Disconnect'
 	};
 	type Action = keyof typeof labels;
-	type Outcome = { state: string; remedy?: string };
+	type Outcome = { state: string; remedy?: string; observation?: VerifyObservation };
 	type Info = Outcome & {
 		desktop_display?: boolean; dashboard_viewer?: boolean; machine?: string; profile?: string; commands?: Partial<Record<Action, string>>; terminal?: string
 	};
@@ -15,6 +17,7 @@
 	let info = $state<Info>();
 	let busy = $state<Action>();
 	let message = $state('');
+	let observation = $state<VerifyObservation>();
 	const endpoint = $derived(`/servers/${serverId}/account-setup`);
 
 	onMount(() => {
@@ -27,9 +30,11 @@
 	async function run(action: Action) {
 		if (busy) return;
 		busy = action;
+		observation = undefined;
 		message = '';
 		try {
 			const result = await request<Outcome>(`${endpoint}/${action}`, { method: 'POST' });
+			if (action === 'verify') observation = result.observation;
 			message = result.remedy ?? result.state.replaceAll('-', ' ');
 		} catch (error) {
 			message = error instanceof Error ? error.message : 'Account setup failed.';
@@ -66,5 +71,6 @@
 			<code class="break-all text-xs">{info.terminal}</code>
 		{/if}
 		<p aria-live="polite" class="mt-2 text-sm">{busy ? `${labels[busy]} in progress…` : message}</p>
+		{#if observation}<VerificationDetails {observation} />{/if}
 	</section>
 {/if}

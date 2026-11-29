@@ -55,8 +55,8 @@
 			{#if report.generation} · Run <code>{report.generation}</code>{/if}
 		</p>
 		{#if !group && report.readiness}
-			<AccountReadiness {serverId} {report} onverified={(checked, status) => {
-				if (checked === report && report.readiness) report.readiness.account = status;
+			<AccountReadiness {serverId} {report} onverified={(checked, result) => {
+				if (checked === report && report.readiness) report.readiness = { build: report.readiness.build, ...result };
 			}} />
 		{/if}
 		<ol class="divide-y divide-[var(--color-line)] text-sm">
