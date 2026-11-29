@@ -33,6 +33,7 @@ def add_readiness(report, session, server, principal):
         and profile_matches
         and item.provider.storage != "memory"
         and caller
+        and server.owner_id is not None
         and caller.user_id == server.owner_id
         and can_use_runner(caller, server.runner)
     )

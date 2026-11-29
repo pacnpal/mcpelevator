@@ -8,6 +8,7 @@ import test_account_setup as setup
 client = setup.client
 desktop = setup.desktop
 mounted_provider = setup.mounted_provider
+named_operator = setup.named_operator
 built = setup.built
 
 
@@ -86,12 +87,11 @@ def test_expired_attempt_releases_the_profile_without_relaunch(
 
 def test_gateway_restart_discards_the_viewer(client, held):
     from app.main import create_app
-    from conftest import LOOPBACK
     from fastapi.testclient import TestClient
 
-    with TestClient(create_app(), headers=LOOPBACK) as first:
+    with TestClient(create_app(), headers=client.headers) as first:
         first.post(held).raise_for_status()
-    with TestClient(create_app(), headers=LOOPBACK) as restarted:
+    with TestClient(create_app(), headers=client.headers) as restarted:
         assert restarted.get(held).json() == {"state": "idle"}
 
 
@@ -323,3 +323,94 @@ def test_viewer_stays_on_private_x_display_on_a_wayland_host(
         assert time.monotonic() < deadline
         time.sleep(0.02)
     assert state == "signed-in"
+
+
+def test_viewer_smoke_bootstraps_named_server_owner(client):
+    from account_setup_fixtures.viewer_smoke import bootstrap_owner
+    from test_ownership import _reset
+
+    client.base_url = client.base_url.join("api/")
+    try:
+        dashboard_token = bootstrap_owner(client)
+        server = (
+            client.post(
+                "/servers",
+                json={
+                    "name": "Synthetic browser",
+                    "runner": "command",
+                    "command": "echo",
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert server["owner_id"] is not None
+        status = client.get(
+            "/auth/status", headers={"Authorization": f"Bearer {dashboard_token}"}
+        ).raise_for_status().json()
+        assert status["authenticated"] and status["enforced"]
+        assert status["user"]["id"] == server["owner_id"]
+        assert status["user"]["role"] == "member"
+        assert client.get("/servers", headers={"Authorization": ""}).status_code == 401
+    finally:
+        _reset()
+
+
+def test_transfer_retires_open_viewer_before_logout_completes(
+    client, held, built, tmp_path, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from test_ownership import _setup
+    from test_personal_accounts import wait_for_file
+
+    admin, member, uid = _setup(client, local_runners=True)
+    attempt = client.post(held).raise_for_status().json()["attempt"]
+    wait_until_open(client, held)
+    logout = tmp_path / "logout-active"
+    monkeypatch.setenv("FIXTURE_LOGOUT_MARKER", str(logout))
+    server = built.removesuffix("/account-setup")
+    with ThreadPoolExecutor() as pool:
+        transfer = pool.submit(
+            client.patch, server, headers=admin, json={"owner_id": uid}
+        )
+        try:
+            wait_for_file(logout)
+            assert client.get(f"{held}/{attempt}/frame").status_code == 404
+            assert client.post(held).status_code == 409
+        finally:
+            logout.unlink(missing_ok=True)
+        transfer.result().raise_for_status()
+    assert client.get(held, headers=member).json() == {"state": "idle"}
+
+
+def test_completed_viewer_returns_receipt_while_display_is_closing(
+    client, built, tmp_path, monkeypatch
+):
+    import sys
+
+    from test_personal_accounts import wait_for_file
+
+    install_display(tmp_path, monkeypatch)
+    closing, release = tmp_path / "closing", tmp_path / "release"
+    (tmp_path / "Xvfb").write_text(
+        f"#!{sys.executable}\nimport pathlib, signal, time\n"
+        "def stop(*args):\n"
+        f" pathlib.Path({str(closing)!r}).touch()\n"
+        f" while not pathlib.Path({str(release)!r}).exists(): time.sleep(.01)\n"
+        " raise SystemExit\n"
+        "signal.signal(signal.SIGTERM, stop)\nprint(101, flush=True)\nsignal.pause()\n"
+    )
+    capture = tmp_path / "import"
+    capture.write_text("#!/bin/sh\nexit 1\n")
+    capture.chmod(0o755)
+    viewer = built + "/viewer"
+    attempt = client.post(viewer).raise_for_status().json()["attempt"]
+    try:
+        wait_for_file(closing)
+        assert client.get(viewer).raise_for_status().json()["state"] == "signed-in"
+        assert client.get(f"{viewer}/{attempt}/frame").raise_for_status().json() == {
+            "state": "signed-in"
+        }
+    finally:
+        release.touch()

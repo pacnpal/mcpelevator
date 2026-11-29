@@ -2,6 +2,8 @@
 
 Run the gateway under the OS account that will own the Giftful session, with access to its desktop browser and unlocked credential vault. The pinned upstream requires Node 20 or later.
 
+On a default local installation, open Settings, generate an admin control token, create a named user with local-runner permission, and issue that user a sign-in credential. Set Control-plane auth to Always. For an existing unowned Server, use the admin credential to select the named user in Edit Server. Sign in with the named user’s credential before building or connecting the account.
+
 1. Copy `desktop.json` to `<data_dir>/plugins/giftful/desktop.json`. Review and approve the digest and `setup.execute` grant in Settings → Plugins.
 2. As the owner with local-runner permission, create a disabled command Server using the manifest's repository URL and full commit. Set the post-clone script to `npm ci && npm run build` and the launch command to `node dist/index.js`.
 3. On Server detail, build the pinned checkout. Sign in using the browser on the serving machine, verify the account, then start the Server. Use Disconnect to end access.
@@ -15,3 +17,9 @@ After building the approved Server, choose **Sign in here** on Server detail. Cl
 The bundled Chromium uses a temporary display accessible through the authenticated dashboard. Only the dashboard port needs publishing. The viewer accepts clicks and individual keys and keeps no recording. The image's Chromium policy blocks file selection, downloads, clipboard APIs and screen sharing.
 
 The container starts a private Secret Service session for setup and serving processes when no session bus is supplied. Keep the data volume private. Its `account-vault/` directory contains the encrypted keyring and its mode-0600 unlock key, which lets the serving OS account open the same keyring after a container restart.
+
+### Reading a signed-in account
+
+While signed in as the named owner, open Tokens and mint a token scoped to this Server. Older tokens issued without a user identity cannot authorize personal reads, even when scoped to this Server. Use it as the bearer credential for direct MCP reads. When a route already requires a separate credential, keep that credential in `Authorization` and send the personal Server token in `X-MCPE-Owner-Token`. A group request uses the group's usual credential plus the token for the personal member being read.
+
+Transferring a built account Server ends active sign-in, stops the serving process and logs out of the old local profile before assigning the Server. The new owner receives a stopped Server with a fresh profile and must sign in. Local disconnect leaves upstream session revocation unconfirmed.

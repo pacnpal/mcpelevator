@@ -51,3 +51,42 @@ it('keeps serving-desktop sign-in available when both displays are present', asy
 		vi.unstubAllGlobals();
 	}
 });
+
+it('shows the named owner’s sign-in receipt after a transient frame failure on reconnect', async () => {
+	const { default: Viewer } = await import('#lib/components/AccountViewer.svelte');
+	const { setToken, clearToken } = await import('#lib/auth.js');
+	const endpoint = '/servers/desktop/account-setup/viewer';
+	let input = false;
+	let failedFrame = false;
+	setToken('fixture-owner');
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (new Headers(init?.headers).get('authorization') !== 'Bearer fixture-owner') return new Response(null, {status: 401});
+		if (url === '/api/auth/status') return Response.json({authenticated: true});
+		if (url === '/api' + endpoint && init?.method === 'GET') return Response.json({attempt: 'one', state: 'open'});
+		if (url.endsWith('/one/input') && init?.method === 'POST') {
+			input = true;
+			return new Response(null, {status: 204});
+		}
+		if (url.endsWith('/one/frame')) {
+			if (!input) return Response.json({state: 'open', jpeg: 'YWJj'});
+			if (!failedFrame) {
+				failedFrame = true;
+				return Response.json({detail: 'Private display unavailable.'}, {status: 503});
+			}
+			return Response.json({state: 'signed-in'});
+		}
+		return new Response(null, {status: 404});
+	});
+	const target = document.createElement('div');
+	const component = mount(Viewer, {target, props: {endpoint}});
+	try {
+		await vi.waitFor(() => expect(target.querySelector('img')?.getAttribute('src')).toBe('data:image/jpeg;base64,YWJj'));
+		target.querySelector('button[aria-label="Interact with private browser"]')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+		await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toBe('signed in'), {timeout: 2500});
+		expect(failedFrame).toBe(true);
+	} finally {
+		await unmount(component);
+		clearToken();
+		vi.unstubAllGlobals();
+	}
+});

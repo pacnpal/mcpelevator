@@ -14,6 +14,8 @@ from sqlmodel import Session
 from starlette.responses import Response
 
 from app import __version__
+from app.account_setup.lifecycle import check_transfer
+from app.account_setup.runtime import profile_key
 from app.auth.policy import require_visible_server
 from app.auth.principal import refresh
 from app.db import get_engine, repo
@@ -97,10 +99,17 @@ class Probe:
         status = self.guard(request)
         if status != 200:
             return Response(status_code=status)
+        if profile_key(self.server):
+            # This in-process control-plane probe can only inspect discovery. A
+            # personal read always goes through the regular owner credential gate.
+            if json.loads(body).get("method") not in {"server/discover", "tools/list"}:
+                return Response(status_code=403)
+            check_transfer(self.server.id)
         self.dispatched = True
         started = monotonic()
         self.observation.record(
-            "route", "pass", "route_authorized", "Anonymous direct request accepted."
+            "route", "pass", "route_authorized",
+            "Control-plane discovery accepted." if profile_key(self.server) else "Anonymous direct request accepted."
         )
         host, port = self.endpoint
         headers = {
@@ -315,7 +324,7 @@ async def diagnose(request, server, principal, state):
         "generation": None,
         "probe_location": "gateway",
         "caller_role": principal.role,
-        "route_credential": "anonymous",
+        "route_credential": "control-plane discovery" if profile_key(server) else "anonymous",
         "protocol_revision": None,
         "stages": list(obs.stages.values()),
     }

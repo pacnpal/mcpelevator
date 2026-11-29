@@ -25,6 +25,7 @@ from app.api import auth as auth_api
 from app.api import catalog as catalog_api
 from app.account_setup import router as account_setup_api
 from app.account_setup import viewer as account_viewer
+from app.account_setup.lifecycle import check_transfer
 from app.api import diagnostics as diagnostics_api
 from app.api import groups as groups_api
 from app.api import health as health_api
@@ -341,6 +342,7 @@ def create_app() -> FastAPI:
     app.include_router(oauth_wellknown)
     gated = [Depends(require_control_plane)]
     app.include_router(servers_api.router, prefix="/api", dependencies=gated)
+    app.state.check_account_transfer = check_transfer
     app.include_router(account_setup_api.router, prefix="/api", dependencies=gated)
     app.include_router(account_viewer.router, prefix="/api", dependencies=gated)
     app.include_router(diagnostics_api.router, prefix="/api", dependencies=gated)

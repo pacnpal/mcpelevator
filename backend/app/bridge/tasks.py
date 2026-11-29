@@ -46,6 +46,7 @@ from mcp_types.jsonrpc import HEADER_MISMATCH, MISSING_REQUIRED_CLIENT_CAPABILIT
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from app.account_setup.access import OWNER_SCOPE
 from app.outcomes.member import MemberTransport
 
 TASKS = "io.modelcontextprotocol/tasks"
@@ -58,6 +59,8 @@ def credential_scope(ctx):
         return None
     # These are the credentials the outer /s and /g chokepoints recognize.
     credentials = [request.headers.get(k) for k in ("authorization", "cf-access-jwt-assertion")]
+    if owner_hash := request.scope.get(OWNER_SCOPE):
+        credentials.append(owner_hash)
     if any(credentials):
         return hashlib.sha256(json.dumps(credentials).encode()).hexdigest()
     return None

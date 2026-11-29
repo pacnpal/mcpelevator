@@ -35,6 +35,7 @@ from app.config import (
 )
 from app.db.models import Server, utcnow
 from app import sealed
+from app.account_setup.runtime import profile_key
 from app.outcomes.calls import observe
 from app.runners import build_spec
 from app.runners import cache as server_cache
@@ -205,6 +206,7 @@ class ServerUnit:
         self.slug = server.slug
         self.name = server.name
         self.config_hash = server.config_hash
+        self.personal_account = bool(profile_key(server))
         # Only a registry-backed unit has a row to guard. A standalone, unbound
         # ProcessSpec can still run without a control-plane database.
         self._policy_server_id = server.id if inspect(server).has_identity or server.tool_policies else ""

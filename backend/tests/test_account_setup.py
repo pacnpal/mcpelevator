@@ -71,10 +71,37 @@ def test_operator_can_review_setup_execution_grant(client, mounted_provider):
 
 
 @pytest.fixture
+def named_operator(client):
+    from test_ownership import _bearer, _reset
+
+    user = (
+        client.post("/api/users", json={"name": "Setup operator", "role": "admin"})
+        .raise_for_status()
+        .json()
+    )
+    token = (
+        client.post(f"/api/users/{user['id']}/credentials")
+        .raise_for_status()
+        .json()["token"]
+    )
+    client.headers.update(_bearer(token))
+    client.patch(
+        "/api/settings", json={"control_plane_auth": "always"}
+    ).raise_for_status()
+    try:
+        yield
+    finally:
+        _reset()
+
+
+@pytest.fixture
 def desktop(client, mounted_provider, tmp_path, monkeypatch, request):
     """A local Git remote and signed-off provider. No network or real account."""
     import subprocess
     from pathlib import Path
+
+    if getattr(request, "param", "") != "unowned":
+        request.getfixturevalue("named_operator")
 
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
@@ -153,7 +180,7 @@ def desktop(client, mounted_provider, tmp_path, monkeypatch, request):
     return f"/api/servers/{response.json()['id']}/account-setup"
 
 
-def test_unapproved_provider_cannot_launch_login(client, mounted_provider):
+def test_unapproved_provider_cannot_launch_login(client, mounted_provider, named_operator):
     doc = provider_manifest("1" * 40, "https://fixture.invalid/lists")
     mounted_provider(doc)
     server = client.post(
@@ -315,7 +342,7 @@ def test_setup_describes_machine_profile_and_exact_approved_actions(client, desk
     }
 
 
-def test_giftful_offers_private_terminal_for_same_vault_profile(client):
+def test_giftful_offers_private_terminal_for_same_vault_profile(client, named_operator):
     from pathlib import Path
 
     from app.config import get_settings

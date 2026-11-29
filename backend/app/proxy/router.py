@@ -28,6 +28,8 @@ from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app import usage
+from app.account_setup.access import OWNER_HEADER, authorize_direct
+from app.account_setup.runtime import profile_key
 from app.auth.middleware import enforce
 from app.auth.sign_in import BROWSER_HEADERS
 from app.config import get_settings
@@ -131,6 +133,8 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
     refusal_route = "direct" if direct_post else "rest" if rest_target else None
     try:
         await enforce(request, server)
+        if request.scope.get("mcpe.diagnostic") is None:
+            authorize_direct(request, server)
         if server.runner == BUILTIN_RUNNER:
             from app.control_mcp import authorize_edge  # circular-import guard
 
@@ -212,12 +216,27 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
         query = request.url.query
         target = f"http://{host}:{port}/{path}" + (f"?{query}" if query else "")
         body = await request.body()
+        # The upload and wake can outlive a transfer, including reuse of a port.
+        if (
+            profile_key(server) or getattr(serving, "personal_account", False)
+            or activation_ms is not None or serving is not sup.unit_by_slug(slug)
+        ):
+            with Session(get_engine()) as session:
+                current = repo.get_server_by_slug(session, slug)
+                if current is None or (current.id, current.owner_generation) != (server.id, server.owner_generation):
+                    raise HTTPException(403, "Server ownership changed. Open a new connection.")
+                authorize_direct(request, current)
+                if sup.endpoint(slug) != endpoint or (
+                    serving and getattr(serving, "personal_account", False)
+                    and (not profile_key(current) or serving.id != current.id or serving.config_hash != current.config_hash)
+                ):
+                    raise HTTPException(409, "Server activation changed. Retry the request.")
         fwd_headers = {
             k: v for k, v in request.headers.items()
             # Both are ours to set: a client's copy would forge its address or pose
             # as a group request (and get group-prefixed prompt tool names). A Sign-in
             # session's cookie and CSRF header are the control plane's, never a bridge's.
-            if k.lower() not in _HOP and k.lower() not in (ORIGINAL_HOST_HEADER, GROUP_HEADER)
+            if k.lower() not in _HOP and k.lower() not in (ORIGINAL_HOST_HEADER, GROUP_HEADER, OWNER_HEADER)
             and k.lower() not in BROWSER_HEADERS
         }
         if server.runner == BUILTIN_RUNNER:

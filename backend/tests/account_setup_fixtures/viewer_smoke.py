@@ -37,6 +37,37 @@ def read_serving_list(api, server):
     ]
 
 
+def bootstrap_owner(api):
+    """Bootstrap on trusted loopback, then run setup as a named local-runner member."""
+    admin = (
+        api.post("/tokens", json={"name": "Smoke bootstrap", "scope": "control"})
+        .raise_for_status()
+        .json()["token"]
+    )
+    user = (
+        api.post(
+            "/users",
+            json={
+                "name": "Giftful smoke owner",
+                "role": "member",
+                "local_runners": True,
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+    token = (
+        api.post(f"/users/{user['id']}/credentials").raise_for_status().json()["token"]
+    )
+    api.patch(
+        "/settings",
+        headers={"Authorization": f"Bearer {admin}"},
+        json={"control_plane_auth": "always"},
+    ).raise_for_status()
+    api.headers["Authorization"] = f"Bearer {token}"
+    return token
+
+
 def run_smoke(root, desktop):
     manifest = BACKEND / "sdk/examples/giftful/desktop.json"
     doc = json.loads(manifest.read_bytes())
@@ -91,6 +122,7 @@ def run_smoke(root, desktop):
                 "/settings/plugins/giftful/desktop/approval",
                 json={k: pin[k] for k in ("digest", "grants")},
             ).raise_for_status()
+            owner_token = bootstrap_owner(api)
             response = api.post(
                 "/servers",
                 json={
@@ -125,6 +157,7 @@ def run_smoke(root, desktop):
                     "desktop" if desktop else "viewer",
                 ],
                 cwd=checkout,
+                input=owner_token.encode(),
                 check=True,
                 timeout=90,
             )

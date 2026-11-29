@@ -14,7 +14,11 @@ async function exercise() {
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/chromium') });
   try {
     const page = await browser.newPage();
-    await page.goto(process.argv[2] + '/server/' + process.argv[3]);
+    const serverPath = '/server/' + process.argv[3];
+    await page.goto(process.argv[2] + '/login?next=' + encodeURIComponent(serverPath));
+    await page.getByLabel('Admin token').fill(require('node:fs').readFileSync(0, 'utf8'));
+    await page.getByRole('button', {name: 'Sign in', exact: true}).click();
+    await page.waitForURL(process.argv[2] + serverPath);
     if (process.argv[4] === 'desktop') {
       await page.getByRole('button', {name: 'Sign in', exact: true}).click();
       await page.getByText('signed in', {exact: true}).waitFor({timeout: 30000});
@@ -30,8 +34,16 @@ async function exercise() {
     const done = page.getByRole('status').filter({hasText: /^signed in$/});
     for (let i = 0; i < 30 && !(await done.isVisible()); i++) {
       if (await viewer.isVisible()) {
-        const bounds = await viewer.boundingBox();
-        if (bounds) await viewer.click({position: {x: bounds.width / 3, y: bounds.height / 3}});
+        try {
+          const bounds = await viewer.boundingBox({timeout: 1500});
+          if (bounds) await viewer.click({
+            position: {x: bounds.width / 3, y: bounds.height / 3}, timeout: 1500
+          });
+        } catch (error) {
+          // The signed-in receipt replaces the frame while Playwright is preparing a click.
+          if (error.name === 'TimeoutError' && await done.isVisible()) return;
+          throw error;
+        }
       }
       await page.waitForTimeout(500);
     }

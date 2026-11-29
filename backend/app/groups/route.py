@@ -37,6 +37,9 @@ from starlette.routing import get_route_path
 from starlette.types import Message, Receive, Scope, Send
 
 from app import usage
+from app.account_setup.access import OWNER_HEADER, OWNER_SCOPE
+from app.auth.bearer import _bearer_token
+from app.util import hash_token
 from app.auth.middleware import enforce
 from app.auth.sign_in import BROWSER_HEADERS
 from app.db import get_engine
@@ -194,6 +197,8 @@ class GroupDispatch:
         # so the inner app (built with path="/mcp") resolves the remainder to "/mcp".
         # app_root_path remains on the scope for external URL generation.
         sub_scope = dict(scope)
+        if owner_token := request.headers.get(OWNER_HEADER) or _bearer_token(request):
+            sub_scope[OWNER_SCOPE] = hash_token(owner_token)
         sub_scope["root_path"] = routing_root_path + "/" + name
         # The built-in member's bridge forwards this request's headers to /api/mcp,
         # which names the caller's address in URLs from this header (as the /s proxy
@@ -202,7 +207,7 @@ class GroupDispatch:
         # name tools with the slug prefix the bundle gives them. A Sign-in session's
         # cookie and CSRF header never reach a member.
         ours = (
-            ORIGINAL_HOST_HEADER.encode(), GROUP_HEADER.encode(),
+            ORIGINAL_HOST_HEADER.encode(), GROUP_HEADER.encode(), OWNER_HEADER.encode(),
             *(h.encode() for h in BROWSER_HEADERS),
         )
         sub_scope["headers"] = [(k, v) for k, v in scope["headers"] if k not in ours] + [

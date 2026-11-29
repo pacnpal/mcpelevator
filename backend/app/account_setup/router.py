@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
+from .lifecycle import check_transfer, run_login, setup_action
 from .providers import approved_provider
 from .runtime import Desktop, profile_env, profile_for
 
@@ -52,7 +53,13 @@ MEMORY_HANDOFF = {
 }
 
 
-def owned_server(server_id: str, session: Db, principal: Caller):
+OWNER_REQUIRED = (
+    "Assign a named owner with local-runner permission in Edit Server, "
+    "enable control-plane authentication, and sign in as that owner."
+)
+
+
+def visible_setup_server(server_id: str, session: Db, principal: Caller):
     server = visible_server(principal, session, server_id)
     if server.owner_id != principal.user_id:
         raise HTTPException(403, "Only the Server owner can set up its account.")
@@ -60,13 +67,22 @@ def owned_server(server_id: str, session: Db, principal: Caller):
     return server
 
 
+def owned_server(server_id: str, session: Db, principal: Caller):
+    server = visible_setup_server(server_id, session, principal)
+    if server.owner_id is None:
+        raise HTTPException(409, OWNER_REQUIRED)
+    return server
+
+
 Owned = Annotated[Server, Depends(owned_server)]
 
 
 @router.get("")
-def describe(session: Db, server: Owned):
+def describe(session: Db, server: Annotated[Server, Depends(visible_setup_server)]):
     item = approved_provider(session, server)
     if item:
+        if server.owner_id is None:
+            return {"state": "owner-required", "remedy": OWNER_REQUIRED}
         p = item.provider
         terminal = None
         if p.terminal:
@@ -124,6 +140,7 @@ _active_profiles: set[str] = set()
 
 @contextmanager
 def reserve_profile(server):
+    check_transfer(server.id)
     profile = profile_for(server)
     if profile in _active_profiles:
         raise HTTPException(
@@ -131,14 +148,16 @@ def reserve_profile(server):
         )
     _active_profiles.add(profile)
     try:
-        yield server
+        yield
     finally:
         _active_profiles.discard(profile)
 
 
-async def exclusive_server(server: Owned):
+async def exclusive_server(server: Owned, session: Db, principal: Caller):
+    server = current_owner(session, principal, server.id)
     with reserve_profile(server):
-        yield server
+        async with setup_action(server.id):
+            yield server
 
 
 Exclusive = Annotated[Server, Depends(exclusive_server)]
@@ -163,6 +182,8 @@ def bind_for_build(session, principal, server_id):
         item = required_provider(session, server)
         require_disabled(server)
         env = {**(server.env or {}), **profile_env(server, item.provider)}
+        server.account_profile_env = item.provider.profile_env
+        session.flush()
         server = service.update_server(
             session, server_id, {"env": env}, editor_runs_code=True
         )
@@ -199,6 +220,10 @@ async def prepared_desktop(server, provider):
 
 @router.post("/login", response_model=SetupResult, response_model_exclude_none=True)
 async def login(session: Db, server: Exclusive):
+    return await run_login(server.id, login_account(session, server))
+
+
+async def login_account(session, server):
     provider = required_provider(session, server).provider
     desktop = await prepared_desktop(server, provider)
     if provider.storage == "memory":
@@ -223,9 +248,7 @@ async def verify(session: Db, principal: Caller, server: Exclusive):
     return result
 
 
-async def verify_account(desktop, provider):
-    if provider.storage == "memory":
-        return MEMORY_HANDOFF
+async def read_account_status(desktop, provider):
     code, out, err = await desktop.run(provider.verify)
     if not code:
         try:
@@ -233,14 +256,33 @@ async def verify_account(desktop, provider):
         except ValueError:
             status = None
         if isinstance(status, dict):
-            if status.get("authenticated") is True and status.get("validated") is True:
-                return {"state": "verified"}
-            if status.get("authenticated") is False:
-                return {
-                    "state": "sign-in-required",
-                    "remedy": "Sign in on the serving machine.",
-                }
+            return status, err
+    return {}, err
+
+
+async def verify_account(desktop, provider):
+    if provider.storage == "memory":
+        return MEMORY_HANDOFF
+    status, err = await read_account_status(desktop, provider)
+    if status.get("authenticated") is True and status.get("validated") is True:
+        return {"state": "verified"}
+    if status.get("authenticated") is False:
+        return {
+            "state": "sign-in-required",
+            "remedy": "Sign in on the serving machine.",
+        }
     return failure(err)
+
+
+async def logout_account(desktop, provider):
+    if provider.storage == "memory":
+        return  # The supervisor has already stopped the only credential holder.
+    code, _, _ = await desktop.run(provider.logout)
+    if not code:
+        status, _ = await read_account_status(desktop, provider)
+        if status.get("authenticated") is False:
+            return
+    raise HTTPException(409, "The Server is stopped. Check its credential store and retry disconnect.")
 
 
 def binding(server, item):
@@ -306,16 +348,13 @@ async def disconnect(
 
     async def logout():
         authorize()
-        if provider.storage != "memory":
-            code, _, _ = await desktop.run(provider.logout)
-            if code:
-                raise HTTPException(
-                    409,
-                    "The Server is stopped. Check its credential store and retry disconnect.",
-                )
+        await logout_account(desktop, provider)
 
     await supervisor.stop(server.id, authorized=authorize, while_stopped=logout)
-    return {"state": "disconnected"}
+    return {
+        "state": "disconnected",
+        "remedy": "Disconnected on this machine. Upstream revocation is unconfirmed.",
+    }
 
 
 INCONCLUSIVE = {

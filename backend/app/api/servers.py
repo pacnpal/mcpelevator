@@ -21,6 +21,9 @@ from fastmcp.client.transports import StreamableHttpTransport
 from sqlmodel import Session
 from starlette.responses import Response, StreamingResponse
 
+from app.account_setup.lifecycle import transferring
+from app.account_setup.runtime import profile_for, profile_key
+from app.account_setup.transfer import transfer_account
 from app.api import library
 from app.api.server_access import bridge_caller_headers
 from app.api.server_access import visible_server as _visible
@@ -556,6 +559,21 @@ async def update_server(
     auth_changed = "auth_provider" in changes
     sup = request.app.state.supervisor
 
+    personal_transfer = owner_change_requested and new_owner != owner_at_entry and profile_key(existing_row)
+    original_binding = existing_row.owner_generation, existing_row.config_hash
+
+    def transfer_authority():
+        session.expire_all()
+        fresh = _fresh(session, principal)
+        if not fresh.is_admin:
+            raise HTTPException(403, "only admins may reassign owners")
+        current = _visible(fresh, session, server_id)
+        if (current.owner_generation, current.config_hash) != original_binding:
+            raise HTTPException(409, "The Server changed during transfer.")
+        if new_owner is not None and repo.get_user(session, new_owner) is None:
+            raise HTTPException(400, "The new owner no longer exists.")
+        return current
+
     def _write():
         """The whole PATCH as ONE serialized write under a single hold of the config
         write lock (reentrant — update_server re-enters it). ALL authorization is
@@ -610,15 +628,25 @@ async def update_server(
                 raise HTTPException(status_code=403, detail="only admins may reassign owners")
             if new_owner is not None and repo.get_user(session, new_owner) is None:
                 raise ValueError(f"unknown user {new_owner!r}")
+            if current.owner_id != new_owner and profile_key(current):
+                if not personal_transfer:
+                    raise HTTPException(409, "Account setup changed. Retry the transfer.")
+                transfer_authority()
+                next_server = current.model_copy(update={
+                    "owner_id": new_owner, "owner_generation": current.owner_generation + 1,
+                })
+                env = changes.get("env", sealed.masked(current.env))
+                changes["env"] = {**env, personal_transfer: profile_for(next_server)}
+                current.account_profile_env = personal_transfer
+                service.set_enabled(session, server_id, False)
             updated = service.update_server(
                 session, server_id, changes, editor_runs_code=runs_code
             )
             old_owner = current.owner_id
             if old_owner is not None and old_owner != new_owner:
-                # The former owner's data-plane tokens for this server: they can no
-                # longer see or manage it, so a token they minted must not keep
-                # authorizing its /s endpoint. Tokens minted by admins (user_id
-                # NULL or another user) are deliberate grants and stay.
+                # Revoke this owner's Server tokens on transfer. Other issuers'
+                # tokens retain their ordinary scope. Personal reads separately
+                # require the token issuer to be the current named owner.
                 stale = [
                     t.id
                     for t in repo.list_tokens(session)
@@ -639,7 +667,15 @@ async def update_server(
             request.app.state.groups.auth_transition() if auth_changed else nullcontext()
         )
         async with transition:
-            server, before_sig, before_hash = await run_in_threadpool(_write)
+            if personal_transfer:
+                transfer_authority()
+                cancel_viewer = getattr(request.app.state, "cancel_account_viewer", None)
+                async with transferring(server_id, cancel_viewer):
+                    server, before_sig, before_hash = await transfer_account(
+                        sup, session, server_id, transfer_authority, _write
+                    )
+            else:
+                server, before_sig, before_hash = await run_in_threadpool(_write)
             if owner_change_requested and owner_at_entry != new_owner:
                 # A pending upstream-OAuth authorization belongs to the FORMER
                 # owner's browser session: cancel it so its public callback can't

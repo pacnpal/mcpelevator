@@ -9,6 +9,7 @@ from fastmcp.client.transports.base import TransportOptions
 from fastmcp.server.dependencies import get_http_request
 from mcp import types
 
+from app.account_setup.access import authorize_member
 from app.outcomes.calls import observe
 
 VERIFICATION_GUARD = "mcpe.verification_guard"
@@ -23,7 +24,9 @@ class VerificationDispatch:
 
 
 class MemberTransport(ClientTransport):
-    def __init__(self, transport, server_id, owner_id, owner_generation, *, activation=None):
+    def __init__(self, transport, server_id, owner_id, owner_generation, *, activation=None, personal=False, available=None):
+        self.available = available
+        self.personal = personal
         self.transport = transport
         self.legacy_only = transport.legacy_only
         self.server_id = server_id
@@ -36,8 +39,14 @@ class MemberTransport(ClientTransport):
         server_id, owner_id = self.server_id, self.owner_id
         owner_generation = self.owner_generation
 
+        personal, available = self.personal, self.available
+
         class MemberSession(options.session_class):
             async def send_request(self, request, *args, **kwargs):
+                if available and not available():
+                    raise RuntimeError("The group member is no longer running at this endpoint.")
+                if personal:
+                    authorize_member(get_http_request(), server_id, owner_generation)
                 send = super().send_request(request, *args, **kwargs)
                 if isinstance(request, types.CallToolRequest):
                     try:

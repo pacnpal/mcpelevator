@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { request } from '#lib/api.js';
+	import { ApiError, request } from '#lib/api.js';
 
 	type Status = { attempt?: string; state: string; remedy?: string; jpeg?: string };
 	let { endpoint }: { endpoint: string } = $props();
@@ -48,11 +48,13 @@
 		const id = attempt;
 		if (!id || disconnected) return;
 		let active = true;
+		let retryingFrame = false;
 		let timer: ReturnType<typeof setTimeout>;
 		async function poll() {
 			try {
 				const result = await request<Status>(`${endpoint}/${id}/frame`, { cache: 'no-store', signal });
 				if (!active) return;
+				retryingFrame = false;
 				if (result.state === 'opening' || result.state === 'open') {
 					frame = result.jpeg ?? '';
 					message = frame ? 'Click the browser, then type to sign in.' : 'Opening private browser…';
@@ -63,7 +65,17 @@
 					message = result.remedy ?? result.state.replaceAll('-', ' ');
 				}
 			} catch (error) {
-				if (active) failed(error);
+				if (!active) return;
+				// A capture can race the private display closing after sign-in.
+				// Poll the same attempt once more for its final receipt.
+				if (!retryingFrame && error instanceof ApiError && error.status === 503) {
+					retryingFrame = true;
+					frame = '';
+					message = 'Waiting for private display…';
+					timer = setTimeout(poll, 350);
+				} else {
+					failed(error);
+				}
 			}
 		}
 		void poll();

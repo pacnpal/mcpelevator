@@ -8,6 +8,7 @@ import secrets
 from dataclasses import dataclass, field
 
 import httpx2
+from fastapi import HTTPException
 from fastmcp.exceptions import NotFoundError
 from fastmcp.resources import ResourceContent, ResourceResult
 from fastmcp.resources.base import InputRequiredResourceResult
@@ -93,6 +94,7 @@ class GroupSkills(ServerExtension):
             previous
             and previous.process is process
             and previous.address == address
+            and previous.upstream.transport.personal == upstream.transport.personal
             and previous.owner_generation == generation
         ):
             return previous
@@ -153,7 +155,7 @@ class GroupSkills(ServerExtension):
                 async with mounted.upstream.new() as client:
                     entries = await visible_skills(client)
                     skills.extend(scoped_skill(member, entry) for entry in entries)
-            except (MCPError, httpx2.HTTPError, OSError, RuntimeError, ValueError):
+            except (MCPError, HTTPException, httpx2.HTTPError, OSError, RuntimeError, ValueError):
                 # A member can stop between reconciles. Other publishers still serve.
                 logger.warning("Skills unavailable on member %s", member)
         return ListSkillsResult(skills=skills, ttl_ms=0, cache_scope="private")
