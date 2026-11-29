@@ -100,17 +100,26 @@
 				{@render field(key, rule, values[key] as Scalar, v => { values[key] = v; })}
 			{/if}
 		{/each}
-		<button class="justify-self-start rounded border px-3 py-1" onclick={review}>Preview</button>
+		<button class="justify-self-start rounded border px-3 py-1" onclick={review}>{edit?.restore ? 'Preview rollback' : 'Preview'}</button>
 	</fieldset>
 	{#if plan}
 		<h2 class="font-semibold">{plan.title}</h2>
+		{#if plan.input}
+			<details><summary>Saved definition</summary><pre class="overflow-auto whitespace-pre-wrap">{JSON.stringify(plan.input, null, 2)}</pre></details>
+		{/if}
+		{#if plan.version}<p>Version {plan.version}</p>{/if}
+		{#if plan.pins}
+			{#each Object.entries(plan.pins) as [pkg, pin] (pkg)}
+				<p class="break-all text-sm">{pkg} · {pin.digest} · Grants {pin.grants.join(', ')}</p>
+			{/each}
+		{/if}
 		{#each [['Tools', plan.tools], ['Resources', plan.resources], ['Prompts', plan.prompts]] as [heading, items]}
 			{#if Array.isArray(items) && items.length}
 				<h3 class="text-sm font-medium">{heading}</h3>
 				<ul>{#each items as item}<li class="break-all font-mono text-sm">{item}</li>{/each}</ul>
 			{/if}
 		{/each}
-		<button class="rounded border px-3 py-2" disabled={busy} onclick={create}>{edit ? 'Publish changes' : 'Create Server'}</button>
+		<button class="rounded border px-3 py-2" disabled={busy} onclick={create}>{edit?.restore ? 'Restore revision' : edit ? 'Publish changes' : 'Create Server'}</button>
 	{/if}
 	{#if error}<p role="alert">{error}</p>{/if}
 </section>

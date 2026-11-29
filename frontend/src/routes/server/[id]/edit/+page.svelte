@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { errorMessage, getAuthStatus, getServer, listUsers, updateServer } from '#lib/api.js';
 	import type { ServerCreate, ServerDetail, ServerUpdate, UserInfo } from '#lib/types.js';
-	import BlueprintWizard from '#lib/components/BlueprintWizard.svelte';
+	import PublicationEditor from '#lib/components/PublicationEditor.svelte';
 	import { definition } from '#lib/publication.js';
 	import ServerForm from '#lib/components/ServerForm.svelte';
 
@@ -179,7 +179,7 @@
 			{#await definition(server.source, sid)}
 				<p>Loading authored content…</p>
 			{:then saved}
-				<BlueprintWizard blueprint={saved} initial={saved.input} edit={{ server_id: sid, revision: saved.revision }} />
+				{#key saved.revision}<PublicationEditor {saved} serverId={sid} />{/key}
 			{:catch err}
 				<p role="alert">{errorMessage(err)}</p>
 			{/await}

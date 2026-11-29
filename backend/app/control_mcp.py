@@ -277,9 +277,20 @@ def build(app: FastAPI) -> "_Gate":
         edit: dict | None = None,
     ) -> Any:
         """Preview authored content. For edits supply the Server id and reviewed revision
-        as edit.server_id and edit.revision. A publishable preview includes a preview_id."""
+        as edit.server_id and edit.revision. Set edit.upgrade to true for the approved
+        default, or edit.restore to a prior revision with empty input for exact rollback.
+        A publishable preview includes a preview_id."""
         return await api("POST", f"/api/blueprints/{_seg(namespace)}/{_seg(name)}/preview",
                          json={"input": input, "target": target, "edit": edit})
+
+    @mcp.tool(annotations=_READ)
+    async def list_blueprint_revisions(
+        namespace: str, name: str, server_id: str, offset: int = 0,
+    ) -> Any:
+        """List up to 50 revisions, newest preview first. The current binding has an
+        edit_revision to pass as edit.revision. Use a historical revision as edit.restore."""
+        path = f"/api/blueprints/{_seg(namespace)}/{_seg(name)}/servers/{_seg(server_id)}"
+        return await api("GET", f"{path}/revisions", params={"offset": offset})
 
     @mcp.tool(annotations=_WRITE)
     async def commit_blueprint(namespace: str, name: str, preview_id: str) -> Any:

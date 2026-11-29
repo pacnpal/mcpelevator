@@ -30,6 +30,8 @@ def blueprints(session: Database, publishable: bool = False):
 class EditTarget(WireModel):
     server_id: str
     revision: str
+    upgrade: bool = False
+    restore: str | None = None
 
 
 class PreviewRequest(WireModel):
@@ -74,20 +76,50 @@ async def preview(
     if selected is None:
         raise HTTPException(404, "Blueprint unavailable")
     installed, blueprint = selected
-    blueprint.inputSchema.check(body.input)
+    pins = package_pins(installed, approved)
+    target_id = body.target
     edit = None
     if body.edit is not None:
         server = publication.editable_server(
             session, principal, key, body.edit.server_id, body.edit.revision
         )
         edit = {**body.edit.model_dump(), "generation": server.owner_generation}
+        if body.edit.restore is not None:
+            old = session.get(publication.PublishedRevision, body.edit.restore)
+            if old is None or old.server_id != server.id or old.blueprint != key:
+                raise HTTPException(404, "Revision unavailable")
+            if body.edit.upgrade or body.target is not None or body.input:
+                raise HTTPException(422, "Restore uses the saved definition")
+            publication.require_restore_grants(old, installed, approved)
+            publication.require_target(session, principal, old.target)
+            edit["approval"] = pins
+            plan = publication.save_preview(
+                session,
+                principal,
+                key,
+                old.pins,
+                old.plan,
+                edit,
+                old.target,
+                old.authoring,
+            )
+            return {**plan, "input": old.authoring["input"]}
+        saved = session.get(publication.PublishedRevision, server.command)
+        if saved is None or (not body.edit.upgrade and saved.pins != pins):
+            raise HTTPException(
+                409, "Preview an explicit upgrade to change the plugin binding"
+            )
+        if saved.target and target_id is None:
+            publication.require_target(session, principal, saved.target)
+            target_id = saved.target["id"]
+    blueprint.inputSchema.check(body.input)
     target = None
     handles = {}
-    if body.target is not None:
+    if target_id is not None:
         if "server.name" not in installed.package.requests:
             raise HTTPException(403, "Service grant required")
         source = policy.require_visible_server(
-            principal, repo.get_server(session, body.target)
+            principal, repo.get_server(session, target_id)
         )
         target = {
             "id": source.id,
@@ -106,7 +138,7 @@ async def preview(
             if catalog(current).get(key) != selected:
                 raise HTTPException(409, "Blueprint approval changed")
             return policy.require_visible_server(
-                caller, repo.get_server(current, body.target)
+                caller, repo.get_server(current, target_id)
             ).name
 
     try:
@@ -124,16 +156,16 @@ async def preview(
         return plan.model_dump(exclude_none=True)
     if "server.publish" not in installed.package.requests:
         raise HTTPException(403, "Publication grant required")
-    pins = package_pins(installed, approved)
     return publication.save_preview(
         session,
         principal,
         key,
         pins,
-        plan,
+        plan.model_dump(),
         edit,
         target,
         {
+            "version": installed.package.version,
             "input": body.input,
             "inputSchema": blueprint.inputSchema.model_dump(),
         },

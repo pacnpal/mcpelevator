@@ -198,6 +198,7 @@ class ServerUnit:
         server: Server,
         *,
         on_state_change: Optional[Callable[[], None]] = None,
+        on_ready: Optional[Callable[[], None]] = None,
         release_port: Optional[Callable[[int], None]] = None,
     ):
         # Snapshot primitives; never hold a live ORM object.
@@ -271,6 +272,7 @@ class ServerUnit:
         self._stopping = False
         self._port_released = True
         self._on_state_change = on_state_change
+        self._on_ready = on_ready
         self._release_port_callback = release_port
 
     async def start(
@@ -493,6 +495,8 @@ class ServerUnit:
             await self._run_setup(attempt, max_attempts)
         await self._launch_bridge(attempt, max_attempts)
         await self._await_ready(attempt, max_attempts)
+        if self._on_ready is not None:
+            await asyncio.to_thread(self._on_ready)
 
         self._health_last_at = asyncio.get_running_loop().time()
         self.last_health = utcnow()

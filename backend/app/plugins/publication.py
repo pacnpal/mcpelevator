@@ -10,7 +10,8 @@ from app.db import get_session, repo
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.registry import service
 from app.util import new_id
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import Field as Limit
 from sqlalchemy import JSON, Column
 from sqlmodel import Field, Session, SQLModel, delete, select
@@ -48,6 +49,21 @@ class PublishedRevision(SQLModel, table=True):
     server_id: str | None = None
 
 
+class ReadyPublication(SQLModel, table=True):
+    server_id: str = Field(primary_key=True)
+    owner_generation: int
+    revision: str
+    recovery_generation: int = 0
+
+
+def edit_revision(session, server):
+    # Returning to the exact last-ready binding must still invalidate open editors.
+    ready = session.get(ReadyPublication, server.id)
+    if ready and ready.revision == server.command and ready.recovery_generation:
+        return f"{server.command}.{ready.recovery_generation}"
+    return server.command
+
+
 def now():
     return time.time()
 
@@ -78,8 +94,8 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
         principal=caller,
         pins=pins,
         expires=now() + 600,
-        title=plan.title,
-        plan=plan.model_dump(),
+        title=plan["title"],
+        plan=plan,
         authoring=authoring,
         edit=edit,
         target=target,
@@ -87,7 +103,9 @@ def save_preview(session, principal, key, pins, plan, edit, target, authoring):
     session.add(revision)
     session.commit()
     return {
-        **plan.model_dump(exclude={"publication"}),
+        **{k: v for k, v in plan.items() if k != "publication"},
+        "version": authoring.get("version"),
+        "pins": pins,
         "preview_id": revision.id,
         "expires_at": revision.expires,
     }
@@ -99,11 +117,32 @@ def editable_server(session, principal, key, server_id, expected):
     )
     if (
         server.runner != "publication"
-        or server.command != expected
+        or edit_revision(session, server) != expected
         or server.source != key
     ):
         raise HTTPException(409, "Server revision changed")
     return server
+
+
+def require_target(session, principal, target):
+    if target:
+        source = policy.require_visible_server(
+            principal, repo.get_server(session, target["id"])
+        )
+        if (
+            source.owner_generation != target["generation"]
+            or source.name != target["name"]
+        ):
+            raise HTTPException(409, "Preview source changed")
+
+
+def require_restore_grants(revision, installed, approved):
+    if installed.id not in revision.pins or any(
+        key not in approved
+        or not set(pin["grants"]) <= set(approved[key].package.requests)
+        for key, pin in revision.pins.items()
+    ):
+        raise HTTPException(409, "Historical revision requires unavailable grants")
 
 
 class CommitRequest(WireModel):
@@ -111,41 +150,46 @@ class CommitRequest(WireModel):
 
 
 @router.post("/{namespace}/{name}/commit")
-def commit(
+async def commit(
     namespace: str,
     name: str,
     body: CommitRequest,
+    request: Request,
     session: Database,
     principal: Annotated[Principal, Depends(current_principal)],
 ):
+    receipt, activate = await run_in_threadpool(
+        commit_preview, f"{namespace}/{name}", body.preview_id, session, principal
+    )
+    if activate:
+        request.app.state.supervisor.request_activation(receipt["id"])
+    return receipt
+
+
+def commit_preview(key, preview_id, session, principal):
+    activate = False
     with service.config_write_lock():
         session.rollback()
         principal = refresh(session, principal)
         if principal is None:
             raise HTTPException(401, "Credential expired")
-        revision = session.get(PublishedRevision, body.preview_id)
+        revision = session.get(PublishedRevision, preview_id)
         if (
             revision is None
             or revision.principal != caller_key(principal)
-            or revision.blueprint != f"{namespace}/{name}"
+            or revision.blueprint != key
         ):
             raise HTTPException(404, "Preview unavailable")
         if revision.expires <= now():
             raise HTTPException(410, "Preview expired")
         approved = approved_packages(session)
         current = catalog(session, approved).get(revision.blueprint)
-        if current is None or package_pins(current[0], approved) != revision.pins:
+        expected = (revision.edit or {}).get("approval", revision.pins)
+        if current is None or package_pins(current[0], approved) != expected:
             raise HTTPException(409, "Blueprint approval changed")
-        if revision.target:
-            target = revision.target
-            source = policy.require_visible_server(
-                principal, repo.get_server(session, target["id"])
-            )
-            if (
-                source.owner_generation != target["generation"]
-                or source.name != target["name"]
-            ):
-                raise HTTPException(409, "Preview source changed")
+        if (revision.edit or {}).get("restore"):
+            require_restore_grants(revision, current[0], approved)
+        require_target(session, principal, revision.target)
         if revision.server_id is None and revision.edit:
             edit = revision.edit
             server = editable_server(
@@ -163,6 +207,7 @@ def commit(
             server.config_hash = service.compute_hash(server)
             session.add(revision)
             repo.save_server(session, server)
+            activate = server.enabled
         elif revision.server_id is None:
             server = service.published_server(
                 session,
@@ -179,7 +224,7 @@ def commit(
             server = policy.require_visible_server(
                 principal, repo.get_server(session, revision.server_id)
             )
-        return {"id": server.id, "slug": server.slug, "revision": revision.id}
+        return {"id": server.id, "slug": server.slug, "revision": revision.id}, activate
 
 
 @router.get("/{namespace}/{name}/servers/{server_id}")
@@ -201,4 +246,65 @@ def definition(
     )
     if revision is None or revision.server_id != server.id or revision.blueprint != key:
         raise HTTPException(404, "Definition unavailable")
-    return {**revision.authoring, "id": key, "revision": revision.id}
+    approved = approved_packages(session)
+    candidate = catalog(session, approved).get(key)
+    upgrade = None
+    if candidate:
+        installed, blueprint = candidate
+        if (
+            "server.publish" in installed.package.requests
+            and package_pins(installed, approved) != revision.pins
+        ):
+            upgrade = {
+                "id": key,
+                "version": installed.package.version,
+                "inputSchema": blueprint.inputSchema,
+            }
+    return {
+        **revision.authoring,
+        "id": key,
+        "revision": edit_revision(session, server),
+        "binding_revision": revision.id,
+        "pins": revision.pins,
+        "upgrade": upgrade,
+    }
+
+
+@router.get("/{namespace}/{name}/servers/{server_id}/revisions")
+def revision_history(
+    namespace: str,
+    name: str,
+    server_id: str,
+    session: Database,
+    principal: Annotated[Principal, Depends(current_principal)],
+    offset: int = 0,
+):
+    server = policy.require_visible_server(
+        principal, repo.get_server(session, server_id)
+    )
+    key = f"{namespace}/{name}"
+    if server.runner != "publication" or server.source != key:
+        raise HTTPException(404, "Definition unavailable")
+    rows = session.exec(
+        select(
+            PublishedRevision.id,
+            PublishedRevision.title,
+            PublishedRevision.authoring["version"].as_string(),
+        )
+        .where(
+            PublishedRevision.server_id == server_id, PublishedRevision.blueprint == key
+        )
+        .order_by(PublishedRevision.expires.desc(), PublishedRevision.id)
+        .offset(max(0, offset))
+        .limit(50)
+    )
+    current = edit_revision(session, server)
+    return [
+        {
+            "revision": revision,
+            "title": title,
+            "version": version,
+            "edit_revision": current if revision == server.command else None,
+        }
+        for revision, title, version in rows
+    ]
