@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from sqlmodel import Session, select
 
 from app import sealed
+from app.account_setup.runtime import profile_key
 from app.bridge.spec import BRIDGE_SPEC_MAX_BYTES, bridge_payload, oversize, serialize
 from app.config import get_settings
 from app.db import repo
@@ -2451,6 +2452,8 @@ def update_server(
     was_docker = server.runner == "docker"
     # The locked-env baselines (app.sealed.resolve): what's stored, and where the server
     # sends it, before this change.
+    if not server.account_profile_env:
+        server.account_profile_env = profile_key(server)
     env_before = dict(server.env or {})
     destination_before = _destination(server)
     # slug is identity/routing, not launch config: validated separately and excluded

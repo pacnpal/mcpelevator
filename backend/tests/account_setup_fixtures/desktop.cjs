@@ -21,15 +21,19 @@ switch (process.argv[2]) {
     break;
   case 'status':
     waitForRelease(process.env.FIXTURE_VERIFY_MARKER);
+    if (process.env.FIXTURE_STATUS_REJECTED && fs.existsSync(store)) {
+      console.error('Giftful rejected the saved session');
+      process.exit(1);
+    }
     console.log(JSON.stringify({authenticated: fs.existsSync(store), validated: fs.existsSync(store)}));
     break;
   case 'login-browser':
     waitForRelease(process.env.FIXTURE_LOGIN_MARKER);
-    fs.writeFileSync(store, '["Fixture owner list"]');
+    fs.writeFileSync(store, JSON.stringify([process.env.FIXTURE_LIST_NAME || 'Fixture owner list']));
     break;
   case 'logout':
     waitForRelease(process.env.FIXTURE_LOGOUT_MARKER);
-    fs.rmSync(store, {force: true});
+    if (!process.env.FIXTURE_LOGOUT_RETAINS_SESSION) fs.rmSync(store, {force: true});
     break;
   default:
     console.log(fs.readFileSync(store, 'utf8'));

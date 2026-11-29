@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
+from .lifecycle import run_login, setup_action
 from .providers import approved_provider
 from .runtime import Desktop, profile_env, profile_for
 
@@ -115,17 +116,19 @@ def required_provider(session, server):
 _active_profiles: set[str] = set()
 
 
-async def exclusive_server(server: Owned):
+async def exclusive_server(server: Owned, session: Db, principal: Caller):
+    server = current_owner(session, principal, server.id)
     profile = profile_for(server)
     if profile in _active_profiles:
         raise HTTPException(
             409, "Another setup action is in progress for this profile."
         )
-    _active_profiles.add(profile)
-    try:
-        yield server
-    finally:
-        _active_profiles.discard(profile)
+    async with setup_action(server.id):
+        _active_profiles.add(profile)
+        try:
+            yield server
+        finally:
+            _active_profiles.discard(profile)
 
 
 Exclusive = Annotated[Server, Depends(exclusive_server)]
@@ -150,6 +153,8 @@ def bind_for_build(session, principal, server_id):
         item = required_provider(session, server)
         require_disabled(server)
         env = {**(server.env or {}), **profile_env(server, item.provider)}
+        server.account_profile_env = item.provider.profile_env
+        session.flush()
         server = service.update_server(
             session, server_id, {"env": env}, editor_runs_code=True
         )
@@ -186,6 +191,10 @@ async def prepared_desktop(server, provider):
 
 @router.post("/login", response_model=SetupResult, response_model_exclude_none=True)
 async def login(session: Db, server: Exclusive):
+    return await run_login(server.id, login_account(session, server))
+
+
+async def login_account(session, server):
     provider = required_provider(session, server).provider
     desktop = await prepared_desktop(server, provider)
     if provider.storage == "memory":
@@ -210,9 +219,7 @@ async def verify(session: Db, principal: Caller, server: Exclusive):
     return result
 
 
-async def verify_account(desktop, provider):
-    if provider.storage == "memory":
-        return MEMORY_HANDOFF
+async def read_account_status(desktop, provider):
     code, out, err = await desktop.run(provider.verify)
     if not code:
         try:
@@ -220,14 +227,33 @@ async def verify_account(desktop, provider):
         except ValueError:
             status = None
         if isinstance(status, dict):
-            if status.get("authenticated") is True and status.get("validated") is True:
-                return {"state": "verified"}
-            if status.get("authenticated") is False:
-                return {
-                    "state": "sign-in-required",
-                    "remedy": "Sign in on the serving machine.",
-                }
+            return status, err
+    return {}, err
+
+
+async def verify_account(desktop, provider):
+    if provider.storage == "memory":
+        return MEMORY_HANDOFF
+    status, err = await read_account_status(desktop, provider)
+    if status.get("authenticated") is True and status.get("validated") is True:
+        return {"state": "verified"}
+    if status.get("authenticated") is False:
+        return {
+            "state": "sign-in-required",
+            "remedy": "Sign in on the serving machine.",
+        }
     return failure(err)
+
+
+async def logout_account(desktop, provider):
+    if provider.storage == "memory":
+        return  # The supervisor has already stopped the only credential holder.
+    code, _, _ = await desktop.run(provider.logout)
+    if not code:
+        status, _ = await read_account_status(desktop, provider)
+        if status.get("authenticated") is False:
+            return
+    raise HTTPException(409, "The Server is stopped. Check its credential store and retry disconnect.")
 
 
 def binding(server, item):
@@ -293,16 +319,13 @@ async def disconnect(
 
     async def logout():
         authorize()
-        if provider.storage != "memory":
-            code, _, _ = await desktop.run(provider.logout)
-            if code:
-                raise HTTPException(
-                    409,
-                    "The Server is stopped. Check its credential store and retry disconnect.",
-                )
+        await logout_account(desktop, provider)
 
     await supervisor.stop(server.id, authorized=authorize, while_stopped=logout)
-    return {"state": "disconnected"}
+    return {
+        "state": "disconnected",
+        "remedy": "Disconnected on this machine. Upstream revocation is unconfirmed.",
+    }
 
 
 INCONCLUSIVE = {

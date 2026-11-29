@@ -19,7 +19,7 @@ from test_idle import _running_unit
 
 
 @pytest.fixture
-def operator(monkeypatch):
+def operator(monkeypatch, request):
     monkeypatch.setattr(Supervisor, "run_forever", _parked)
     with TestClient(app, headers=LOOPBACK) as client:
         token = mint_token("control")
@@ -33,6 +33,7 @@ def operator(monkeypatch):
                 runner="command",
                 enabled=True,
                 auth_provider="none",
+                env=getattr(request, "param", {}),
             )
             path = f"/api/servers/{server.id}"
         try:
@@ -234,3 +235,13 @@ def test_incomplete_discovery_does_not_count_as_a_success(operator, bridge):
     report = client.post(path + "/diagnostics").json()
     discovery = next(s for s in report["stages"] if s["stage"] == "discovery")
     assert (discovery["status"], discovery["reason"]) == ("unknown", "incomplete_response")
+
+
+@pytest.mark.parametrize("operator", [{"LAB_PROFILE": "mcpe-" + "1" * 32}], indirect=True)
+def test_personal_server_diagnosis_discovers_tools_only(operator, bridge):
+    client, _, path = operator
+    attach, methods, _ = bridge
+    attach()
+    report = client.post(path + "/diagnostics").raise_for_status().json()
+    assert methods == ["server/discover", "tools/list"]
+    assert next(s for s in report["stages"] if s["stage"] == "discovery")["reason"] == "tools_listed"

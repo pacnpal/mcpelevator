@@ -530,3 +530,16 @@ async def test_scoped_read_relays_the_publishers_consent_question(group, resourc
         (block,) = await client.read_resource(uri)
         assert questions == ["Read lab resource?"]
         assert block.text == ("west chart" if resource == "chart" else "west units")
+
+
+async def test_group_catalog_requires_personal_members_owner_token(group, operator):
+    control, _, _ = operator
+    personal, ordinary = group.labs
+    control.patch(
+        f"/api/servers/{personal.id}",
+        json={"runner": "command", "env": {"LAB_PROFILE": "mcpe-" + "1" * 32}},
+    ).raise_for_status()
+    await group.mount(personal, ordinary)
+    async with group.caller({"authorization": "Bearer " + mint_token("group:labs")}) as caller:
+        skills = await caller.list_skills()
+        assert [s.frontmatter.description for s in skills] == ["east"]

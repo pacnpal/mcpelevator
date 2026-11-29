@@ -288,6 +288,7 @@ class Server(SQLModel, table=True):
     # owner must not bounce a running bridge. Indexed: every member request
     # filters on it (visibility), as does count_servers_owned.
     owner_id: Optional[str] = Field(default=None, index=True)
+    account_profile_env: Optional[str] = None  # Set by approved account setup, retained across edits.
     owner_generation: int = 0  # Advances on transfer, including transfer back.
 
     created_at: datetime = Field(default_factory=utcnow)

@@ -42,6 +42,7 @@ import asyncio
 import logging
 import weakref
 from contextlib import ExitStack, asynccontextmanager
+from functools import partial
 from typing import Callable, Optional
 
 from fastmcp import FastMCP
@@ -74,6 +75,7 @@ from app.bridge.host import (
     _TurnAwareProxyClient,
     represents,
 )
+from app.account_setup.runtime import profile_key
 from app.bridge.tasks import TaskRelay, request_state_security
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
@@ -337,6 +339,7 @@ class GroupHub:
                 servers = {
                     s.id: (s.mcp_http, s.auth_provider) for s in rows
                 }
+                personal = {s.id for s in rows if profile_key(s)}
                 aliases = {s.id: _member_aliases(s) for s in rows}
                 builtin = {s.id for s in rows if s.runner == BUILTIN_RUNNER}
 
@@ -396,6 +399,7 @@ class GroupHub:
                     ("process", sid, id(processes[sid])) for sid in mounted.values()
                     if processes[sid] is not None
                 )
+                key |= frozenset(("personal", sid) for sid in personal.intersection(mounted.values()))
                 current = self._instances.get(name)
                 if current is not None and current.key == key:
                     continue  # topology unchanged — keep the live instance
@@ -422,6 +426,8 @@ class GroupHub:
         activation: str | None = None,
         aliases: tuple = (),
         owner: tuple[str | None, int] = (None, 0),
+        personal: bool = False,
+        available=None,
     ) -> FastMCP:
         # ProxyClient forwards the caller's inbound headers (Authorization included) by
         # default. On this INTERNAL hop that would send the group's bearer token — which
@@ -433,7 +439,9 @@ class GroupHub:
         # as the caller and so needs the caller's own credential.
         transport = self._transport_factory(url)
         if server_id is not None:
-            transport = MemberTransport(transport, server_id, *owner, activation=activation)
+            transport = MemberTransport(
+                transport, server_id, *owner, activation=activation, personal=personal, available=available
+            )
         client = _TurnAwareProxyClient(
             transport, roots=_forward_roots, forward_incoming_headers=forward
         )
@@ -442,6 +450,20 @@ class GroupHub:
         if aliases:
             proxy.add_transform(_MemberAliases(aliases))
         return proxy
+
+    def _member_available(self, entry, personal):
+        server_id, slug, host, port = entry
+        # A loopback port can already belong to a new activation before sync
+        # replaces the old group snapshot. Check the serving process at dispatch.
+        unit_for = getattr(self._supervisor, "unit", None)
+        if unit_for is None:
+            return entry in self._supervisor.running_endpoints()
+        unit = unit_for(server_id)
+        return (
+            unit is not None and unit.state == "running"
+            and (unit.slug, unit.host, unit.port) == (slug, host, port)
+            and getattr(unit, "personal_account", False) == personal
+        )
 
     async def _swap(
         self,
@@ -476,8 +498,13 @@ class GroupHub:
             url = f"http://{host}:{port}/mcp"
             owner = (owners or {}).get(server_id, (None, 0))
             forward_headers = server_id in (forward or ())
+            personal = ("personal", server_id) in key
+            available = partial(self._member_available, (server_id, slug, host, port), personal)
+            content_transport = MemberTransport(
+                self._transport_factory(url), server_id, *owner, personal=personal, available=available
+            )
             upstream = ProxyClient(
-                self._transport_factory(url),
+                content_transport,
                 mode="auto",
                 extensions=[SkillsClientExtension()],
                 forward_incoming_headers=forward_headers,
@@ -492,6 +519,8 @@ class GroupHub:
                 aliases=(aliases or {}).get(server_id, ()),
                 owner=owner,
                 activation=member.activation,
+                personal=personal,
+                available=available,
             )
             proxy.add_middleware(MemberLinks(instance.skills, server_id, member.activation))
             members_provider.add_provider(proxy, namespace=slug)

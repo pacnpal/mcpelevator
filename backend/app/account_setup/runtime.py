@@ -3,10 +3,12 @@
 import asyncio
 import hashlib
 import os
+import re
 import signal
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import sealed
 from app.config import get_settings, is_control_plane_env_var
 from app.runners import build_spec, cache
 from app.runners import repo as checkout
@@ -23,6 +25,21 @@ def profile_env(server, provider):
     if provider.vault_env:
         env[provider.vault_env] = "system"
     return env
+
+
+def profile_key(server):
+    if server.account_profile_env:
+        return server.account_profile_env
+    if server.runner != "command":
+        return None
+    # Setups built before the persistent binding was introduced.
+    for key, value in (server.env or {}).items():
+        if key.endswith("_PROFILE"):
+            if sealed.is_sealed(value):
+                value = sealed.unseal(value)
+            if value is None or re.fullmatch(r"mcpe-[0-9a-f]{32}", value):
+                return key
+    return None
 
 
 @dataclass
