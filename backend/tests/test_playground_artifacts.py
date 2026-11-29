@@ -159,3 +159,66 @@ def test_artifact_read_delivers_binary_only_within_the_preview_limit(
         finally:
             units.pop(server_id, None)
             client.delete(server, headers=LOOPBACK)
+
+
+@pytest.mark.parametrize(
+    ("locators", "handle_field", "expected_locator"),
+    [
+        ({"versionedUri": "https://Example.com/chart/7"}, "handle", "https://Example.com/chart/7"),
+        ({"currentUri": "https://Example.com/chart/7"}, "current_handle", "https://Example.com/chart/7"),
+        (
+            {
+                "versionedUri": "https://Example.com/chart/7",
+                "currentUri": "https://example.com/chart/7",
+            },
+            "current_handle",
+            "https://example.com/chart/7",
+        ),
+    ],
+)
+def test_artifact_read_preserves_the_publishers_locator_after_sdk_normalization(
+    monkeypatch, locators, handle_field, expected_locator
+):
+    upstream = FastMCP("normalized notebook URI")
+
+    @upstream.tool
+    def compare() -> types.ResourceLink:
+        return types.ResourceLink(
+            type="resource_link",
+            uri="https://Example.com/chart/7",
+            name="Chart",
+            _meta={"mcpelevator.io/artifact": {**locators, "revision": "7"}},
+        )
+
+    @upstream.resource("https://example.com/chart/7", mime_type="text/plain")
+    def chart() -> str:
+        return "Chart from revision 7"
+
+    _wire_bridge(monkeypatch, upstream)
+    with TestClient(app) as client:
+        server_id = create_server(client, name="Notebook URI normalization")["id"]
+        server = f"/api/servers/{server_id}"
+        units = _mark_running(client, server_id, LOOPBACK)
+        try:
+            call = client.post(f"{server}/tools/compare/call", json={}, headers=LOOPBACK)
+            assert call.status_code == 200, call.text
+            artifact = call.json()["content"][0]["artifact"]
+            if handle_field == "handle":
+                assert artifact["uri"] == expected_locator
+            else:
+                assert "handle" not in artifact
+                assert "revision" not in artifact
+            read = client.post(
+                f"{server}/library/read", json={"handle": artifact[handle_field]}, headers=LOOPBACK
+            )
+            assert read.status_code == 200, read.text
+            assert read.json() == {
+                "uri": expected_locator,
+                "contents": [
+                    {"uri": expected_locator, "mime_type": "text/plain", "text": "Chart from revision 7"}
+                ],
+                "truncated": False,
+            }
+        finally:
+            units.pop(server_id, None)
+            client.delete(server, headers=LOOPBACK)

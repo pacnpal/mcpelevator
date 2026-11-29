@@ -80,18 +80,23 @@ def _project_link(block: dict, server: Server, principal: Principal) -> dict:
         declared = {}
 
     current = _uri(declared.get("currentUri"))
+    current_target = AnyUrl(current) if current else None
     exact = _uri(declared.get("versionedUri"))
     revision = declared.get("revision")
     kind = declared.get("kind")
     artifact = {}
     if isinstance(kind, str) and kind in _KINDS:
         artifact["kind"] = kind
-    if exact and exact != current:
+    if exact and AnyUrl(exact) != current_target:
         artifact["uri"] = exact
         artifact["handle"] = _issue(exact, server, principal)
         if isinstance(revision, str) and len(revision) <= 128 and revision.strip():
             artifact["revision"] = revision.strip()
-    elif "versionedUri" not in declared and (uri := _uri(block.get("uri"))) and uri != current:
+    elif (
+        "versionedUri" not in declared
+        and (uri := _uri(block.get("uri")))
+        and AnyUrl(uri) != current_target
+    ):
         artifact["handle"] = _issue(uri, server, principal)
     if current:
         artifact["current_handle"] = _issue(current, server, principal)

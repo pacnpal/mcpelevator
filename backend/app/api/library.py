@@ -192,11 +192,16 @@ async def read_library_resource(
     if payload.handle is not None:
         server = visible_server(principal, session, server_id)
         resolve_artifact_handle(payload.handle, server, principal)
-        if not result or any(str(item.uri) != uri for item in result):
+        # The MCP SDK can normalize the URI even when the publisher supplied a
+        # different spelling. Accept either spelling of this exact locator.
+        expected_uris = {uri, str(AnyUrl(uri))}
+        if not result or any(str(item.uri) not in expected_uris for item in result):
             raise HTTPException(status_code=404, detail="resource unavailable")
     contents = []
     for item in result:
-        block = {"uri": str(item.uri), "mime_type": item.mime_type}
+        # A verified handle read echoes the locator shown in the tool result.
+        item_uri = uri if payload.handle is not None else str(item.uri)
+        block = {"uri": item_uri, "mime_type": item.mime_type}
         if isinstance(item, TextResourceContents):
             block["text"] = item.text
         elif payload.handle is not None and isinstance(item, BlobResourceContents):
