@@ -5,8 +5,9 @@ sdk=$(cd "$(dirname "$0")/.." && pwd)
 project=$(mktemp -d)
 trap 'rm -rf "$project"' EXIT
 cd "$project"
-export UV_CACHE_DIR="$project/uv-cache"
+# The offline build may need uv_build from the caller's prepared cache.
 uv build --offline --wheel "$sdk" -o dist
+export UV_CACHE_DIR="$project/uv-cache"
 uv venv --offline author
 uv pip install --offline --python author/bin/python dist/*.whl
 cat > recipe.json <<'JSON'

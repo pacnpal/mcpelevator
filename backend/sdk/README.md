@@ -41,4 +41,6 @@ Open **Settings → Plugins**, review the version, SHA-256 digest and grants, th
 
 ## Verify the packages
 
-Run `bash backend/sdk/tests/external.sh` from the checkout with the backend dev environment and frontend dependencies installed. It builds and installs both artifacts offline in a temporary external project, generates bindings and exercises both bundles in an isolated gateway.
+Run `bash backend/sdk/tests/external.sh` from the checkout with the backend dev environment and frontend dependencies installed. The [uv version pinned in CI](../../.github/workflows/ci.yml) includes a compatible build backend and can build the wheel offline with an empty cache. If your uv resolves the backend through PEP 517, run `uv build --force-pep517 --wheel backend/sdk -o dist` once while online. Use the same writable uv cache and package index for the offline check. Set `UV_CACHE_DIR` for both commands if the default cache is read-only.
+
+The check builds with the caller’s cache, then installs the wheel and npm tarball into a temporary external project with fresh install caches. It generates bindings and exercises both bundles in an isolated gateway.
