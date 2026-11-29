@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from copy import copy
 from dataclasses import dataclass
 
 from fastmcp import Client
@@ -98,6 +99,7 @@ class _Target:
     name: str
     member: str | None
     parameters: dict
+    task_support: str | None
 
     @property
     def identity(self) -> list[str | None]:
@@ -136,6 +138,7 @@ class TaskRelay(ServerExtension):
             tool._backend_name or tool.name,
             getattr(client, "member", None),
             tool.parameters,
+            tool.execution.task_support if tool.execution else None,
         )
 
     def methods(self):
@@ -203,6 +206,14 @@ class TaskRelay(ServerExtension):
         target = await self._target(params.name, version)
         if target is None:
             return await call_next()
+        if target.member is None and target.task_support not in ("optional", "required"):
+            # A group's member bridge makes this choice at the publisher. There, keep
+            # ordinary tools on the handshake path if it can carry server requests.
+            # Check this connection's session id separately from concurrent callers.
+            async with Client(copy(target.transport), mode="legacy") as legacy:
+                has_back_channel = legacy.transport.get_session_id() is not None
+            if has_back_channel:
+                return await call_next()
         has = rc.session.check_client_capability
         turn = self.current_turn()
         upstream = Client(

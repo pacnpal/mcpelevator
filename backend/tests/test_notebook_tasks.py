@@ -62,6 +62,24 @@ async def test_tasks_client_receives_the_remote_job_handle(tasks_sdk):
         assert task.task_id
 
 
+async def test_tasks_client_can_answer_an_ordinary_tools_roots_request(tasks_sdk):
+    from fastmcp.utilities.tests import asgi_server
+
+    notebook = publisher("North", tasks=True)
+
+    @notebook.tool
+    async def workspace(ctx: Context) -> str:
+        roots = await ctx.session.list_roots()
+        return str(roots.roots[0].uri)
+
+    async with asgi_server(notebook, stateless_http=False) as upstream:
+        with patch.object(host, "_build_transport", return_value=upstream.transport()):
+            proxy = host.build_proxy({"transport": "streamable-http", "name": "North"})
+        async with asgi_server(proxy) as edge, edge.client(roots=["file:///lab"]) as rich:
+            result = await rich.call_tool("workspace", {})
+            assert result.content[0].text == "file:///lab"
+
+
 async def test_new_client_polls_the_same_terminal_finding(tasks_sdk):
     async with remote_bridge() as edge:
         async with Client(http_transport(edge, "alice")) as alice:
