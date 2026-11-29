@@ -18,6 +18,7 @@ from typing import Optional
 
 from fastmcp import Client
 from mcp.shared.exceptions import MCPError
+from sqlalchemy import inspect
 
 from app.bridge.host import UPSTREAM_META_KEY
 from app.bridge.spec import (
@@ -204,6 +205,9 @@ class ServerUnit:
         self.slug = server.slug
         self.name = server.name
         self.config_hash = server.config_hash
+        # Only a registry-backed unit has a row to guard. A standalone, unbound
+        # ProcessSpec can still run without a control-plane database.
+        self._policy_server_id = server.id if inspect(server).has_identity or server.tool_policies else ""
         self.runner = server.runner
         self.pin_mcp1 = bool(server.pin_mcp1)
         self.spec = _with_checkout_cwd(build_spec(server), server.id)
@@ -1107,11 +1111,17 @@ class ServerUnit:
         env = {
             **inherited,
             BRIDGE_SPEC_ENV_KEY: spec,
+            "MCPE_BRIDGE_SERVER_ID": self._policy_server_id,
+            "MCPE_BRIDGE_CONFIG_HASH": self.config_hash,
             "MCPE_BRIDGE_HOST": self.host,
             "MCPE_BRIDGE_PORT": str(self.port),
             "MCPE_DATA_DIR": str(settings.data_dir.resolve()),
             "PYTHONPATH": str(settings.backend_root),
         }
+        if self._policy_server_id:
+            # The gateway may have loaded a relative DB path from its own .env.
+            # A bridge starts under backend_root and must consult the same registry.
+            env["MCPE_DB_PATH"] = str(settings.resolved_db_path.resolve())
         if self._listener is not None:
             env["MCPE_BRIDGE_FD"] = str(self._listener.fileno())
         # Never inherited: only a unit with a cache hands the bridge one.
