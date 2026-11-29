@@ -282,6 +282,23 @@ def build(app: FastAPI) -> "_Gate":
         return await api("POST", f"/api/blueprints/{_seg(namespace)}/{_seg(name)}/preview",
                          json={"input": input, "target": target, "edit": edit})
 
+    @mcp.tool(annotations=_ADD)
+    async def preview_notebook_edit(
+        namespace: str, name: str, server_id: str, document: str, execution_target: str,
+        cell: str, replacement: str,
+    ) -> Any:
+        """Preview a cell replacement. Open review_url on this dashboard to decide it."""
+        route = f"/api/blueprints/{_seg(namespace)}/{_seg(name)}/servers/{_seg(server_id)}/changes"
+        return await api("POST", route + "/preview", json={
+            "document": document, "execution_target": execution_target,
+            "cell": cell, "replacement": replacement,
+        })
+
+    @mcp.tool(annotations=_READ)
+    async def notebook_edit_status(operation_id: str) -> Any:
+        """Read the current review and outcome of your notebook edit."""
+        return await api("GET", f"/api/blueprints/changes/{_seg(operation_id)}")
+
     @mcp.tool(annotations=_WRITE)
     async def commit_blueprint(namespace: str, name: str, preview_id: str) -> Any:
         """Commit a reviewed preview to its owned Server. A new Server starts disabled."""
