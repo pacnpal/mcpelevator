@@ -102,6 +102,7 @@ class Supervisor:
         # here and reconcile retries the teardown, on a backoff, until it succeeds.
         self._teardown_failed: dict[str, _Quarantine] = {}
         self._unit_lock = asyncio.Lock()
+        self._stopped_work: dict[str, asyncio.Event] = {}
         self._nudge = asyncio.Event()
         self._stopping = False
         # Fired after each reconcile pass so a dependent (the group hub) can
@@ -290,25 +291,36 @@ class Supervisor:
             return False
         return True
 
-    async def stop(self, server_id: str, while_stopped=None, authorized=None) -> None:
-        """Public stop (e.g. API-driven delete). Steady state is still reconciled.
+    @contextlib.asynccontextmanager
+    async def _lock_unit(self, server_id: str):
+        """Take the topology lock once this Server's stopped work has finished."""
+        while True:
+            async with self._unit_lock:
+                finished = self._stopped_work.get(server_id)
+                if finished is None:
+                    yield
+                    return
+            await finished.wait()
 
-        ``while_stopped`` (an optional zero-arg coroutine function, may raise) runs after
-        the stop and still inside the unit lock, so no reconcile pass can relaunch the
-        server while it works on the server's files (a cache clear). ``authorized`` (a
-        zero-arg callable, may raise) runs inside the lock BEFORE the stop, as in
-        :meth:`restart`: a caller's entry check precedes the lock wait, and a refusal
-        afterwards could no longer undo the interruption."""
-        # An operator/API stop overrides quiescence bookkeeping: the server must not
-        # come back as "idle" (wakeable) after a delete/disable/disconnect.
-        self._idle.discard(server_id)
-        self._last_activity.pop(server_id, None)
-        async with self._unit_lock:
+    async def stop(self, server_id: str, while_stopped=None, authorized=None) -> None:
+        """Stop the unit and reserve it for optional work on its files or credentials."""
+        async with self._lock_unit(server_id):
             if authorized is not None:
                 authorized()
+            self._idle.discard(server_id)
+            self._last_activity.pop(server_id, None)
             await self._stop(server_id)
-            if while_stopped is not None:
-                await while_stopped()
+            if while_stopped is None:
+                return
+            finished = asyncio.Event()
+            self._stopped_work[server_id] = finished
+
+        try:
+            await while_stopped()
+        finally:
+            del self._stopped_work[server_id]
+            finished.set()
+            self.nudge()
 
     async def restart(self, server_id: str, authorized=None, while_stopped=None) -> None:
         """Bounce one desired server: stop its unit now, then queue a fresh activation.
@@ -332,7 +344,7 @@ class Supervisor:
         A raise leaves the server stopped with no activation queued; the reconciler then
         converges it as usual.
         """
-        async with self._unit_lock:
+        async with self._lock_unit(server_id):
             if authorized is not None:
                 authorized()
             await self._stop(server_id)
@@ -350,7 +362,7 @@ class Supervisor:
             self.request_activation(server_id)
 
     async def retry(self, server_id: str, authorized=None) -> bool:
-        async with self._unit_lock:
+        async with self._lock_unit(server_id):
             # ``authorized`` (a zero-arg callable, may raise) runs INSIDE the unit
             # lock at BOTH decision points: before the stop (the API's entry check
             # precedes awaits, so an ownership reassignment can land in that gap)
@@ -528,6 +540,10 @@ class Supervisor:
             desired.items(), key=lambda item: item[0] not in self._activation_requests
         )
         for server_id, server in ordered:
+            # Keep this activation queued until the stopped callback releases the
+            # checkout or credential store. Other Servers still get their turn.
+            if server_id in self._stopped_work:
+                continue
             unit = self.units.get(server_id)
             requested_at = self._activation_requests.pop(server_id, None)
             if requested_at is not None:
