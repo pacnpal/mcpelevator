@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" data-lab="__PUBLISHER__">
+<meta charset="utf-8">
+<title>Notebook comparison</title>
+<style>
+  body { font: 1rem system-ui; color-scheme: light dark; margin: 1rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .75rem; }
+  label, meter { display: block; }
+  meter { width: min(100%, 28rem); height: 1.4rem; }
+  [hidden] { display: none; }
+</style>
+<h1>Notebook comparison</h1>
+<p id="finding" role="status">Loading comparison…</p>
+<section id="chart" hidden aria-label="Run durations">
+  <label for="run-a"></label><meter id="run-a" min="0"></meter>
+  <label for="run-b"></label><meter id="run-b" min="0"></meter>
+  <p id="citation"></p>
+  <button type="button" id="units"></button>
+</section>
+<script>
+  const send = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const finding = document.querySelector("#finding");
+  const chart = document.querySelector("#chart");
+  const toggle = document.querySelector("#units");
+  const meters = [document.querySelector("#run-a"), document.querySelector("#run-b")];
+
+  function render(result, units) {
+    const factor = units === result.units ? 1 : units === "ms" ? 1000 : .001;
+    const value = (number) => Number((number * factor).toPrecision(10));
+    finding.textContent = `${result.lab} ${result.notebook}: ${result.cells.join(" − ")} = ${value(result.delta)} ${units}`;
+    chart.hidden = false;
+    meters.forEach((meter, i) => {
+      meter.max = value(Math.max(...result.runs));
+      meter.value = value(result.runs[i]);
+      meter.labels[0].textContent = `${result.cells[i]}: ${meter.value} ${units}`;
+    });
+    document.querySelector("#citation").textContent = `Notebook revision ${result.revision}`;
+    const nextUnits = units === "ms" ? "s" : "ms";
+    toggle.textContent = `Show in ${nextUnits}`;
+    toggle.onclick = () => render(result, nextUnits);
+  }
+
+  window.addEventListener("message", ({ source, data }) => {
+    if (source !== parent || data?.jsonrpc !== "2.0") return;
+    if (data.id === "initialize" && data.result) {
+      send({ method: "ui/notifications/initialized", params: {} });
+    }
+    if (data.method === "ui/notifications/tool-result") {
+      const result = data.params.structuredContent;
+      if (result?.lab === document.documentElement.dataset.lab) {
+        render(result, result.units);
+      } else {
+        chart.hidden = true;
+        finding.textContent = "Comparison unavailable";
+      }
+    }
+    if (data.method === "ui/resource-teardown") send({ id: data.id, result: {} });
+  });
+
+  send({
+    id: "initialize",
+    method: "ui/initialize",
+    params: {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Notebook comparison", version: "1.0.0" },
+      appCapabilities: {},
+    },
+  });
+  new ResizeObserver(() => send({
+    method: "ui/notifications/size-changed",
+    params: { height: document.documentElement.scrollHeight },
+  })).observe(document.body);
+</script>
+</html>
