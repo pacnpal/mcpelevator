@@ -15,3 +15,11 @@ The read route rechecks the principal and Server visibility after export. Lookup
 Run the stream microbenchmark from `backend/` with `PYTHONPATH=.:tests .venv/bin/python ../scripts/bench-direct-outcomes.py`. Use the same script with the parent revision to measure the observer-off baseline. The fixture warms ten calls, then measures 100 two-chunk responses at the ASGI send boundary. It reports first-body and end-to-end p95 and peak traced Python allocations. Pass `--pressure` to send a 300-call burst and print observed drops. Socket latency, process RSS and upstream execution are outside this fixture.
 
 On the ticket fixture (Python 3.15, 100 measured responses), first-body p95 was 4.827 ms before and 4.834 ms after instrumentation. End-to-end p95 was 6.416 ms before and 6.664 ms after. Peak traced allocations were 450.8 and 463.2 KiB respectively. These are single-run measurements. A separate 300-call burst delivered all response bytes and reported 256 confirmed completions and 44 dropped observations.
+
+## REST, group and operator calls
+
+The Usage read groups each Server's hours by route and, in the detailed view, by tool. Route is one of five fixed values: direct MCP, REST, group MCP, operator verification or health check. The Server selection identifies the serving member. Only the route kind enters storage. Existing unqualified hourly metrics identify direct MCP traffic.
+
+The REST mirror shares the direct proxy's parser budget, relay and measured activation wait. A complete JSON tool envelope establishes its result. A refusal at the edge or at the mirror's argument and tool checks contributes zero attempts. Losing the connection before observing a reply leaves completion unknown.
+
+A group records the typed MCP exchange at the selected member session. Discovery, a rejected namespace and an invalid group session cannot produce a member tool outcome. Timing starts at member dispatch. Verification and tool-based health checks record their own SDK exchanges against the dispatch-time owner. Group, verification and health rows have no activation samples. Shell health checks remain visible in the activation log.

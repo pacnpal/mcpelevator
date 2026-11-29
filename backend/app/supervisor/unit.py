@@ -34,6 +34,7 @@ from app.config import (
 )
 from app.db.models import Server, utcnow
 from app import sealed
+from app.outcomes.calls import observe
 from app.runners import build_spec
 from app.runners import cache as server_cache
 from app.runners import repo as repo_checkout
@@ -108,6 +109,7 @@ class HealthCheck:
     arguments: dict = field(default_factory=dict)
     command: Optional[str] = None
     interval_s: Optional[int] = None
+    owner_id: str | None = None
 
     @classmethod
     def from_server(cls, server) -> Optional["HealthCheck"]:
@@ -121,6 +123,7 @@ class HealthCheck:
         arguments = getattr(server, "health_check_arguments", None) or {}
         return cls(
             tool=tool,
+            owner_id=server.owner_id,
             arguments=dict(arguments) if tool else {},
             # The service refuses both at once; should a row hold both, the tool wins.
             command=None if tool else command,
@@ -759,8 +762,11 @@ class ServerUnit:
         url = f"http://{self.host}:{self.port}/mcp"
         async with asyncio.timeout(timeout):
             async with Client(url, timeout=timeout) as client:
-                result = await client.call_tool(
-                    check.tool, dict(check.arguments), timeout=timeout, raise_on_error=False
+                result = await observe(
+                    self.id, check.owner_id, check.tool, "health",
+                    client.call_tool(
+                        check.tool, dict(check.arguments), timeout=timeout, raise_on_error=False
+                    ),
                 )
         text = self._redact(_tool_result_text(result))  # before any line or length cut
         output = text.splitlines()[-_HEALTH_OUTPUT_LINES:]

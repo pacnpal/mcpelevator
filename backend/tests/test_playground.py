@@ -81,7 +81,7 @@ def test_call_unknown_tool_404():
 def test_call_success_maps_result(monkeypatch):
     seen: dict = {}
 
-    async def fake_call(url, name, arguments, timeout):
+    async def fake_call(url, name, arguments, timeout, *, server):
         seen.update(url=url, name=name, arguments=arguments, timeout=timeout)
         return _fake_result(
             content=[{"type": "text", "text": "4"}], structured={"result": 4}
@@ -117,7 +117,7 @@ def test_call_success_maps_result(monkeypatch):
 def test_call_tool_error_is_200_with_is_error(monkeypatch):
     """MCP semantics: a tool's own failure is data (is_error), not an HTTP error."""
 
-    async def fake_call(url, name, arguments, timeout):
+    async def fake_call(url, name, arguments, timeout, *, server):
         return _fake_result(is_error=True, content=[{"type": "text", "text": "boom"}])
 
     monkeypatch.setattr(servers_api, "_call_bridge_tool", fake_call)
@@ -144,7 +144,7 @@ def test_call_counts_as_in_flight_for_idle_sweep(monkeypatch):
     awaited lifetime, so the idle sweep can't stop the bridge mid-call."""
     observed: dict = {}
 
-    async def fake_call(url, name, arguments, timeout):
+    async def fake_call(url, name, arguments, timeout, *, server):
         sup = observed["sup"]
         observed["during"] = sup._in_flight.get(observed["sid"], 0)
         return _fake_result(content=[{"type": "text", "text": "ok"}])
@@ -171,7 +171,7 @@ def test_call_counts_as_in_flight_for_idle_sweep(monkeypatch):
 
 
 def test_call_transport_failure_502(monkeypatch):
-    async def fake_call(url, name, arguments, timeout):
+    async def fake_call(url, name, arguments, timeout, *, server):
         raise RuntimeError("connection refused")
 
     monkeypatch.setattr(servers_api, "_call_bridge_tool", fake_call)

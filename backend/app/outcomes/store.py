@@ -17,6 +17,7 @@ from app.config import get_settings
 QUEUE_SIZE = 256
 TOOLS_PER_HOUR = 32
 RETENTION_DAYS = 7
+ROUTES = ("direct", "rest", "group", "verification", "health")
 FLUSH_SECONDS = 5
 TERMINAL_REPLIES = {"complete", "tool_error", "protocol_error", "deadline", "cancelled"}
 FAILURES = {"tool_error", "protocol_error", "transport_failure", "deadline"}
@@ -55,21 +56,21 @@ def _lose(hour, key, count=1):
     _losses[hour][key] += count
 
 
-def drop_call(server):
+def drop_call(server, route="direct"):
     with _lock:
-        _lose(_hour(), (server.id, server.owner_id or "", True))
+        _lose(_hour(), (server.id, server.owner_id or "", True, route))
 
 
-def record(key, category, elapsed_ms=None, activation_ms=None):
+def record(key, category, elapsed_ms=None, activation_ms=None, *, route="direct"):
     server, owner, tool = key
     hour = _hour()
     duration = _bin(elapsed_ms) if category in TERMINAL_REPLIES else None
     wait = _bin(activation_ms)
     with _lock:
         if len(_pending) >= QUEUE_SIZE:
-            _lose(hour, (server, owner or "", bool(tool)))
+            _lose(hour, (server, owner or "", bool(tool), route))
         else:
-            _pending.append((server, owner or "", hour, tool or "", category, duration, wait))
+            _pending.append((server, owner or "", hour, tool or "", category, duration, wait, route))
 
 
 def _connect():
@@ -84,13 +85,18 @@ _UPSERT = """INSERT INTO outcome VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO UPDATE SET n = n + excluded.n"""
 
 
+def _metric(route, metric):
+    # Unqualified metrics are direct MCP, including every pre-route database.
+    return metric if route == "direct" else f"{route}/{metric}"
+
+
 def _write(events, losses, sweep):
     with closing(_connect()) as db, db:
         db.execute(_SCHEMA)
         db.execute("CREATE INDEX IF NOT EXISTS outcome_hour ON outcome(hour)")
         increments = Counter()
         known = {}
-        for server, owner, hour, tool, category, duration, wait in events:
+        for server, owner, hour, tool, category, duration, wait, route in events:
             scope = server, owner, hour
             if tool:
                 if scope not in known:
@@ -103,15 +109,15 @@ def _write(events, losses, sweep):
                     tool = OTHER_TOOLS
                 tools.add(tool)
             key = (*scope, tool)
-            increments[(*key, category, 0)] += 1
+            increments[(*key, _metric(route, category), 0)] += 1
             if duration is not None:
-                increments[(*key, "duration_ms", duration)] += 1
+                increments[(*key, _metric(route, "duration_ms"), duration)] += 1
             if wait is not None:
-                increments[(*key, "activation_ms", wait)] += 1
+                increments[(*key, _metric(route, "activation_ms"), wait)] += 1
         for hour, counts in losses.items():
-            for (server, owner, was_call), n in counts.items():
+            for (server, owner, was_call, route), n in counts.items():
                 metric = "dropped_call" if was_call else "dropped_post"
-                increments[(server, owner, hour, "", metric, 0)] += n
+                increments[(server, owner, hour, "", _metric(route, metric), 0)] += n
         db.executemany(_UPSERT, ((*key, n) for key, n in increments.items()))
         if sweep:
             db.execute("DELETE FROM outcome WHERE hour <= ?", (_hour() - RETENTION_DAYS * 24,))
@@ -131,8 +137,8 @@ def flush():
             _write(events, losses, sweep=hour != _last_sweep)
         except (sqlite3.Error, OSError, UnicodeError):
             with _lock:
-                for server, owner, hour, tool, *_ in events:
-                    _lose(hour, (server, owner, bool(tool)))
+                for server, owner, hour, tool, *_, route in events:
+                    _lose(hour, (server, owner, bool(tool), route))
                 for hour, counts in losses.items():
                     for key, n in counts.items():
                         _lose(hour, key, n)
@@ -180,12 +186,12 @@ class Hour:
         else:
             self.counts[metric] += n
 
-    def row(self, hour, tool=None):
+    def row(self, hour, route, tool=None):
         counts = self.counts
         non_calls = {"refused", "cancellation_requested", "uninspected", "dropped_post"}
         return {
             "hour": datetime.fromtimestamp(hour * 3600, UTC).isoformat(),
-            "tool": tool or None, "counts": dict(counts),
+            "route": route, "tool": tool or None, "counts": dict(counts),
             "attempts": sum(n for k, n in counts.items() if k not in non_calls),
             "confirmed": sum(self.duration_ms.values()),
             "failures": sum(counts[k] for k in FAILURES),
@@ -205,9 +211,14 @@ def report(server, days):
     # Neither the producer nor proxy cleanup ever acquires this lock.
     with _writer:
         with _lock:
-            pending = [(h, kind, c[(server.id, owner, is_call)])
-                       for h, c in _losses.items() if h > cutoff
-                       for is_call, kind in ((True, "dropped_call"), (False, "dropped_post"))]
+            # Look up only this Server while holding the producer lock.
+            pending = [
+                (hour, route, kind, n)
+                for hour, counts in _losses.items() if hour > cutoff
+                for route in ROUTES
+                for call, kind in ((True, "dropped_call"), (False, "dropped_post"))
+                if (n := counts.get((server.id, owner, call, route)))
+            ]
         history_available = True
         try:
             with closing(_connect()) as db:
@@ -216,19 +227,20 @@ def report(server, days):
                        WHERE server=? AND owner=? AND hour>? ORDER BY hour DESC, tool""",
                     (server.id, owner, cutoff),
                 ):
-                    summary[hour].add(metric, bucket, n)
+                    route, _, metric = metric.rpartition("/")
+                    route = route or "direct"
+                    summary[hour, route].add(metric, bucket, n)
                     if metric not in ("dropped_call", "dropped_post"):
-                        detail[hour, tool].add(metric, bucket, n)
+                        detail[hour, route, tool].add(metric, bucket, n)
         except (sqlite3.Error, OSError):
             history_available = False
             detail.clear()
             summary.clear()
-        for hour, kind, n in pending:
-            if n:
-                summary[hour].counts[kind] += n
+        for hour, route, kind, n in pending:
+            summary[hour, route].counts[kind] += n
     return {
         "window_days": window_days, "history_available": history_available,
         "dropped": sum(h.counts["dropped_call"] + h.counts["dropped_post"] for h in summary.values()),
-        "hours": [row.row(hour, tool) for (hour, tool), row in detail.items()],
-        "summary": [summary[h].row(h) for h in sorted(summary, reverse=True)],
+        "hours": [row.row(*key) for key, row in detail.items()],
+        "summary": [summary[h].row(*h) for h in sorted(summary, reverse=True)],
     }
