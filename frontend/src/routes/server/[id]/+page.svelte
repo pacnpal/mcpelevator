@@ -24,6 +24,7 @@
 	import { HIDDEN_ENV } from '#lib/types.js';
 	import type { ServerDetail, ServerTool, ServerUsage, ToolOverride } from '#lib/types.js';
 	import { effectiveWindowDays, toolBadge } from '#lib/usage.js';
+	import ConnectionCheck from '#lib/components/ConnectionCheck.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
 	import { endpointReach } from '#lib/endpoint.js';
@@ -1491,6 +1492,10 @@
 				compact
 			/>
 		{/if}
+
+		{#key server.id}
+			<ConnectionCheck serverId={server.id} />
+		{/key}
 
 		<!-- Configuration -->
 		<div

@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from sqlmodel import Session
 from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
@@ -32,6 +33,7 @@ from app.auth.sign_in import BROWSER_HEADERS
 from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER
+from app.outcomes import direct
 from app.runners.builtin import GROUP_HEADER, ORIGINAL_HOST_HEADER
 
 logger = logging.getLogger(__name__)
@@ -89,25 +91,39 @@ _PROXY_METHODS = ["GET", "POST", "DELETE", "OPTIONS", "PUT", "PATCH"]
 
 @router.api_route("/s/{slug}/{path:path}", methods=_PROXY_METHODS)
 async def proxy(slug: str, path: str, request: Request) -> Response:
+    started = time.monotonic()
     with Session(get_engine()) as session:
         server = repo.get_server_by_slug(session, slug)
     if server is None:
         return Response("unknown server", status_code=404)
 
     # auth chokepoint (raises 401/403 if denied)
-    await enforce(request, server)
-    if server.runner == BUILTIN_RUNNER:
-        from app.control_mcp import authorize_edge  # circular-import guard
+    # Internal diagnostic scope metadata never comes from a client header.
+    direct_post = path == "mcp" and request.method == "POST" and not request.scope.get("mcpe.diagnostic")
+    try:
+        await enforce(request, server)
+        if server.runner == BUILTIN_RUNNER:
+            from app.control_mcp import authorize_edge  # circular-import guard
 
-        # Refuse a credential the control plane won't accept here, with a reason,
-        # rather than letting the bridge fail initialize with an opaque -32603.
-        authorize_edge(request)
+            # Refuse a credential the control plane won't accept here, with a reason,
+            # rather than letting the bridge fail initialize with an opaque -32603.
+            authorize_edge(request)
+    except HTTPException:
+        if direct_post:
+            direct.refused(server)
+        raise
+
+    # Internal scope metadata can only be supplied by the in-process diagnostic.
+    # It uses the same edge auth above, without entering wake or usage accounting.
+    if probe := request.scope.get("mcpe.diagnostic"):
+        return await probe.dispatch(request)
 
     sup = request.app.state.supervisor
     # Only authenticated traffic counts as activity — an unauthorized probe must not
     # keep a server awake (enforce() above raises before we get here).
     sup.mark_activity(server.id)
 
+    activation_ms = None
     endpoint = sup.endpoint(slug)
     if endpoint is None and (
         # Wake-on-request: the server was quiesced for inactivity. Hold the request
@@ -129,10 +145,14 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
             )
         )
     ):
+        wake_started = time.monotonic()
         endpoint = await _await_wake(
             sup, server.id, slug, timeout=float(get_settings().start_timeout_s)
         )
+        activation_ms = (time.monotonic() - wake_started) * 1000
     if endpoint is None:
+        if direct_post:
+            direct.refused(server, activation_ms)
         return Response(
             "server not running", status_code=503, headers={"retry-after": "5"}
         )
@@ -158,11 +178,14 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
     # outlast the idle window, and the sweep must not stop the bridge underneath
     # either. request_finished (in relay's finally, or the failure path here)
     # also restarts the idle clock, so the window is measured from stream close.
+    observation = None
     sup.request_started(server.id)
     try:
         query = request.url.query
         target = f"http://{host}:{port}/{path}" + (f"?{query}" if query else "")
         body = await request.body()
+        if direct_post:
+            observation = direct.begin(server, body, started, activation_ms)
         fwd_headers = {
             k: v for k, v in request.headers.items()
             # Both are ours to set: a client's copy would forge its address or pose
@@ -179,8 +202,10 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
             client.build_request(request.method, target, headers=fwd_headers, content=body),
             stream=True,
         )
-    except BaseException:
+    except BaseException as exc:
         sup.request_finished(server.id)
+        if observation:
+            observation.finish(direct.dispatch_failure(exc))
         raise
 
     # Usage accounting: the request reached a running bridge and came back with a
@@ -207,11 +232,15 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
     resp_headers["x-accel-buffering"] = "no"  # tell any outer proxy not to buffer SSE
 
     async def close() -> None:
-        await upstream.aclose()
-        sup.request_finished(server.id)
+        if observation is not None:
+            observation.finish()
+        try:
+            await upstream.aclose()
+        finally:
+            sup.request_finished(server.id)
 
     return _RelayResponse(
-        upstream.aiter_raw(),
+        observation.relay(upstream) if observation is not None else upstream.aiter_raw(),
         close,
         status_code=upstream.status_code,
         headers=resp_headers,
