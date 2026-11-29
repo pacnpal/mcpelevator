@@ -498,3 +498,39 @@ def test_changed_approved_build_requires_rebuild_before_login(
         server_url, json={"post_clone_script": doc["build"]}
     ).raise_for_status()
     assert client.post(built + "/login").status_code == 409
+
+
+def test_reenabled_server_waits_for_logout_before_restart(client, built, tmp_path, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+
+    server = built.removesuffix("/account-setup")
+    client.post(built + "/login").raise_for_status()
+    logout_open = tmp_path / "logout-open"
+    monkeypatch.setenv("FIXTURE_LOGOUT_MARKER", str(logout_open))
+    with ThreadPoolExecutor() as pool:
+        disconnect = pool.submit(client.post, built + "/disconnect")
+        try:
+            deadline = time.monotonic() + 5
+            while not logout_open.exists():
+                assert time.monotonic() < deadline, "logout did not start"
+                time.sleep(0.01)
+            client.post(server + "/enable").raise_for_status()
+            restart = pool.submit(client.post, server + "/restart")
+            with pytest.raises(TimeoutError):
+                restart.result(timeout=0.5)
+            logout_open.unlink()
+            assert disconnect.result().json()["state"] == "disconnected"
+            restart.result().raise_for_status()
+            assert client.post(built + "/verify").json()["state"] == "sign-in-required"
+        finally:
+            logout_open.unlink(missing_ok=True)
+            client.post(server + "/disable").raise_for_status()
+
+
+def test_verify_uses_sealed_serving_profile(client, built):
+    server = built.removesuffix("/account-setup")
+    client.post(built + "/login").raise_for_status()
+    client.patch(server, json={"secret_env": ["LISTS_PROFILE"]}).raise_for_status()
+    assert client.get(server).json()["env"]["LISTS_PROFILE"] == "<hidden>"
+    assert client.post(built + "/verify").json() == {"state": "verified"}

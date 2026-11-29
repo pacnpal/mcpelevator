@@ -171,9 +171,13 @@ async def build(session: Db, principal: Caller, server: Exclusive):
 
 
 async def prepared_desktop(server, provider):
-    if not profile_env(server, provider).items() <= (server.env or {}).items():
-        raise HTTPException(409, "Build the pinned checkout for this owner first.")
     desktop = Desktop.for_server(server)
+    configured = server.env or {}
+    if any(
+        key not in configured or desktop.env.get(key) != value
+        for key, value in profile_env(server, provider).items()
+    ):
+        raise HTTPException(409, "Build the pinned checkout for this owner first.")
     code, sha, _ = await desktop.run(["git", "rev-parse", "HEAD"])
     if code or sha.strip() != provider.repo_ref or not desktop.built(server, provider):
         raise HTTPException(409, "Rebuild the pinned checkout before account setup.")
@@ -277,16 +281,17 @@ async def disconnect(
     def authorize():
         recheck(session, server.id, principal, expected)
 
-    await supervisor.stop(server.id, authorized=authorize)
-    authorize()
-    if provider.storage == "memory":
-        return {"state": "disconnected"}
-    code, _, _ = await desktop.run(provider.logout)
-    if code:
-        raise HTTPException(
-            409,
-            "The Server is stopped. Check its credential store and retry disconnect.",
-        )
+    async def logout():
+        authorize()
+        if provider.storage != "memory":
+            code, _, _ = await desktop.run(provider.logout)
+            if code:
+                raise HTTPException(
+                    409,
+                    "The Server is stopped. Check its credential store and retry disconnect.",
+                )
+
+    await supervisor.stop(server.id, authorized=authorize, while_stopped=logout)
     return {"state": "disconnected"}
 
 

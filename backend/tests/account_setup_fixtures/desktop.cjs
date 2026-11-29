@@ -6,21 +6,23 @@ if (process.env.FIXTURE_ERROR) {
   console.error(process.env.FIXTURE_ERROR, 'PRIVATE-UPSTREAM-DATA');
   process.exit(1);
 }
+function waitForRelease(marker) {
+  if (!marker) return;
+  fs.writeFileSync(marker, '');
+  const deadline = Date.now() + 10000;
+  while (fs.existsSync(marker) && Date.now() < deadline)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+}
 switch (process.argv[2]) {
   case 'status':
     console.log(JSON.stringify({authenticated: fs.existsSync(store), validated: fs.existsSync(store)}));
     break;
   case 'login-browser':
-    if (process.env.FIXTURE_LOGIN_MARKER) {
-      const marker = process.env.FIXTURE_LOGIN_MARKER;
-      fs.writeFileSync(marker, '');
-      const deadline = Date.now() + 2000;
-      while (fs.existsSync(marker) && Date.now() < deadline)
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
+    waitForRelease(process.env.FIXTURE_LOGIN_MARKER);
     fs.writeFileSync(store, '["Fixture owner list"]');
     break;
   case 'logout':
+    waitForRelease(process.env.FIXTURE_LOGOUT_MARKER);
     fs.rmSync(store, {force: true});
     break;
   default:
