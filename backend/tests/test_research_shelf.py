@@ -29,11 +29,11 @@ EXAMPLE = SDK / "examples/research-shelf"
 @pytest.fixture(scope="module")
 def sdk_cli(tmp_path_factory):
     external = tmp_path_factory.mktemp("research-shelf-author")
-    env = {**os.environ, "UV_CACHE_DIR": str(external / "cache")}
     subprocess.run(
         ["uv", "build", "--offline", "--wheel", SDK, "-o", external],
-        cwd=external, env=env, check=True,
+        cwd=external, check=True,
     )
+    env = {**os.environ, "UV_CACHE_DIR": str(external / "cache")}
     venv = external / "env"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", venv], check=True)
     subprocess.run(
@@ -245,11 +245,15 @@ def test_stock_client_reaches_two_collections_directly_and_through_group(live_ga
     _, inland_owner = member(gateway, "Inland owner")
     coast = publish(gateway, "coast", coast_owner)
     inland = publish(gateway, "inland", inland_owner)
-    enable(gateway, coast["id"], coast_owner)
-    enable(gateway, inland["id"], inland_owner)
+    second_coast = publish(gateway, "coast", inland_owner)
+    assert coast["slug"] != second_coast["slug"]
+    members = ((coast, coast_owner), (inland, inland_owner), (second_coast, inland_owner))
+    for shelf, owner in members:
+        enable(gateway, shelf["id"], owner)
     direct = data_token(gateway, coast["id"], coast_owner)
     gateway.put(
-        "/api/groups/shelves", headers=ADMIN, json={"members": [coast["id"], inland["id"]]},
+        "/api/groups/shelves", headers=ADMIN,
+        json={"members": [shelf["id"] for shelf, _ in members]},
     ).raise_for_status()
     group = data_token(gateway, "group:shelves", ADMIN)
 
@@ -268,10 +272,22 @@ def test_stock_client_reaches_two_collections_directly_and_through_group(live_ga
             catalog = await client.list_resources()
             coast_uri = f"research://{coast['slug']}/coast/winds/passages/dawn"
             inland_uri = f"research://{inland['slug']}/inland/winds/passages/dawn"
+            second_coast_uri = f"research://{second_coast['slug']}/coast/winds/passages/dawn"
             assert {str(item.uri) for item in catalog.resources} == {
-                coast_uri, inland_uri, f"research://{coast['slug']}/coast/tides/passages/dawn",
+                coast_uri, inland_uri, second_coast_uri,
+                f"research://{coast['slug']}/coast/tides/passages/dawn",
+                f"research://{second_coast['slug']}/coast/tides/passages/dawn",
             }
-            assert (await client.read_resource(coast_uri)).contents[0].text == "Wind measurements at dawn."
-            assert (await client.read_resource(inland_uri)).contents[0].text == "Valley wind measurements at dawn."
+            for shelf, query, uri, passage in (
+                (coast, "Ada Chen", coast_uri, "Wind measurements at dawn."),
+                (inland, "Cora Shah", inland_uri, "Valley wind measurements at dawn."),
+                (second_coast, "Ada Chen", second_coast_uri, "Wind measurements at dawn."),
+            ):
+                result = await client.call_tool(f"{shelf['slug']}_find_papers", {"query": query})
+                citation, link = result.content
+                assert link.type == "resource_link"
+                assert (await client.read_resource(link.uri)).contents[0].text == passage
+                assert str(link.uri) == uri
+                assert citation.type == "text" and citation.text.splitlines()[-1] == uri
 
     asyncio.run(inspect())

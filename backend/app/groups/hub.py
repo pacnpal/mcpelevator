@@ -76,6 +76,7 @@ from app.bridge.tasks import TaskRelay, request_state_security
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.groups import registry
+from app.groups.publication_citations import PublicationCitations
 from app.outcomes.member import MemberTransport
 from app.registry import settings as runtime_settings
 
@@ -425,6 +426,7 @@ class GroupHub:
         )
         client.member = server_id
         proxy = create_proxy(client, name=slug)
+        proxy.add_middleware(PublicationCitations(slug))
         if aliases:
             proxy.add_transform(_MemberAliases(aliases))
         return proxy

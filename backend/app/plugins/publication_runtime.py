@@ -57,7 +57,10 @@ def serve(database, server_id, revision):
                     title=title,
                     description=citation,
                     mimeType="text/markdown",
-                    _meta={"mcpelevator.io/artifact": {"kind": artifact["kind"]}},
+                    _meta={
+                        "mcpelevator.io/artifact": {"kind": artifact["kind"]},
+                        "mcpelevator.io/publication-citation": True,
+                    },
                 )
             )
         return ToolResult(
