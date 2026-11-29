@@ -1,5 +1,6 @@
 """Qualify notebook comparisons with SDK clients of the bridge's MCP endpoint."""
 
+import asyncio
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,6 +9,7 @@ from unittest.mock import patch
 from app.bridge import host
 from fastmcp import Client
 from mcp.types import ElicitResult, InputRequiredResult
+from notebook_stdio_fixture import publisher
 
 
 @asynccontextmanager
@@ -72,6 +74,9 @@ async def test_unanswered_comparisons_leave_the_notebook_without_a_finding():
             async with Client(north, elicitation_handler=refuse) as client:
                 reply = await client.call_tool("compare", {})
                 assert reply.content[0].text == action
+        async with Client(north) as client:
+            finding = await client.call_tool("compare", {"units": "ms"})
+            assert finding.structured_content["sequence"] == 1
 
 
 async def test_plain_client_can_supply_the_missing_units_without_a_handler():
@@ -94,6 +99,27 @@ async def test_reconnect_reads_the_original_job_and_a_retry_starts_only_one():
             assert status.content[0].text == "North cells A–B: 250 ms"
             other = await reconnected.call_tool("compare", {**args, "request_id": "another"})
             assert other.structured_content["sequence"] == 2
+
+
+async def test_overlapping_retries_receive_the_same_comparison_receipt():
+    notebook = publisher("North")
+    both_asked = asyncio.Barrier(2)
+
+    async def choose_units(*_):
+        await both_asked.wait()
+        return {"units": "ms"}
+
+    async with (
+        Client(notebook, mode="legacy", elicitation_handler=choose_units) as first,
+        Client(notebook, mode="legacy", elicitation_handler=choose_units) as retry,
+        asyncio.timeout(10),
+    ):
+        args = {"request_id": "overlap"}
+        original, replay = await asyncio.gather(
+            first.call_tool("compare", args), retry.call_tool("compare", args)
+        )
+        assert original.structured_content == replay.structured_content
+        assert original.structured_content["sequence"] == 1
 
 
 async def test_restarted_notebook_reports_the_ephemeral_job_lost():

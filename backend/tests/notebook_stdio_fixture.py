@@ -54,6 +54,8 @@ def publisher(lab: str, *, tasks: bool = False):
                     return ToolResult(content="Choose units: ms or s")
             if reply.action != "accept":
                 return ToolResult(content=reply.action)
+            if request_id in receipts:  # A retry may have finished while this call awaited input.
+                return receipts[request_id]
             units = reply.content["units"]
         cell_a_ms, cell_b_seconds = 450, 0.2
         delta_ms = cell_a_ms - round(cell_b_seconds * 1000)
