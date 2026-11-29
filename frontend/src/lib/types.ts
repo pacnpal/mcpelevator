@@ -11,6 +11,7 @@ export type Runner =
 	| 'remote'
 	| 'openapi'
 	| 'graphql'
+	| 'publication'
 	| 'mcpelevator';
 
 export type ServerState =

@@ -2085,6 +2085,17 @@ def _require_launchable_spec(server: Server) -> None:
         )
 
 
+def published_server(session, *, server_id, title, owner_id, blueprint, revision):
+    """Build the desired row under the caller's serialized publication transaction."""
+    server = Server(
+        id=server_id, slug=_unique_slug(session, title), name=title,
+        runner="publication", command=revision, source=blueprint, args=[], env={},
+        owner_id=owner_id, auth_provider="bearer", enabled=False,
+    )
+    server.config_hash = compute_hash(server)
+    return server
+
+
 @_serialized_write
 def create_server(
     session: Session,
@@ -2406,6 +2417,12 @@ def update_server(
     # below would run on a stale snapshot that no longer describes the final row.
     # Re-read from the DB now that we hold the write lock.
     session.refresh(server)
+    if server.runner == "publication":
+        for field in ("runner", "command", "args", "env", "cwd", "setup_script", "repo_url"):
+            if field in changes and changes[field] != getattr(server, field):
+                raise ValueError("A published Server's launch definition changes through blueprint preview")
+    elif changes.get("runner") == "publication":
+        raise ValueError("Create a published Server through blueprint preview")
     if server.runner == BUILTIN_RUNNER:
         _require_builtin_editable(server, changes)
     elif changes.get("runner") == BUILTIN_RUNNER:
@@ -2426,7 +2443,7 @@ def update_server(
     for key, value in changes.items():
         if key in _MUTABLE_FIELDS:
             setattr(server, key, value)
-    if server.runner not in RUNNERS and server.runner != BUILTIN_RUNNER:
+    if server.runner not in (*RUNNERS, BUILTIN_RUNNER, "publication"):
         raise ValueError(f"unknown runner {server.runner!r}")
     # A local-exec runner (npx/uvx/command) pointed at the docker CLI IS the docker runner (see
     # create) — reclassify so it can't launch containers ungated/unhardened via passthrough.
@@ -2609,6 +2626,8 @@ def clone_server(
         raise KeyError(server_id)
     if src.runner == BUILTIN_RUNNER:
         raise ValueError("the built-in mcpelevator server can't be cloned")
+    if src.runner == "publication":
+        raise ValueError("Create another published Server by previewing and committing its blueprint.")
     new_name = (name or "").strip() or f"{src.name} copy"
     return create_server(
         session,

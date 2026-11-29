@@ -1,4 +1,4 @@
-"""Caller-facing, read-only authoring operations."""
+"""Discover approved blueprints and preview their authored definitions."""
 
 import secrets
 from typing import Annotated
@@ -6,42 +6,34 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
-from app.plugins.blueprints import WireModel, collisions, dependencies, packages
+from app.plugins import publication
+from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 from sqlmodel import Session
 
 router = APIRouter(prefix="/blueprints")
+router.include_router(publication.router)
 Database = Annotated[Session, Depends(get_session)]
 
 
-def catalog(session):
-    approved = {p.id: p for p in packages() if p.review(session)["enabled"]}
-    ambiguous = collisions(approved.values())
-    approved = {
-        k: p for k, p in approved.items() if ambiguous.isdisjoint(p.blueprint_ids)
-    }
-    entries = {}
-    for item in approved.values():
-        try:
-            dependencies(item, approved)
-        except HTTPException:
-            continue
-        for blueprint in item.package.contributes:
-            entries[f"{item.package.id}/{blueprint.id}"] = (item, blueprint)
-    return entries
-
-
 @router.get("")
-def blueprints(session: Database):
+def blueprints(session: Database, publishable: bool = False):
     return [
         {"id": key, "inputSchema": b.inputSchema}
-        for key, (_, b) in catalog(session).items()
+        for key, (package, b) in catalog(session).items()
+        if not publishable or "server.publish" in package.package.requests
     ]
 
 
+class EditTarget(WireModel):
+    server_id: str
+    revision: str
+
+
 class PreviewRequest(WireModel):
+    edit: EditTarget | None = None
     input: dict
     target: str | None = None
 
@@ -77,16 +69,31 @@ async def preview(
     principal: Annotated[Principal, Depends(current_principal)],
 ):
     key = f"{namespace}/{name}"
-    selected = catalog(session).get(key)
+    approved = approved_packages(session)
+    selected = catalog(session, approved).get(key)
     if selected is None:
         raise HTTPException(404, "Blueprint unavailable")
     installed, blueprint = selected
     blueprint.inputSchema.check(body.input)
+    edit = None
+    if body.edit is not None:
+        server = publication.editable_server(
+            session, principal, key, body.edit.server_id, body.edit.revision
+        )
+        edit = {**body.edit.model_dump(), "generation": server.owner_generation}
+    target = None
     handles = {}
     if body.target is not None:
         if "server.name" not in installed.package.requests:
             raise HTTPException(403, "Service grant required")
-        policy.require_visible_server(principal, repo.get_server(session, body.target))
+        source = policy.require_visible_server(
+            principal, repo.get_server(session, body.target)
+        )
+        target = {
+            "id": source.id,
+            "generation": source.owner_generation,
+            "name": source.name,
+        }
         handles["server.name"] = secrets.token_urlsafe(32)
 
     def read_handle(handle):
@@ -103,7 +110,7 @@ async def preview(
             ).name
 
     try:
-        return await dispatch(
+        plan = await dispatch(
             installed.package.worker,
             key,
             body.input,
@@ -113,3 +120,21 @@ async def preview(
         )
     except (ValueError, OSError, KeyError, RecursionError):
         raise HTTPException(502, "Authoring worker failed") from None
+    if plan.publication is None:
+        return plan.model_dump(exclude_none=True)
+    if "server.publish" not in installed.package.requests:
+        raise HTTPException(403, "Publication grant required")
+    pins = package_pins(installed, approved)
+    return publication.save_preview(
+        session,
+        principal,
+        key,
+        pins,
+        plan,
+        edit,
+        target,
+        {
+            "input": body.input,
+            "inputSchema": blueprint.inputSchema.model_dump(),
+        },
+    )

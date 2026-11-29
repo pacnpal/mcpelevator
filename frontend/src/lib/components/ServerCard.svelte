@@ -207,7 +207,7 @@
 									{onerror}
 								/>
 							{/if}
-							{#if server.runner !== 'mcpelevator'}
+							{#if server.runner !== 'mcpelevator' && server.runner !== 'publication'}
 								<button
 									type="button"
 									role="menuitem"
@@ -235,6 +235,8 @@
 									{/if}
 									Clone
 								</button>
+							{/if}
+							{#if server.runner !== 'mcpelevator'}
 								<button
 									type="button"
 									role="menuitem"

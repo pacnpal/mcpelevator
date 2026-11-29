@@ -3,6 +3,8 @@
 	import { page } from '$app/state';
 	import { errorMessage, getAuthStatus, getServer, listUsers, updateServer } from '#lib/api.js';
 	import type { ServerCreate, ServerDetail, ServerUpdate, UserInfo } from '#lib/types.js';
+	import BlueprintWizard from '#lib/components/BlueprintWizard.svelte';
+	import { definition } from '#lib/publication.js';
 	import ServerForm from '#lib/components/ServerForm.svelte';
 
 	type LoadState = 'loading' | 'ready' | 'error';
@@ -172,6 +174,16 @@
 				Saving changes restarts the server.
 			</p>
 		</div>
+
+		{#if server.runner === 'publication'}
+			{#await definition(server.source, sid)}
+				<p>Loading authored content…</p>
+			{:then saved}
+				<BlueprintWizard blueprint={saved} initial={saved.input} edit={{ server_id: sid, revision: saved.revision }} />
+			{:catch err}
+				<p role="alert">{errorMessage(err)}</p>
+			{/await}
+		{/if}
 
 		<ServerForm
 			mode="edit"
