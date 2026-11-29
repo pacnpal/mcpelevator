@@ -112,15 +112,21 @@ From `backend/`, run `PYTHONPATH=.:tests .venv/bin/python ../scripts/bench-direc
 
 ### Paired observer measurements
 
-From `backend/`, run each mode in a fresh process. Add `--pressure` to repeat the 300-call held-export burst. For the separate managed activation check, use the same interpreter to run `../scripts/qualify-connection-diagnosis.py --activation-observer off` and then `on`.
+From `backend/`, use the existing backend environment. Each invocation starts a fresh process and prints a JSON record. Keep the records by pair and mode. The three steady pairs run off/on, on/off and off/on. The held-export and cold-readiness pairs each run off/on.
 
 ```sh
 for mode in off on on off off on; do
   PYTHONPATH=.:tests .venv/bin/python ../scripts/bench-direct-outcomes.py --observer "$mode"
 done
+for mode in off on; do
+  PYTHONPATH=.:tests .venv/bin/python ../scripts/bench-direct-outcomes.py --observer "$mode" --pressure
+done
+for mode in off on; do
+  .venv/bin/python ../scripts/qualify-connection-diagnosis.py --activation-observer "$mode"
+done
 ```
 
-Each process warms ten list/call pairs, flushes, then measures 100 empty `tools/list` replies and 100 two-chunk successful tool calls. The off fixture bypasses creation of a direct observation. Both modes retain ordinary proxy and Usage accounting. Discovery and end-to-end clocks enclose the ASGI request. First body is the first nonempty ASGI send. Only the call loop runs with Python allocation tracing. The peak includes the test client and gateway in one process. Process RSS, socket transit and independent upstream execution time are unmeasured.
+Each observer process warms ten list/call pairs and flushes before measuring. Every process measures 100 empty `tools/list` replies. Each steady process then measures 100 two-chunk tool calls, and each held-export process measures 300. The off fixture bypasses creation of a direct observation. Both modes retain ordinary proxy and Usage accounting. Discovery and end-to-end clocks enclose the ASGI request. First body is the first nonempty ASGI send. Only the call loop runs with Python allocation tracing. The peak includes the test client and gateway in one process. Process RSS, socket transit and independent upstream execution time are unmeasured.
 
 | Pair, off → on | Discovery p95 ms | First body p95 ms | End-to-end p95 ms | Peak traced KiB | On-mode dropped / served |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -133,6 +139,21 @@ Measured on macOS arm64 with Python 3.15.2 on the #335 fixture over base `eac963
 
 The managed command fixture measures elapsed time from the enable request to the first public Server read reporting `running`, polled every 100 ms. Each of the three Servers starts disabled with a fresh bridge. The subsequent SDK discovery and verified `pong` are outside that interval. Off-mode measured 1,528.8, 1,497.6 and 1,711.1 ms (median 1,528.8). On-mode measured 908.8, 1,371.2 and 1,121.3 ms (median 1,121.3). All six calls returned `pong`. This measures operator-observed cold readiness, including reconciliation and polling. A request held during wake can see a different wait.
 
-**Proposed fixture budget.** On this fixture, require all expected bytes in every run, zero steady observation loss, and complete accounting under pressure (up to 44 drops per 300 calls with export held). Across the three steady pairs, the largest added p95 was 1.54 ms and the largest added traced peak was 24.8 KiB. Allow at most +2 ms for each steady p95 and +32 KiB traced peak per pair. Allow +96 KiB traced peak under held-export pressure (observed +76.3 KiB). For cold readiness allow +500 ms in the three-activation median, rounded up from the 462.4 ms within-mode spread. These thresholds apply to repeated paired measurements on comparable hardware. The proposed fixture budgets landed with #414. A production regression target remains unapproved.
+### Fixed-fixture regression budget
+
+This budget takes effect when the maintainer merges **Adopt the #335 fixed-fixture regression budget**. It adopts the thresholds proposed in #414 for the fixture and measurement boundaries above. [#414 qualification](https://github.com/pacnpal/mcpelevator/pull/414)
+
+| Check | Limit | Recorded comparison |
+| --- | --- | --- |
+| Steady latency | At most +2 ms for each discovery, first-body and end-to-end p95 in every steady pair | Largest increases were +1.442 ms discovery, +1.291 ms first body and +1.537 ms end to end |
+| Steady traced peak | At most +32 KiB in every steady pair | Largest increase was +24.8 KiB |
+| Held-export traced peak | At most +96 KiB | Increase was +76.3 KiB |
+| Cold readiness | At most +500 ms in the median of three activations per mode | Median was 1,528.8 ms off and 1,121.3 ms on, a change of −407.5 ms. The largest within-mode spread was 462.4 ms |
+| Response delivery | Every run returns all expected fixture replies in both modes | All expected replies arrived, including all six cold-activation `pong` replies |
+| Observation accounting | Zero drops across all steady on-mode calls. Under held export, account for all 300 on-mode calls as confirmed or dropped, with at most 44 drops | 300/300 confirmed across the three steady on-mode runs. Under held export, 256 confirmed plus 44 dropped accounted for all 300 responses |
+
+Subtract off from on within the same pair for each reported p95 and `traced_peak_KiB`. For cold readiness, subtract the off median from the on median using the three values in each `activation_ms` array. Confirm the on-mode `reported_attempts` matches `coverage.served` and equals `coverage.confirmed` plus `coverage.dropped`. Use fixture reply assertions for delivery in both modes.
+
+Run the pairs on the same host and Python version under comparable load. For a materially different CPU, OS, Python runtime or runner environment, repeat these fixed samples there and revisit the latency, traced peak and readiness limits against the new paired baseline and observed spread. Preserve the fixture’s response and accounting checks. Production performance objectives and rollout are separate from this budget.
 
 Personal account behavior has separate evidence gates. The anonymous loopback peer exercises transport recovery. Desktop and standard-image headless sign-in belong to #373. Two-owner direct/group reads, logout and transfer belong to #374.
