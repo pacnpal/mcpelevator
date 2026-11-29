@@ -1,6 +1,6 @@
 # Catalog — browsing upstream MCP directories
 
-The catalog lets operators **discover** MCP servers from public directories and
+The catalog lets operators **discover** MCP servers from public and private directories and
 **install** them through the normal review-and-create flow. It is a small plugin
 architecture: each upstream directory is a self-contained `Source`, and the rest of the
 app (API + SPA) is source-agnostic.
@@ -9,8 +9,8 @@ A catalog request resolves an upstream document into a deterministic, reviewable
 **draft** (`runner`/`command`/`args`/`env`); the operator reviews it and posts it to
 `POST /api/servers` like any other server, tagged with `source="catalog:<id>"`.
 
-Directory data is cached, never treated as desired state. `mirror.py` keeps a local copy
-of each directory in `<data_dir>/catalog-mirror.db`, synced in the background on each
+Built-in directory data is cached. `mirror.py` keeps a local copy
+of each built-in directory in `<data_dir>/catalog-mirror.db`, synced in the background on its
 source's `mirror_interval()`, because the MCP Registry promises no uptime and asks
 consumers to sync about hourly. Once a source has finished one full sync, its list and
 detail views read the copy; otherwise they go live, and `base.cached` serves the last good
@@ -24,6 +24,7 @@ answer when a live fetch fails.
 | `mapping.py` | **Pure** launch-spec core for *package-based* registries: `package_draft()` turns a `server.json` package (npm/pypi/…) into a draft. No I/O, no clocks — same input → same output. |
 | `official.py` | `OfficialSource` — the MCP Registry (`registry.modelcontextprotocol.io`). Auto-install. |
 | `glama.py` | `GlamaSource` — the Glama directory. Discovery-only (no launch spec ⇒ manual scaffold). Disabled until `MCPE_GLAMA_API_KEY` is set. |
+| `contributed.py` | Discovers approved `catalog.source@1` manifests and fetches normalized pages and drafts from the pinned directory. |
 | `mirror.py` | The local copy of every directory: background sync (`run_forever`), and the reads (`list_page`, `get`) sources try before going live. |
 | `repository.py` | Not a directory: resolves a pasted GitHub repository URL into a source-repository draft (`repo_url`, detected `post_clone_script` and start command) for `GET /api/catalog/repository`. Pure mapping + raw-file fetches built from validated parts. |
 | `registry.py` | **SSOT**: the list of available sources. The only place that enumerates them. |
@@ -231,3 +232,54 @@ renders a tab for it, and install routes through the same review form.
   (see `test_catalog_api.py`).
 
 Run: `cd backend && uv run --extra dev pytest tests/test_catalog_mapping.py tests/test_catalog_api.py -q`
+
+## Contribute a private directory
+
+Mount a manifest at `<MCPE_DATA_DIR>/plugins/org.example/handbook.json`.
+
+```json
+{
+  "manifestVersion": 1,
+  "hostApi": "^1.0.0",
+  "id": "org.example",
+  "name": "handbook",
+  "version": "1.0.0",
+  "requests": ["catalog.read"],
+  "contributes": [{
+    "id": "internal",
+    "point": "catalog.source@1",
+    "label": "Private Directory",
+    "endpoint": "https://directory.example.com/catalog"
+  }]
+}
+```
+
+In **Settings → Runtime → Plugins**, review and approve the manifest digest and
+`catalog.read` grant. The qualified source ID is `org.example/internal`. The catalog
+shows approved contributions after the built-in sources. Disabling a package or
+changing its manifest removes the source until an admin approves it again.
+
+Mount the upstream bearer token as a regular file at
+`<MCPE_DATA_DIR>/plugin-bindings/org.example/handbook/internal/<manifest-sha256>.token`
+with permission `0600` or `0400`. Use the digest from Plugins. Rotate the token by
+replacing the file for that digest. A manifest change requires a new binding. Keep
+the token out of the manifest, directory results, and install drafts.
+
+The gateway issues a GET to the approved endpoint with the bound bearer token.
+Use HTTPS or literal HTTP loopback. The gateway follows no redirects and makes
+no background requests for contributed sources. The fetch has a 15-second wall
+deadline and a 1 MiB response limit. A failed request affects the selected source.
+
+The endpoint returns the existing catalog API response shapes, documented in the
+gateway's OpenAPI schema. For `CatalogList` and `CatalogDetail`, set `source` to the
+qualified source ID. Set it on each browse row as well.
+
+| `action` | Query parameters | JSON response |
+| --- | --- | --- |
+| `list` | Optional `search` and opaque `cursor`, required `limit` (1–100) | `CatalogList`. Return at most `limit` rows with unique IDs and an optional `next_cursor`. |
+| `versions` | `id` from the list | `CatalogVersions`. Return unique version strings latest first, or an empty list. |
+| `detail` | `id` from the list and `version` (explicit or `latest`) | `CatalogDetail`. For a concrete version, return that exact version with its reviewable launch draft. |
+
+Return HTTP 404 when an entry or requested version is absent. Use **Catalog → Install**
+to review the returned runner, command and arguments. Creating the Server uses the
+ordinary Server controls and checks the caller's effective runner permissions.

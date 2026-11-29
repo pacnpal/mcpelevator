@@ -6,6 +6,7 @@ from app.account_setup.providers import providers as setup_providers
 from app.api.util import copy_base_url
 from app.auth import policy
 from app.auth.principal import Principal, admin_now, current_principal, require_admin
+from app.catalog.contributed import CatalogPackage, packages as catalog_packages
 from app.db import get_session, repo
 from app.groups import registry
 from app.plugins.blueprints import Installed, packages, validate_activation
@@ -19,9 +20,13 @@ from sqlmodel import Session
 router = APIRouter(prefix="/settings/plugins")
 
 
+def _installed_plugins():
+    return [*discover(), *packages(), *catalog_packages(), *setup_providers()]
+
+
 @router.get("", dependencies=[Depends(require_admin)])
 def inventory(session: Annotated[Session, Depends(get_session)]):
-    return [bundle.review(session) for bundle in [*discover(), *packages(), *setup_providers()]]
+    return [bundle.review(session) for bundle in _installed_plugins()]
 
 
 class Approval(BaseModel):
@@ -39,22 +44,29 @@ def approve(
     principal: Annotated[Principal, Depends(require_admin)],
 ):
     with service.config_write_lock():
-        installed = packages()
-        for bundle in [*discover(), *installed, *setup_providers()]:
-            if bundle.pin_key != pin_key(namespace, name):
-                continue
-            expected = bundle.pin
-            if pin.digest != expected["digest"] or sorted(pin.grants) != sorted(
-                expected["grants"]
-            ):
-                raise HTTPException(
-                    409, "Package or grants changed. Review the current inventory."
-                )
-            if isinstance(bundle, Installed):
-                validate_activation(bundle, installed, session)
-            write_pin(session, principal, bundle.pin_key, expected)
-            return
-        raise HTTPException(404, "Package not found")
+        installed = _installed_plugins()
+        key = pin_key(namespace, name)
+        matches = [bundle for bundle in installed if bundle.pin_key == key]
+        if not matches:
+            raise HTTPException(404, "Package not found")
+        if len(matches) > 1:
+            raise HTTPException(409, f"Duplicate plugin ID: {namespace}/{name}")
+
+        bundle = matches[0]
+        expected = bundle.pin
+        if pin.digest != expected["digest"] or sorted(pin.grants) != sorted(
+            expected["grants"]
+        ):
+            raise HTTPException(
+                409, "Package or grants changed. Review the current inventory."
+            )
+        if isinstance(bundle, Installed):
+            blueprints = [p for p in installed if isinstance(p, Installed)]
+            validate_activation(bundle, blueprints, session)
+        if isinstance(bundle, CatalogPackage):
+            catalogs = [p for p in installed if isinstance(p, CatalogPackage)]
+            bundle.validate_activation(catalogs, session)
+        write_pin(session, principal, key, expected)
 
 
 @router.delete("/{namespace}/{name}/approval", status_code=204)
