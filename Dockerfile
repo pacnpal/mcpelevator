@@ -98,6 +98,13 @@ RUN echo "docker-ce-cli refresh for mcpelevator ${APP_VERSION}" \
     && apt-get install -y --no-install-recommends docker-ce-cli \
     && rm -rf /var/lib/apt/lists/*
 
+# Giftful's approved provider launches headed Chromium with a Playwright pipe.
+# The dashboard captures its authenticated Unix-only X display on demand.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        chromium fonts-liberation xvfb xauth imagemagick xdotool dbus gnome-keyring \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/sign-in-browser-policy.json /etc/chromium/policies/managed/mcpe-sign-in.json
+
 ENV PATH="/app/backend/.venv/bin:${PATH}" \
     MCPE_VERSION=${APP_VERSION} \
     MCPE_HOST=0.0.0.0 \

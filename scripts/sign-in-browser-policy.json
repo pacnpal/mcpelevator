@@ -1,0 +1,7 @@
+{
+  "AllowFileSelectionDialogs": false,
+  "DownloadRestrictions": 3,
+  "DefaultClipboardSetting": 2,
+  "ScreenCaptureAllowed": false,
+  "URLBlocklist": ["file://*"]
+}
