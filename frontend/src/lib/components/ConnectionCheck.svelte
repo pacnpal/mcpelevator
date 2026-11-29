@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { errorMessage } from '#lib/api.js';
 	import { checkConnection, type ConnectionReport } from '#lib/diagnostics.js';
+	import WakeAndRecheck from './WakeAndRecheck.svelte';
 
 	let { serverId }: { serverId: string } = $props();
 	let report = $state<ConnectionReport | null>(null);
@@ -49,5 +50,8 @@
 				</li>
 			{/each}
 		</ol>
+		{#if report.can_wake}
+			<WakeAndRecheck {serverId} bind:busy onreport={(result) => (report = result)} />
+		{/if}
 	{/if}
 </section>

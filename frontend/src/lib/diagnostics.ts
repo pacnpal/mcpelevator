@@ -10,6 +10,7 @@ interface Stage {
 }
 
 export interface ConnectionReport {
+	can_wake?: boolean;
 	route: string;
 	probe_location: string;
 	checked_at: string;
