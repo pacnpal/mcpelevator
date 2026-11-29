@@ -103,6 +103,11 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
         # rather than letting the bridge fail initialize with an opaque -32603.
         authorize_edge(request)
 
+    # Internal scope metadata can only be supplied by the in-process diagnostic.
+    # It uses the same edge auth above, without entering wake or usage accounting.
+    if probe := request.scope.get("mcpe.diagnostic"):
+        return await probe.dispatch(request)
+
     sup = request.app.state.supervisor
     # Only authenticated traffic counts as activity — an unauthorized probe must not
     # keep a server awake (enforce() above raises before we get here).
