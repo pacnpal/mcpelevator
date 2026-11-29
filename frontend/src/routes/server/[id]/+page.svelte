@@ -31,6 +31,7 @@
 	import RestartButton from '#lib/components/RestartButton.svelte';
 	import RunnerBadge from '#lib/components/RunnerBadge.svelte';
 	import ServerActionButton from '#lib/components/ServerActionButton.svelte';
+	import ServerLibrary from '#lib/components/ServerLibrary.svelte';
 	import StatePill from '#lib/components/StatePill.svelte';
 	import ToolLabelModal from '#lib/components/ToolLabelModal.svelte';
 	import ToolRunner from '#lib/components/ToolRunner.svelte';
@@ -1576,6 +1577,10 @@
 				</span>
 			</div>
 		</div>
+
+		{#key server.id}
+			<ServerLibrary serverId={server.id} running={server.state === 'running'} url={page.url} />
+		{/key}
 
 		<!-- Runtime tool data can belong to the previous process while startup is active. -->
 		{#if !activeStartup}
