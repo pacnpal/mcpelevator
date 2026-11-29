@@ -1,13 +1,9 @@
 """On-demand MCP discovery and bounded previews for the dashboard Library."""
 
 import asyncio
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
     METHOD_NOT_FOUND,
@@ -18,7 +14,9 @@ from mcp.types import (
 from pydantic import AnyUrl, BaseModel, Field, field_validator, model_validator
 from sqlmodel import Session
 
-from app.api.server_access import bridge_caller_headers, visible_now, visible_server
+from app.api.library_access import library_client
+from app.api.server_access import visible_server
+from app.api.skills import router as skills_router
 from app.api.tool_artifacts import (
     MAX_HANDLE_LENGTH,
     MAX_RESOURCE_URI_LENGTH,
@@ -28,67 +26,14 @@ from app.auth.principal import Principal, current_principal
 from app.db import get_session
 
 router = APIRouter(prefix="/servers/{server_id}/library")
+router.include_router(skills_router)
 
 _Session = Annotated[Session, Depends(get_session)]
 _Principal = Annotated[Principal, Depends(current_principal)]
 
-_LIBRARY_TIMEOUT = 15
 _PREVIEW_CHARACTERS = 50_000
 _PREVIEW_BINARY_BYTES = 512 * 1024
 _PREVIEW_BLOCKS = 20
-
-
-@asynccontextmanager
-async def _library_client(
-    server_id: str,
-    request: Request,
-    session: Session,
-    principal: Principal,
-    *,
-    config_hash: str | None = None,
-) -> AsyncIterator[Client]:
-    server = visible_server(principal, session, server_id)
-    headers = bridge_caller_headers(server, request)
-    session.close()
-    supervisor = request.app.state.supervisor
-    unit = supervisor.unit(server_id)
-    if unit is None or unit.state != "running" or unit.port is None:
-        raise HTTPException(status_code=409, detail="server is not running")
-    if config_hash is not None and unit.config_hash != config_hash:
-        raise HTTPException(status_code=404, detail="resource unavailable")
-    process = unit.proc
-
-    def require_current_target() -> None:
-        if not visible_now(server_id, principal):
-            raise HTTPException(status_code=404, detail="server not found")
-        if supervisor.unit(server_id) is not unit or unit.proc is not process:
-            raise HTTPException(status_code=409, detail="server restarted, try again")
-
-    supervisor.request_started(server_id)
-    try:
-        async with asyncio.timeout(_LIBRARY_TIMEOUT):
-            transport = StreamableHttpTransport(f"http://{unit.host}:{unit.port}/mcp", headers=headers)
-            async with Client(transport, timeout=_LIBRARY_TIMEOUT) as client:
-                require_current_target()
-                yield client
-    except Exception as exc:
-        require_current_target()
-        if isinstance(exc, HTTPException):
-            raise
-        if isinstance(exc, TimeoutError):
-            raise HTTPException(status_code=504, detail="library request timed out") from exc
-        if isinstance(exc, MCPError):
-            if exc.error.code == METHOD_NOT_FOUND:
-                raise HTTPException(
-                    status_code=501, detail="server does not support this operation"
-                ) from exc
-            if exc.error.code == -32002:  # MCP resource not found
-                raise HTTPException(status_code=404, detail="resource not found") from exc
-        raise HTTPException(status_code=502, detail="library request failed") from exc
-    else:
-        require_current_target()
-    finally:
-        supervisor.request_finished(server_id)
 
 
 @router.get("")
@@ -99,7 +44,7 @@ async def list_library(
     session: _Session,
     principal: _Principal,
 ):
-    async with _library_client(server_id, request, session, principal) as client:
+    async with library_client(server_id, request, session, principal) as client:
         catalogs = ("resources", "templates", "prompts")
         results = await asyncio.gather(
             client.list_resources(), client.list_resource_templates(), client.list_prompts(),
@@ -185,7 +130,7 @@ async def read_library_resource(
         uri = resolve_artifact_handle(payload.handle, server, principal)
         config_hash = server.config_hash
     assert uri is not None  # ResourceRead accepts exactly one lookup.
-    async with _library_client(
+    async with library_client(
         server_id, request, session, principal, config_hash=config_hash
     ) as client:
         result = await client.read_resource(uri)
@@ -220,7 +165,7 @@ async def read_library_prompt(
     session: _Session,
     principal: _Principal,
 ):
-    async with _library_client(server_id, request, session, principal) as client:
+    async with library_client(server_id, request, session, principal) as client:
         result = await client.get_prompt(payload.name, payload.arguments)
     contents = []
     for message in result.messages:
