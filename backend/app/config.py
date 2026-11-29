@@ -12,7 +12,7 @@ import math
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import AnyHttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.util import host_only
@@ -34,11 +34,13 @@ def is_control_plane_env_var(key: str) -> bool:
 # (trusted) bridge process's inherited environment too, so an untrusted child can't recover it by
 # reading its immediate parent's ``/proc/<ppid>/environ`` on a same-UID host. Non-secret ``MCPE_*``
 # config (data dir, base URL, host allowlist) is left for the bridge's own ``get_settings()``.
-CONTROL_PLANE_SECRET_ENV = frozenset({"MCPE_ADMIN_TOKEN", "MCPE_OIDC_CLIENT_SECRET"})
+CONTROL_PLANE_SECRET_ENV = frozenset({
+    "MCPE_ADMIN_TOKEN", "MCPE_OIDC_CLIENT_SECRET", "MCPE_LIFECYCLE_SUBSCRIBER_TOKEN",
+})
 
 
 def is_control_plane_secret_env_var(key: str) -> bool:
-    """True for a control-plane env var that carries a secret (the break-glass admin token)."""
+    """True for a control-plane env var that carries a secret."""
     return key.upper() in CONTROL_PLANE_SECRET_ENV
 
 
@@ -102,6 +104,21 @@ class Settings(BaseSettings):
     # /s/mcpelevator/mcp) on boot when it's missing. MCPE_CONTROL_MCP=false skips that;
     # an existing one is left as is. Turn it off in Settings instead.
     control_mcp: bool = True
+    # Optional instance-wide lifecycle event destination and its dedicated credential.
+    lifecycle_subscriber_url: AnyHttpUrl | None = None
+    lifecycle_subscriber_token: SecretStr | None = None
+
+    @field_validator("lifecycle_subscriber_url", mode="before")
+    @classmethod
+    def _empty_lifecycle_subscriber_url(cls, value: object) -> object:
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @field_validator("lifecycle_subscriber_url")
+    @classmethod
+    def _subscriber_url_without_credentials(cls, url: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        if url is not None and (url.username is not None or url.password is not None):
+            raise ValueError("set the subscriber token separately from the URL")
+        return url
     # Cloudflare Access in front of this instance: the team domain
     # (e.g. "myteam.cloudflareaccess.com") and the Access application's AUD tag
     # (comma-separated for several apps). With both set, the built-in mcpelevator server

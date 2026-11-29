@@ -547,6 +547,29 @@ window never reaches further back than the retention. Over the API:
 `GET /api/servers/<id>/usage?days=7` for one server. Both are scoped to what the
 caller can see — a member's totals sum over the servers they own, never the whole box.
 
+### Deliver lifecycle events to a subscriber
+
+Set `MCPE_LIFECYCLE_SUBSCRIBER_URL` to an HTTP(S) endpoint operated by a trusted
+subscriber and restart mcpelevator. The destination receives instance-wide events.
+Set `MCPE_LIFECYCLE_SUBSCRIBER_TOKEN` to send a dedicated bearer token over HTTPS.
+
+Each POST carries JSON with `id`, `cursor`, `server_id`, `previous_state`, `state`,
+and `occurred_at` (UTC). Events record changes to reconciled Server state,
+including idle quiescence, and end with `state: "deleted"` when a Server is removed.
+The receiver should deduplicate by `id` and return a 2xx after it has accepted the event.
+The persisted cursor advances in order. A crash before acknowledgement is recorded
+can deliver the same event again, with the same ID and cursor.
+
+An admin can inspect `GET /api/lifecycle-subscriber` for the acknowledged `cursor`,
+`pending` count, `lag_seconds` (age of the oldest pending event), and `last_failure`.
+Each attempt has a five-second deadline. Delivery backs off and pauses after three
+failed attempts on the next event. Once the receiver is healthy, send
+`POST /api/lifecycle-subscriber/replay` with JSON `{}` to resume at the current cursor.
+Use `{"after": 0}` to replay all retained events or supply an already acknowledged
+cursor to replay just the events after it. The outbox and cursor are stored in
+SQLite. Acked events are retained for replay, so its size grows with lifecycle activity.
+Unsetting the URL pauses capture and delivery while preserving the existing outbox.
+
 ### Per-server REST/OpenAPI surface
 
 Turn on **REST / OpenAPI** in a server's Exposure section and the same supervised
@@ -806,6 +829,8 @@ registry — see [`backend/app/catalog/README.md`](backend/app/catalog/README.md
 | `MCPE_CATALOG_MIRROR` | `true` | Keep a local copy of each catalog directory, synced in the background, so browsing survives an upstream outage; `false` always asks the upstream live |
 | `MCPE_GLAMA_API_KEY` | _(none)_ | API key for the Glama directory ([create one](https://glama.ai/settings/api-keys)); the catalog only offers Glama when it's set |
 | `MCPE_CONTROL_MCP` | `true` | Provision the built-in mcpelevator MCP server on boot when it's missing; `false` skips that (an existing one stays, turn it off in Settings) |
+| `MCPE_LIFECYCLE_SUBSCRIBER_URL` | _(none)_ | Opt-in HTTP(S) destination for the instance-wide lifecycle subscriber |
+| `MCPE_LIFECYCLE_SUBSCRIBER_TOKEN` | _(none)_ | Dedicated bearer token for the lifecycle subscriber's endpoint |
 | `MCPE_CF_ACCESS_TEAM_DOMAIN` | _(none)_ | Cloudflare Access team domain (`myteam.cloudflareaccess.com`). With `MCPE_CF_ACCESS_AUD`, the built-in server accepts Cloudflare Access sign-ins; see **Manage mcpelevator from an agent** |
 | `MCPE_CF_ACCESS_AUD` | _(none)_ | The Access application's AUD tag (comma-separated for several applications) |
 | `MCPE_OIDC_ENABLED` | `false` | First-boot seed for single sign-on (Settings → Single sign-on). Like every `MCPE_OIDC_*` seed below, it's written only when that setting was never written, and Settings wins afterwards. Seeding skips the discovery check a Settings save runs |
