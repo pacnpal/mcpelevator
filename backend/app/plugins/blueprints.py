@@ -98,7 +98,7 @@ class Package(WireModel):
     id: Namespace
     name: Name
     version: Version
-    requests: list[Literal["server.name", "server.publish"]] = Field(max_length=2)
+    requests: list[Literal["server.name", "server.publish", "server.plan"]] = Field(max_length=3)
     requires: dict[str, Version] = Field(max_length=16)
     worker: Worker
     contributes: list[Blueprint] = Field(min_length=1, max_length=32)

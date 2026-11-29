@@ -6,10 +6,11 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
-from app.plugins import publication
+from app.plugins import detached, publication
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlmodel import Session
 
@@ -23,7 +24,8 @@ def blueprints(session: Database, publishable: bool = False):
     return [
         {"id": key, "inputSchema": b.inputSchema}
         for key, (package, b) in catalog(session).items()
-        if not publishable or "server.publish" in package.package.requests
+        if not publishable
+        or {"server.publish", "server.plan"}.intersection(package.package.requests)
     ]
 
 
@@ -120,6 +122,24 @@ async def preview(
         )
     except (ValueError, OSError, KeyError, RecursionError):
         raise HTTPException(502, "Authoring worker failed") from None
+    if plan.detached is not None:
+        if "server.plan" not in installed.package.requests:
+            raise HTTPException(403, "Detached plan grant required")
+        if edit is not None:
+            raise HTTPException(422, "A published Server requires a publication plan")
+        server = await run_in_threadpool(
+            detached.prepare,
+            session,
+            principal,
+            plan.detached,
+            name=plan.title,
+            source=f"blueprint:{key}",
+        )
+        plan.title = server.name
+        plan.detached = detached.definition(server).launch
+        return publication.save_preview(
+            session, principal, key, package_pins(installed, approved), plan, None, target, {}
+        )
     if plan.publication is None:
         return plan.model_dump(exclude_none=True)
     if "server.publish" not in installed.package.requests:

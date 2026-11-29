@@ -63,8 +63,11 @@
 					post_clone_script: server.post_clone_script,
 					openapi_document: server.openapi_document,
 					graphql_schema: server.graphql_schema,
-					env: server.env,
-					secret_env: server.secret_env,
+					env: {
+						...server.env,
+						...Object.fromEntries((server.missing_bindings ?? []).map(key => [key, '']))
+					},
+					secret_env: [...new Set([...(server.secret_env ?? []), ...(server.missing_bindings ?? [])])],
 					cwd: server.cwd,
 					pin_mcp1: server.pin_mcp1,
 					mcp_http: server.transports.mcp_http,
@@ -175,10 +178,25 @@
 			</p>
 		</div>
 
+		{#if server.execution === 'detached'}
+			<div class="space-y-1 text-sm">
+				<p class="font-medium">Detached execution · {server.runner}</p>
+				{#if server.missing_bindings?.length}
+					<p role="status">Missing bindings: {server.missing_bindings.join(', ')}. Enter values under
+						{['remote', 'openapi', 'graphql'].includes(server.runner) ? 'Headers' : 'Environment'} before starting this Server.</p>
+				{/if}
+			</div>
+		{/if}
+
 		{#if server.runner === 'publication'}
 			{#await definition(server.source, sid)}
 				<p>Loading authored content…</p>
 			{:then saved}
+				<p class="text-sm font-medium">Plugin-backed execution · {saved.id}</p>
+				{#if saved.missing_dependencies?.length}
+					<p role="status">Missing pinned dependencies: {saved.missing_dependencies.join(', ')}.
+						Restore their approved versions to preview or start this Server.</p>
+				{/if}
 				<BlueprintWizard blueprint={saved} initial={saved.input} edit={{ server_id: sid, revision: saved.revision }} />
 			{:catch err}
 				<p role="alert">{errorMessage(err)}</p>
