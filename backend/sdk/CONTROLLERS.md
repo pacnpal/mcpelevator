@@ -7,6 +7,7 @@ An independently installed controller reconciles an external HTTP ingress with t
 | `registry.read` | Read the current server and group names, canonical MCP paths and generations. Group snapshots include a membership fingerprint. |
 | `external.reconcile` | Run a trusted worker for discovery, preview and reconciliation. Persist its opaque JSON checkpoint and synchronization status. |
 | `credentials.bind` (optional) | Read the administrator's named, write-only bindings over private stdio. Return named credentials through the single-retrieval output channel. |
+| `credentials.oauth` (optional, requires `credentials.bind`) | Authorize a versioned account OAuth binding. The host exchanges authorization codes, retains and refreshes the grant, and supplies its access token in the declared credential slot. |
 | `endpoints.declare` | Publish exact aliases on one reserved hostname for administrator-selected targets. Each alias requires scoped native bearer or a host-verified signed assertion. |
 | `principals.match` (optional) | Map one verified, explicitly allowed string claim to a single active local user on the built-in control plane. The user's current role and control-MCP entitlement apply. A group containing the control plane requires an admin. |
 
@@ -72,3 +73,26 @@ The normal admin API under `/api/settings/plugins/<namespace>/<name>/controller`
 Disabling, replacement bytes, recovery mode, removal and expired verification close managed routes. Startup invalidates previous leases before serving. A reserved hostname persists after uninstall so stale ingress cannot reach the management UI. Normal local routes continue to use the existing host settings. Reinstall the approved artifact and reverify to resume. External cleanup belongs to the controller's documented ownership rules.
 
 After disabling a controller, an administrator may DELETE its `controller` resource to erase saved credentials, pending outputs, configuration and ownership checkpoints. The host retains a deny-only hostname reservation. Erasing ownership discards the ability to automatically recognize previously created objects. Future reconciliation requires adoption review.
+
+## OAuth credential bindings, version 1
+
+An independent package can add `oauth` to its controller declaration, add a matching secret form field, and request both credential grants. This example connects an inventory API. Its existing worker reads `credentials["inventoryToken"]` for either connection method.
+
+```json
+{
+  "version": 1,
+  "binding": "inventoryToken",
+  "label": "Connect inventory account",
+  "issuer": "https://id.example.org",
+  "authorize": "https://id.example.org/authorize",
+  "token": "https://id.example.org/token",
+  "scopes": ["inventory.read", "offline_access"],
+  "optionalScopes": ["inventory.write"]
+}
+```
+
+Version 1 supports a registered public client with authorization code, S256 PKCE, fragment response mode and a renewable bearer token. Issuer and HTTPS endpoints come from the approved manifest. An administrator provides the client ID and chooses optional scopes from the declaration. Browser-initiated `POST oauth/start` takes `clientId`, `optionalScopes` and the saved configuration `revision`. Register the management origin plus `/settings/plugin-oauth` as the exact redirect URI. The callback submits `state`, `code` and optional `issuer` to the authenticated `POST oauth/finish`. A state is single-use, bound to the initiating administrator, installation, digest and revision, and expires after ten minutes. Starting again replaces an outstanding attempt.
+
+The host keeps the verifier server-side and the refresh grant encrypted at rest. Refresh runs under the installation lock before every worker action when the access token is near expiry. The host commits rotation before dispatch. The worker and administration API receive no refresh token. A rejected refresh blocks reconciliation until a fresh grant or explicit static credential is saved. A gateway restart preserves completed grants and drops pending consent. Disabling suspends refresh. On upgrade, review the new digest, save, and authorize a fresh grant. Forgetting a disabled installation erases the local grant. Provider-side revocation follows the provider's authorization management process.
+
+Controllers omitting this capability keep their previous worker payload and static bindings. Hosts that do not implement this declaration reject the package during installation. New authorization flows or changes to credential delivery require another binding version.

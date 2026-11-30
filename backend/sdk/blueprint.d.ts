@@ -164,6 +164,18 @@ export interface DashboardCommandContribution {
   operation: 'publication.resources';
 }
 
+/** Optional manifest declaration. Requires credentials.oauth and credentials.bind. */
+export interface ControllerOAuthBinding {
+  version: 1;
+  binding: string;
+  label: string;
+  issuer: string;
+  authorize: string;
+  token: string;
+  scopes: string[];
+  optionalScopes?: string[];
+}
+
 export interface ControllerRequest {
   action: 'discover' | 'preview' | 'sync';
   hostname: string;

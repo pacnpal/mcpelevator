@@ -3,17 +3,25 @@
   "hostApi": "^1.0.0",
   "id": "org.mcpelevator",
   "name": "cloudflare",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "requires": {},
-  "requests": ["registry.read", "external.reconcile", "credentials.bind", "endpoints.declare", "principals.match"],
+  "requests": ["registry.read", "external.reconcile", "credentials.bind", "credentials.oauth", "endpoints.declare", "principals.match"],
   "contributes": [{
     "id": "tunnel-access",
     "point": "exposure.controller@1",
     "title": "Cloudflare Tunnel and Access",
     "interval": 60,
     "modes": {"bearer": "Native bearer", "oauth": "Managed OAuth", "both": "Both"},
+    "oauth": {
+      "version": 1, "label": "Connect with Cloudflare", "binding": "apiToken",
+      "issuer": "https://dash.cloudflare.com",
+      "authorize": "https://dash.cloudflare.com/oauth2/auth",
+      "token": "https://dash.cloudflare.com/oauth2/token",
+      "scopes": ["argotunnel.write", "access-app.write", "access-policy.write", "dns.read", "offline_access"],
+      "optionalScopes": ["dns.write", "access-service-token.read", "access-service-token.write"]
+    },
     "fields": [
-      {"key":"apiToken","kind":"secret","label":"Cloudflare API token","hint":"Write-only. Scope this token to the selected account and DNS zone."},
+      {"key":"apiToken","kind":"secret","label":"Cloudflare API token","hint":"Alternative to account OAuth. Enter a scoped API token to switch this connection to API-token authentication."},
       {"key":"account","kind":"text","label":"Account ID"},
       {"key":"zone","kind":"text","label":"DNS zone ID"},
       {"key":"team","kind":"text","label":"Trusted Access team domain","hint":"For example, your-team.cloudflareaccess.com."},

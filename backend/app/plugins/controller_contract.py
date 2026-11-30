@@ -28,18 +28,50 @@ class FormField(Model):
     hint: str = Field(default="", max_length=400)
 
 
+Scope = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:-]{1,96}$")]
+
+
+class OAuthBinding(Model):
+    version: Literal[1]
+    label: Short
+    binding: Key
+    issuer: Short
+    authorize: Short
+    token: Short
+    scopes: list[Scope] = Field(min_length=1, max_length=48)
+    optionalScopes: list[Scope] = Field(default_factory=list, max_length=48)
+
+    @model_validator(mode="after")
+    def fixed_endpoints(self):
+        for value in (self.authorize, self.token):
+            url = urlsplit(value)
+            if (url.scheme != "https" or not url.hostname or url.username is not None
+                    or url.password is not None or url.query or url.fragment
+                    or not url.path.startswith("/") or any(c.isspace() or c == chr(92) for c in value)):
+                raise ValueError("Expected a fixed HTTPS OAuth endpoint")
+        issuer = urlsplit(self.issuer)
+        if issuer.scheme != "https" or not issuer.hostname or issuer.query or issuer.fragment or issuer.username is not None:
+            raise ValueError("Expected a fixed HTTPS issuer")
+        if set(self.scopes) & set(self.optionalScopes):
+            raise ValueError("Overlapping OAuth scopes")
+        return self
+
+
 class Controller(Model):
     point: Literal["exposure.controller@1"]
     id: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,79}$")]
     title: Short
     fields: list[FormField] = Field(max_length=32)
     modes: dict[Key, Short] = Field(min_length=1, max_length=12)
+    oauth: OAuthBinding | None = None
     interval: int = Field(default=60, ge=15, le=3600)
 
     @model_validator(mode="after")
     def unique_fields(self):
         if len(self.fields) != len({f.key for f in self.fields}):
             raise ValueError("Duplicate form field")
+        if self.oauth and self.oauth.binding not in {f.key for f in self.fields if f.kind == "secret"}:
+            raise ValueError("OAuth requires a declared secret binding")
         return self
 
 

@@ -43,7 +43,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 class Cloudflare:
     def __init__(self, token):
-        check(token, "Bind a Cloudflare API credential first.")
+        check(token, "Connect a Cloudflare account with OAuth or enter a scoped API token first.")
         self.token = token
         self.transport = build_opener(NoRedirect())
 

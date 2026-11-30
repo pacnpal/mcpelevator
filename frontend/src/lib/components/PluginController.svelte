@@ -1,11 +1,13 @@
 <script lang="ts">
+	import { connectAccount, callbackPath } from '#lib/pluginOAuth.js';
 	import { onDestroy } from 'svelte';
 	import { request, errorMessage } from '#lib/api.js';
 
 	let { id }: { id: string } = $props();
 	type Field = { key: string; kind: 'text' | 'lines' | 'secret'; stage: string; label: string; hint: string };
 	type Panel = {
-		form: { title: string; fields: Field[]; modes: Record<string, string> };
+		form: { title: string; fields: Field[]; modes: Record<string, string>; oauth?: {label: string; scopes: string[]; optionalScopes: string[]} };
+		oauthConnected?: boolean;
 		registry: Record<string, { name: string; path: string }>;
 		hostname?: string; config?: Record<string,string>; targets?: Record<string,string>;
 		status?: string; message?: string; review?: string; revision?: string;
@@ -22,6 +24,8 @@
 	let error = $state('');
 	let issued = $state('');
 	let revision = $state('');
+	let clientId = $state('');
+	let optionalScopes = $state<string[]>([]);
 	let copied = $state('');
 	let timer: ReturnType<typeof setInterval> | undefined;
 	const base = $derived('/settings/plugins/' + id + '/controller');
@@ -46,13 +50,15 @@
 			if (action === 'open') {
 				await refresh();
 				timer ??= setInterval(() => { if (!busy) void refresh().catch(e => error = errorMessage(e)); }, 5000);
-			} else if (action === 'save') {
+			} else if (action === 'save' || action === 'connect') {
 				const selected = Object.fromEntries(Object.entries(targets).filter(([k,v]) => v && panel?.registry[k]));
 				panel = await request<Panel>(base, {method:'PUT', headers:{'Content-Type':'application/json'},
 					body:JSON.stringify({hostname, config, credentials, targets:selected, revision})});
 				credentials = {};
 				revision = panel.revision ?? '';
-				stage = 'status';
+				if (action === 'connect') {
+					await connectAccount(id, revision, clientId.trim(), optionalScopes);
+				} else stage = 'status';
 			} else if (action.startsWith('outputs/')) {
 				const result = await request<{value:string}>(base+'/'+action, {method:'POST'});
 				issued = result.value;
@@ -105,6 +111,21 @@
 				</label>
 			{/each}
 		</fieldset>
+		{#if stage === 'connection' && panel.form.oauth}
+			<fieldset class="space-y-2" disabled={busy}>
+				<legend class="font-medium">Account OAuth</legend>
+				{#if panel.oauthConnected}<p role="status">Account connected with OAuth</p>{/if}
+				<p>Register a PKCE client with this callback URL</p>
+				<code class="break-all">{window.location.origin + callbackPath}</code>
+				<label>OAuth client ID<input class="block rounded border p-2" bind:value={clientId} /></label>
+				<p>Required permissions · {panel.form.oauth.scopes.join(', ')}</p>
+				{#each panel.form.oauth.optionalScopes as scope}
+					<label class="block"><input type="checkbox" value={scope} bind:group={optionalScopes} /> {scope}</label>
+				{/each}
+				<button class="rounded border px-3 py-1" disabled={!hostname || !clientId.trim()}
+					onclick={() => operate('connect')}>{panel.form.oauth.label}</button>
+			</fieldset>
+		{/if}
 		{:else if stage === 'targets'}
 		<fieldset class="space-y-2" disabled={busy}>
 			<legend class="font-medium">Endpoint exposure</legend>

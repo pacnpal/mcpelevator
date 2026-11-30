@@ -244,7 +244,7 @@ class Package(WireModel):
             "server.publish",
             "server.plan",
             "workspace.change",
-            "registry.read", "external.reconcile", "credentials.bind", "endpoints.declare", "principals.match",
+            "registry.read", "external.reconcile", "credentials.bind", "credentials.oauth", "endpoints.declare", "principals.match",
             "publication.resources",
         ]
         | InvokeGrant
@@ -266,7 +266,8 @@ class Package(WireModel):
         if any(isinstance(entry, Controller) for entry in self.contributes):
             if (len(self.contributes) != 1 or not self.worker or self.requires or self.contracts
                     or len(set(self.requests)) != len(self.requests)
-                    or not GRANTS <= set(self.requests) <= GRANTS | {"principals.match", "credentials.bind"}
+                    or not GRANTS <= set(self.requests) <= GRANTS | {"principals.match", "credentials.bind", "credentials.oauth"}
+                    or (bool(self.contributes[0].oauth) != ("credentials.oauth" in self.requests))
                     or (any(f.kind == "secret" for f in self.contributes[0].fields) and
                         "credentials.bind" not in self.requests)):
                 raise ValueError("Controllers require their own worker package and exact grants")

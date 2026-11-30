@@ -15,6 +15,7 @@ from app.plugins.recipes import pin_key
 from app.plugins.mount import mounted_digest
 from app.groups import registry
 from app.plugins.blueprints import packages
+from app.plugins import controller_oauth
 from app.plugins.controller_contract import Controller, Outcome
 from app.plugins.worker import capacity, invoke
 from fastapi import HTTPException
@@ -95,6 +96,7 @@ def public_status(row):
     )
     return {
         **{key: row[key] for key in names if key in row},
+        "oauthConnected": bool(row.get("oauthGrant")) and row.get("oauthDigest") == row.get("digest"),
         "bound": sorted(row.get("bindings", {})),
         "outputs": sorted(row.get("outputs", {})),
     }
@@ -205,6 +207,21 @@ async def run(identity, *, action="sync", approval="", force=False):
             if "credentials.bind" in item.package.requests
             else {},
         )
+        if row.get("oauthRequired"):
+            raise controller_oauth.ReconnectRequired
+        if row.get("oauthGrant"):
+            if not contribution.oauth:
+                raise controller_oauth.ReconnectRequired
+            previous = row["oauthGrant"]
+            token = await controller_oauth.access_token(row, contribution.oauth)
+            with Session(get_engine()) as session:
+                current, _ = installed(session, identity)
+                if current.digest != item.digest or read(session, identity).get("revision") != revision:
+                    return
+                if previous != row["oauthGrant"]:
+                    # Commit rotated tokens before any worker call, including preview or discovery.
+                    store(session, identity, row)
+            params["credentials"][contribution.oauth.binding] = token
         outcome = await dispatch(item, params)
         if outcome.outputs and "credentials.bind" not in item.package.requests:
             raise ValueError("Missing credentials grant")
@@ -252,6 +269,10 @@ async def run(identity, *, action="sync", approval="", force=False):
             if outcome.status == "ready" and action == "sync":
                 row.update(routes=routes, verified=time.time(), expires=time.time()+contribution.interval+10,
                            pin=item.pin, recipes=outcome.recipes)
+    except controller_oauth.ReconnectRequired:
+        row.update(status="blocked", message="Reconnect account OAuth to resume synchronization.",
+                   oauthGrant=None, routes={}, recipes={}, review="", next=time.time() + contribution.interval)
+        row["oauthRequired"] = True
     except Exception:  # noqa: BLE001 - worker exceptions may contain credentials
         retry(
             row,
@@ -269,6 +290,7 @@ async def run(identity, *, action="sync", approval="", force=False):
 
 class ControllerRuntime:
     def __init__(self):
+        self.pending_oauth = {}
         self.locks = {}
         self.hosts = {}
 

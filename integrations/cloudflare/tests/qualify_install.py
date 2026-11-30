@@ -11,7 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import jwt
+import pytest
 from app.config import get_settings
 from app.main import create_app
 from app.plugins import worker
@@ -79,7 +81,8 @@ u.OpenerDirector.open = local
     return api
 
 
-def test_clean_install_same_bridge_and_removal(tmp_path, monkeypatch):
+@pytest.mark.parametrize("account_oauth", [False, True], ids=["api-token", "account-oauth"])
+def test_clean_install_same_bridge_and_removal(tmp_path, monkeypatch, account_oauth):
     monkeypatch.setattr("app.db._engine", None)
     monkeypatch.setattr(get_settings(), "data_dir", tmp_path)
     folder = tmp_path / "plugins" / "org.mcpelevator"
@@ -94,13 +97,13 @@ def test_clean_install_same_bridge_and_removal(tmp_path, monkeypatch):
     cloud = FakeCloud()
     api = fixture_worker(tmp_path, monkeypatch, cloud)
     try:
-        exercise(tmp_path, monkeypatch, bundle, cloud)
+        exercise(tmp_path, monkeypatch, bundle, cloud, account_oauth)
     finally:
         api.shutdown()
         api.server_close()
 
 
-def exercise(tmp_path, monkeypatch, bundle, cloud):
+def exercise(tmp_path, monkeypatch, bundle, cloud, account_oauth):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     issuer = "https://" + CONFIG["team"]
 
@@ -156,11 +159,63 @@ def exercise(tmp_path, monkeypatch, bundle, cloud):
                 "singleHeader": "X-Machine-Credentials",
             },
             "targets": {server["id"]: "both", group: "both"},
-            "credentials": {"apiToken": "installer-fixture"},
+            "credentials": {} if account_oauth else {"apiToken": "installer-fixture"},
         }
         saved = client.put(CONTROL, json=settings).raise_for_status().json()
         assert "installer-fixture" not in json.dumps(saved)
+        if account_oauth:
+            from app.auth.oidc import pkce_challenge
+            from app.plugins import controller_oauth
+
+            def authorize():
+                return client.post(
+                    CONTROL + "/oauth/start", headers={"origin": "http://127.0.0.1"},
+                    json={"revision": saved["revision"], "clientId": "fixture-client",
+                          "optionalScopes": ["dns.write", "access-service-token.write"]},
+                ).raise_for_status().json()
+
+            attempt = authorize()
+            mixed = {"state": attempt["state"], "code": "wrong-provider", "issuer": "https://other.example"}
+            assert client.post(CONTROL + "/oauth/finish", json=mixed).status_code == 400
+            start = authorize()
+            url = urlsplit(start["url"])
+            params = parse_qs(url.query)
+            assert (url.scheme, url.netloc, url.path) == ("https", "dash.cloudflare.com", "/oauth2/auth")
+            assert params["redirect_uri"] == ["http://127.0.0.1/settings/plugin-oauth"]
+            assert params["state"] == [start["state"]] and params["response_mode"] == ["fragment"]
+            assert params["code_challenge_method"] == ["S256"] and "offline_access" in params["scope"][0].split()
+            grants = []
+
+            def token_endpoint(req):
+                assert str(req.url) == "https://dash.cloudflare.com/oauth2/token" and req.method == "POST"
+                data = parse_qs(req.content.decode())
+                assert data["client_id"] == ["fixture-client"] and "client_secret" not in data
+                grant = data["grant_type"][0]
+                grants.append(grant)
+                if grant == "authorization_code":
+                    assert data["code"] == ["fixture-code"] and data["redirect_uri"] == params["redirect_uri"]
+                    assert pkce_challenge(data["code_verifier"][0]) == params["code_challenge"][0]
+                    return httpx.Response(200, json={"access_token": "expired-fixture", "token_type": "Bearer",
+                                          "refresh_token": "first-private-refresh", "expires_in": 1})
+                assert grant == "refresh_token" and data["refresh_token"] == ["first-private-refresh"]
+                return httpx.Response(200, json={"access_token": "installer-fixture", "token_type": "Bearer",
+                                      "refresh_token": "rotated-private-refresh", "expires_in": 3600})
+
+            mock = httpx.MockTransport(token_endpoint)
+            monkeypatch.setattr(controller_oauth, "httpx", SimpleNamespace(
+                AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=mock, **kwargs)))
+            finish = {"state": start["state"], "code": "fixture-code", "issuer": "https://dash.cloudflare.com"}
+            assert client.post(CONTROL + "/oauth/finish", json={**finish, "state": "a"*43}).status_code == 409
+            assert client.post(CONTROL + "/oauth/finish", json=finish).raise_for_status().json() == {"connected": True}
+            assert client.post(CONTROL + "/oauth/finish", json=finish).status_code == 409
         assert command("discover")["choices"]["tunnel"]
+        if account_oauth:
+            assert grants == ["authorization_code", "refresh_token"]
+            status = client.get(CONTROL).json()
+            assert status["oauthConnected"] is True and "apiToken" not in status["bound"]
+            for entry in ("rotated-private-refresh", "first-private-refresh", "installer-fixture"):
+                assert entry not in json.dumps(status)
+                assert entry.encode() not in (tmp_path / "mcpelevator.db").read_bytes()
         plan = command("preview")
         assert plan["review"] and not cloud.writes
         status = plan
@@ -290,6 +345,35 @@ def exercise(tmp_path, monkeypatch, bundle, cloud):
     with TestClient(create_app(), headers=LOOPBACK) as client:
         assert client.post(CONTROL + "/sync", json={}).json()["status"] == "ready"
         assert len(cloud.writes) == before
+        if account_oauth:
+            from app.db import get_engine
+            from app.plugins import controllers, controller_oauth
+            from sqlmodel import Session
+
+            # Force renewal after restart and simulate provider-side revocation.
+            with Session(get_engine()) as session:
+                row = controllers.read(session, "org.mcpelevator/cloudflare")
+                from app import sealed
+                grant = json.loads(sealed.unseal(row["oauthGrant"]))
+                assert grant["refresh"] == "rotated-private-refresh"
+                grant["expires"] = 0
+                controller_oauth.seal_grant(row, grant)
+                controllers.store(session, "org.mcpelevator/cloudflare", row)
+
+            def rejected(req):
+                assert parse_qs(req.content.decode())["refresh_token"] == ["rotated-private-refresh"]
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            monkeypatch.setattr(controller_oauth, "httpx", SimpleNamespace(
+                AsyncClient=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(rejected), **kw)))
+            blocked = client.post(CONTROL + "/sync", json={}).raise_for_status().json()
+            assert blocked["status"] == "blocked" and not blocked["oauthConnected"]
+            assert client.post(native, headers={**public, **bearer}).status_code != 200
+            assert client.post(CONTROL + "/discover", json={}).json()["status"] == "blocked"
+            settings["revision"] = blocked["revision"]
+            settings["credentials"] = {"apiToken": "installer-fixture"}
+            client.put(CONTROL, json=settings).raise_for_status()
+            restored = client.post(CONTROL + "/sync", json={}).raise_for_status().json()
+            assert restored["status"] == "ready" and not restored["oauthConnected"]
         original = bundle.read_bytes()
         bundle.write_bytes(original + b" ")
         assert client.post(native, headers={**public, **bearer}).status_code in (404, 409, 503)

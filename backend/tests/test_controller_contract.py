@@ -172,3 +172,19 @@ async def test_debug_never_collects_controller_secrets(suffix, caplog):
     assert secret in sent[-1]["body"]
     assert list(debug.TRACES) == before
     assert secret.decode() not in caplog.text
+
+
+def test_oauth_binding_requires_fixed_endpoints_a_secret_slot_and_explicit_grants():
+    profile = {"version": 1, "binding": "token", "label": "Connect inventory",
+               "issuer": "https://identity.example", "authorize": "https://identity.example/consent",
+               "token": "https://identity.example/token", "scopes": ["inventory.read", "offline_access"]}
+    form = {**FORM, "fields": [{"key": "token", "kind": "secret", "label": "Token"}], "oauth": profile}
+    data = {**PACKAGE, "worker": {"runtime": "python", "source": "pass"},
+            "requests": [*GRANTS, "credentials.bind", "credentials.oauth"], "contributes": [form]}
+    assert Package.model_validate(data).contributes[0].oauth.binding == "token"
+    for change in ({"requests": [*GRANTS, "credentials.bind"]},
+                   {"requests": [*GRANTS, "credentials.oauth"]},
+                   {"contributes": [{**form, "fields": []}]},
+                   {"contributes": [{**form, "oauth": {**profile, "token": "http://bad.example/token"}}]}):
+        with pytest.raises(ValidationError):
+            Package.model_validate({**data, **change})

@@ -34,7 +34,7 @@
 	onMount(() => { void load(); });
 </script>
 
-<section class="space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
+<section id="plugins" class="space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
 	<h2 class="font-semibold">Plugins</h2>
 	{#if error}<p role="alert" class="text-sm">{error}</p>{/if}
 	{#if report?.recovery_mode}

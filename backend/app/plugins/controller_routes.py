@@ -1,11 +1,15 @@
 """Administration of an approved controller, through the existing plugin API."""
 
 from typing import Annotated
+import secrets
+import time
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app import sealed
 from app.auth.principal import Principal, admin_now, require_admin
 from app.db import get_engine, repo
+from app.plugins import controller_oauth
 from app.plugins import controllers as engine
 from app.plugins.controller_contract import Host, Key, Model, Short
 from app.plugins.recipes import pin_key
@@ -94,6 +98,10 @@ async def configure(
                 or not set(setup.targets.values()) <= form.modes.keys()
             ):
                 raise HTTPException(422, "Unknown field, target or mode")
+            if form.oauth and setup.credentials.get(form.oauth.binding):
+                row.pop("oauthGrant", None)
+                row.pop("oauthDigest", None)
+                row.pop("oauthRequired", None)
             row.update(
                 hostname=setup.hostname,
                 config=setup.config,
@@ -189,3 +197,79 @@ async def forget_configuration(
             if not admin_now(session, admin):
                 raise HTTPException(403, "Admin role required")
             engine.store(session, identity, {})
+
+
+class OAuthStart(Model):
+    clientId: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9._~-]+$")
+    optionalScopes: list[Short] = Field(default_factory=list, max_length=48)
+    revision: Short
+
+
+class OAuthFinish(Model):
+    state: str = Field(min_length=32, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    code: str = Field(min_length=1, max_length=8192, repr=False)
+    issuer: str | None = Field(default=None, max_length=512)
+
+
+def oauth_setup(session, identity, admin):
+    item, form = engine.installed(session, identity)
+    row = engine.read(session, identity)
+    if not form.oauth or "credentials.oauth" not in item.package.requests:
+        raise HTTPException(403, "OAuth binding unavailable")
+    if not row or row["digest"] != item.digest:
+        raise HTTPException(409, "Review and save the current package first")
+    if not admin_now(session, admin):
+        raise HTTPException(403, "Admin role required")
+    return row, form.oauth
+
+
+@router.post("/oauth/start")
+async def oauth_start(namespace: str, name: str, cmd: OAuthStart, request: Request, admin: Admin):
+    identity = f"{namespace}/{name}"
+    runtime = request.app.state.controllers
+    async with runtime.lock(identity):
+        with Session(get_engine()) as session:
+            row, profile = oauth_setup(session, identity, admin)
+            if row["revision"] != cmd.revision:
+                raise HTTPException(409, "Configuration changed. Reload before connecting.")
+            origin = request.headers.get("origin", "")
+            if urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
+                raise HTTPException(400, "Start OAuth from the management dashboard origin")
+            flow, url = controller_oauth.begin(profile, origin, cmd.clientId, cmd.optionalScopes, admin, row)
+            runtime.pending_oauth[identity] = flow
+            return JSONResponse({"url": url, "state": flow.state}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/oauth/finish")
+async def oauth_finish(namespace: str, name: str, cmd: OAuthFinish, request: Request, admin: Admin):
+    identity = f"{namespace}/{name}"
+    runtime = request.app.state.controllers
+    async with runtime.lock(identity):
+        with Session(get_engine()) as session:
+            row, profile = oauth_setup(session, identity, admin)
+            flow = runtime.pending_oauth.get(identity)
+            if (not flow or not secrets.compare_digest(flow.state, cmd.state)
+                    or flow.expires < time.monotonic() or flow.actor != admin
+                    or (flow.revision, flow.digest) != (row["revision"], row["digest"])):
+                raise HTTPException(409, "OAuth attempt expired or changed. Start again.")
+            del runtime.pending_oauth[identity]
+            if cmd.issuer is not None and cmd.issuer != profile.issuer:
+                raise HTTPException(400, "Unexpected OAuth issuer")
+        try:
+            grant = await controller_oauth.exchange(profile.token, {
+                "grant_type": "authorization_code", "client_id": flow.client_id,
+                "redirect_uri": flow.redirect, "code": cmd.code, "code_verifier": flow.verifier,
+            })
+        except Exception:
+            raise HTTPException(502, "Authorization failed. Check the registration, scopes and refresh grant, then reconnect.") from None
+        with Session(get_engine()) as session:
+            row, profile = oauth_setup(session, identity, admin)
+            if (row["revision"], row["digest"]) != (flow.revision, flow.digest):
+                raise HTTPException(409, "Configuration changed during authorization")
+            controller_oauth.seal_grant(row, grant)
+            row.pop("oauthRequired", None)
+            row.get("bindings", {}).pop(profile.binding, None)
+            row.update(routes={}, recipes={}, review="", revision=uuid4().hex,
+                       status="pending", message="Account OAuth connected", next=0, attempts=0)
+            engine.store(session, identity, row)
+            return JSONResponse({"connected": True}, headers={"Cache-Control": "no-store"})
