@@ -406,6 +406,53 @@ Setup:
    the connector in Claude with the `/s/<slug>/mcp` URL. Claude discovers your AS
    and drives the sign-in.
 
+### One Cloudflare Tunnel for OAuth clients and local bearer tokens
+
+You can use the same public hostname, tunnel, and `/s/<slug>/mcp` endpoint for both
+interactive OAuth clients and automation that sends an mcpelevator token. The
+OAuth provider normally accepts only JWT access tokens from the authorization
+server. Turn on **Also accept local bearer tokens** in Settings → OAuth provider
+to also accept locally minted `mcpe_...` tokens on servers using `oauth` auth.
+The endpoint distinguishes the credentials by prefix: `mcpe_...` goes through the
+normal local-token validation and scope checks; any other bearer token must pass
+the configured JWT issuer, signature, audience, and optional identity checks.
+
+1. Use the **Shared baseline** and **Path C** setup above. For a Cloudflare Tunnel,
+   use the hostname and ingress from **Path A, Step 2**, forwarding to
+   `http://127.0.0.1:8080`. Set `MCPE_PUBLIC_BASE_URL` to that hostname, add it to
+   `allowed_hosts`, and keep the origin port loopback-only.
+2. Do **not** put a Cloudflare Access application in front of this hostname if
+   clients need to send mcpelevator bearer tokens directly. Access would require
+   its own identity/OAuth flow before requests reach mcpelevator, and it does not
+   pass an Access login as an `mcpe_...` token. A Cloudflare Tunnel alone provides
+   transport and a public HTTPS URL; mcpelevator's OAuth/JWT and local-token checks
+   authenticate the MCP endpoint. Keep control-plane auth enabled and use a
+   `control` token for `/api`.
+3. Configure the external authorization server, set the target server's auth to
+   `oauth`, and enable **Also accept local bearer tokens** under Settings → OAuth
+   provider. This is an instance-wide opt-in for local tokens on every
+   OAuth-protected server; each token's normal scope still applies.
+4. Add the same URL to each client. OAuth-capable clients use the authorization
+   server discovered from mcpelevator's protected-resource metadata and receive a
+   JWT. Scripts and clients that support custom headers send a local token:
+
+   ```bash
+   curl -i -H 'Authorization: Bearer mcpe_<token>' \\
+     https://mcp.example.com/s/<slug>/mcp
+   ```
+
+   Mint the local token in Settings → Tokens with scope `all` or the target
+   server's id. The token is shown once; store it as a secret. Do not use a
+   `control` token for the MCP endpoint.
+
+Both credential types reach the same endpoint through the same tunnel; they are
+not exchanged for one another. OAuth clients continue to use the external
+authorization server, while bearer clients must possess a valid, correctly scoped
+local token. A local token that is invalid or scoped to another server is rejected
+with the normal bearer error and is never tried as a JWT. This option applies to
+`/s/` endpoints using `oauth`; group membership still follows the group's configured
+provider and its normal member-exclusion rules.
+
 Caveats:
 
 - **DCR:** Claude web prefers Dynamic Client Registration. If your AS doesn't
