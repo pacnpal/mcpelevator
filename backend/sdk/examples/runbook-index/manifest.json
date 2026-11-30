@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 1,
+  "hostApi": "^1.0.0",
+  "id": "org.shift",
+  "name": "runbook-index",
+  "version": "1.0.0",
+  "requires": {"org.mcpelevator/runbook-studio": "1.0.0"},
+  "requests": ["publication.resources"],
+  "contributes": [
+    {
+      "point": "ui.slot@1",
+      "id": "guides",
+      "target": "org.mcpelevator/runbook-studio",
+      "slot": "server.detail",
+      "title": "Published guides",
+      "order": 10,
+      "control": {"type": "text", "field": "query", "label": "Filter guide URIs"},
+      "action": {"command": "find-guides", "label": "Find guides"}
+    },
+    {
+      "point": "command@1",
+      "id": "find-guides",
+      "operation": "publication.resources"
+    }
+  ]
+}

@@ -25,6 +25,7 @@
 	import type { ServerDetail, ServerTool, ServerUsage, ToolOverride } from '#lib/types.js';
 	import { effectiveWindowDays, toolBadge } from '#lib/usage.js';
 	import AccountSetup from '#lib/components/AccountSetup.svelte';
+	import DashboardSlots from '#lib/components/DashboardSlots.svelte';
 	import ConnectionCheck from '#lib/components/ConnectionCheck.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import DetachedDefinitionActions from '#lib/components/DetachedDefinitionActions.svelte';
@@ -1508,6 +1509,10 @@
 			{#if server.runner === 'command'}<AccountSetup serverId={server.id} />{/if}
 			<ConnectionCheck serverId={server.id} endpoint={server.urls.mcp} />
 		{/key}
+
+		{#if server.runner === 'publication'}
+			{#key server.id + '/' + server.command}<DashboardSlots serverId={server.id} />{/key}
+		{/if}
 
 		<!-- Configuration -->
 		<div

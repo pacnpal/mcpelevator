@@ -123,6 +123,34 @@ InvokeGrant = Annotated[
 ]
 
 
+class DashboardCommand(WireModel):
+    point: Literal["command@1"]
+    id: Name
+    operation: Literal["publication.resources"]
+
+
+class TextControl(WireModel):
+    type: Literal["text"]
+    field: Literal["query"]
+    label: str = Field(min_length=1, max_length=100)
+
+
+class CommandButton(WireModel):
+    command: Name
+    label: str = Field(min_length=1, max_length=100)
+
+
+class DashboardSlot(WireModel):
+    point: Literal["ui.slot@1"]
+    id: Name
+    target: str = Field(max_length=161)
+    slot: Literal["server.detail"]
+    order: int = Field(default=0, ge=-1000, le=1000)
+    title: str = Field(min_length=1, max_length=120)
+    control: TextControl
+    action: CommandButton
+
+
 class Package(WireModel):
     manifestVersion: Literal[1]
     hostApi: Literal["^1.0.0"]
@@ -130,19 +158,25 @@ class Package(WireModel):
     name: Name
     version: Version
     requests: list[
-        Literal["server.name", "server.publish", "server.plan", "workspace.change"]
+        Literal[
+            "server.name",
+            "server.publish",
+            "server.plan",
+            "workspace.change",
+            "publication.resources",
+        ]
         | InvokeGrant
     ] = Field(max_length=32)
     requires: dict[str, Version] = Field(max_length=16)
     worker: Worker | None = None
-    contributes: list[Blueprint | WorkflowStep | SkillPack] = Field(
-        min_length=1, max_length=32
-    )
+    contributes: list[
+        Blueprint | WorkflowStep | SkillPack | DashboardCommand | DashboardSlot
+    ] = Field(min_length=1, max_length=32)
 
     @model_validator(mode="after")
     def requires_executable_worker(self):
         if self.worker is None and any(
-            not isinstance(b, SkillPack) for b in self.contributes
+            isinstance(b, (Blueprint, WorkflowStep)) for b in self.contributes
         ):
             raise ValueError("Blueprints and workflow steps require a worker")
         return self
@@ -227,7 +261,21 @@ def validate_activation(candidate, installed, session):
         if peer.id == candidate.id or peer.id in candidate.package.requires
         for key in peer.blueprint_ids
     }
+    commands = {
+        entry.id: entry
+        for entry in candidate.package.contributes
+        if isinstance(entry, DashboardCommand)
+    }
+    for command in commands.values():
+        if command.operation not in candidate.package.requests:
+            raise HTTPException(409, f"Command requires {command.operation}")
     for entry in candidate.package.contributes:
+        if isinstance(entry, DashboardSlot) and (
+            entry.target not in peer_targets or entry.action.command not in commands
+        ):
+            raise HTTPException(
+                409, "Dashboard slot requires a blueprint peer and a declared command"
+            )
         if (
             isinstance(entry, WorkflowStep)
             and entry.target

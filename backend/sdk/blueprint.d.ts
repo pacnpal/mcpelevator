@@ -128,3 +128,23 @@ export interface SkillPackContribution {
   tools?: string[];
   files?: Record<string, string>;
 }
+
+/** An inline host-rendered panel on a published Server's detail page. */
+export interface DashboardSlotContribution {
+  point: 'ui.slot@1';
+  id: string;
+  target: string;
+  slot: 'server.detail';
+  order?: number;
+  title: string;
+  control: { type: 'text'; field: 'query'; label: string };
+  /** The local id of a command declared by this package. */
+  action: { command: string; label: string };
+}
+
+/** Requires approval of the matching operation in the package's requests. */
+export interface DashboardCommandContribution {
+  point: 'command@1';
+  id: string;
+  operation: 'publication.resources';
+}
