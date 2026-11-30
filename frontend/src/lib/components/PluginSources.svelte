@@ -1,0 +1,114 @@
+<script lang="ts">
+	import { request, errorMessage } from '#lib/api.js';
+	import { pluginPath, pluginPost, type Release } from '#lib/plugins.js';
+
+	let { staged }: { staged: () => Promise<void> } = $props();
+	let mode = $state<'browse' | 'direct' | 'add'>();
+	let busy = $state(false);
+	let error = $state('');
+	let message = $state('');
+	let url = $state('');
+	let search = $state('');
+	let source = $state('');
+	let sources = $state<{ repository: string }[]>([]);
+	let snapshot = $state<{ repository: string; synced_at: string | null; commit?: string; entries: Release[] }>();
+	let versions = $state<string[]>([]);
+	let tag = $state('');
+	const button = 'rounded border border-[var(--color-line)] px-3 py-1.5 disabled:opacity-50';
+	const field = 'rounded border border-[var(--color-line)] bg-[var(--color-surface)] px-2 py-1.5';
+
+	async function run(action: () => Promise<void>) {
+		busy = true;
+		error = message = '';
+		try { await action(); } catch (err) { error = errorMessage(err); }
+		finally { busy = false; }
+	}
+
+	async function browse() {
+		snapshot = await request(pluginPath + '/registry?registry=' + encodeURIComponent(source));
+		snapshot = await pluginPost('/registry/refresh', { url: source });
+	}
+
+	function open(value: typeof mode) {
+		mode = value;
+		url = tag = '';
+		versions = [];
+		snapshot = undefined;
+		error = message = '';
+		if (mode === 'browse') void run(async () => {
+			sources = await request(pluginPath + '/registries');
+			source = sources[0]?.repository;
+			if (source) await browse();
+		});
+	}
+
+	async function stage(release?: Release) {
+		await pluginPost('/stage', release ? {
+			registry: source, id: release.id, url: release.repository, tag: release.tag, digest: release.digest
+		} : { url, tag });
+		await staged();
+		message = 'Verified bytes are ready for local review.';
+	}
+</script>
+
+<section class="space-y-3 border-t border-[var(--color-line)] pt-3 text-sm">
+	<h3 class="font-medium">Find plugins</h3>
+	<div class="flex flex-wrap gap-2">
+		<button class={button} disabled={busy} onclick={() => open('browse')}>Browse registries</button>
+		<button class={button} disabled={busy} onclick={() => open('direct')}>Install from GitHub</button>
+		<button class={button} disabled={busy} onclick={() => open('add')}>Add registry</button>
+	</div>
+	{#if mode === 'browse'}
+		<label>Registry <select class={field} disabled={busy} bind:value={source} onchange={() => run(async () => { snapshot = undefined; await browse(); })}>
+			{#each sources as item}<option value={item.repository}>{item.repository}</option>{/each}
+		</select></label>
+		<button class={button} disabled={busy || !source} onclick={() => run(browse)}>Refresh</button>
+		{#if source && source !== sources[0]?.repository}
+			<button class={button} disabled={busy} onclick={() => run(async () => {
+				await request(pluginPath + '/registry?registry=' + encodeURIComponent(source), {method: 'DELETE'});
+				sources = sources.filter(s => s.repository !== source); source = sources[0].repository;
+				snapshot = undefined; await browse();
+			})}>Remove registry</button>
+		{/if}
+		{#if snapshot?.synced_at}
+			<p>Last successful sync {new Date(snapshot.synced_at).toLocaleString()} · <code>{snapshot.commit?.slice(0, 12)}</code></p>
+			<label>Search listings <input class={field} bind:value={search} type="search" /></label>
+			{#each snapshot.entries.filter(e => [e.id, e.summary, e.repository, e.version, ...e.contributions].join(' ').toLowerCase().includes(search.toLowerCase())) as entry}
+				<div class="space-y-1 border-t border-[var(--color-line)] py-2">
+					<strong>{entry.id} · {entry.version}</strong>
+					<p>{entry.summary}</p>
+					<p>Published by {entry.repository} · Reviewed by {entry.reviewed_by}</p>
+					<p>Host API {entry.host_api} · {entry.runtime === 'static' ? 'Static package' : entry.runtime + ' · runs with the gateway OS identity'}</p>
+					{#if entry.status === 'withdrawn'}<p>Withdrawn · {entry.reason} <a class="underline" href={entry.advisory}>Advisory</a></p>
+					{:else}<button class={button} disabled={busy} onclick={() => run(() => stage(entry))}>Stage {entry.tag}</button>{/if}
+				</div>
+			{:else}<p>No matching releases.</p>{/each}
+		{/if}
+	{:else if mode}
+		<form class="flex flex-wrap items-end gap-2" onsubmit={(event) => { event.preventDefault(); void run(async () => {
+			if (mode === 'add') {
+				const added = await pluginPost<{repository: string}>('/registries', {url});
+				mode = 'browse'; sources = await request(pluginPath + '/registries'); source = added.repository;
+				snapshot = await request(pluginPath + '/registry?registry=' + encodeURIComponent(source));
+			} else {
+				versions = await pluginPost('/github/resolve', {url}); tag = versions[0] ?? '';
+				if (!tag) message = 'No compatible immutable release found. For older releases, enter the exact release URL.';
+			}
+		}); }}>
+			<label>{mode === 'direct' ? 'Publisher repository or release URL' : 'GitHub registry repository'}
+				<input class={field} required disabled={busy} bind:value={url} oninput={() => { versions = []; tag = ''; }} placeholder="owner/repository" />
+			</label>
+			<button class={button} disabled={busy}>{mode === 'direct' ? 'Find versions' : 'Add registry source'}</button>
+		</form>
+		{#if mode === 'direct' && versions.length}
+			<p>Direct from publisher · {url}</p>
+			<label>Release <select class={field} bind:value={tag}>{#each versions as version}<option>{version}</option>{/each}</select></label>
+			<button class={button} disabled={busy} onclick={() => run(() => stage())}>Stage for review</button>
+		{/if}
+	{/if}
+	{#if busy}<p role="status">Contacting GitHub…</p>{/if}
+	{#if error}<p role="alert">{error}</p>{/if}
+	{#if message}<p role="status">{message}</p>{/if}
+	<p><a class="underline" href="https://pacnpal.github.io/mcpelevator-plugins/">Community directory</a> ·
+		<a class="underline" href="https://github.com/pacnpal/mcpelevator-plugins/blob/main/CONTRIBUTING.md">Submit a release</a></p>
+</section>

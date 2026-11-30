@@ -1,13 +1,12 @@
 """Typed setup providers from the same digest-approved operator plugin mount."""
 
-import hashlib
 import re
 from dataclasses import dataclass
 
 from app.db import repo
-from app.plugins.mount import manifests
+from app.plugins.mount import STATIC_LIMIT, load_packages
 from app.plugins.recipes import pin_key
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter
 from sdk.mcpe_recipe.setup import SetupProvider
 
 _contract = TypeAdapter(SetupProvider)
@@ -37,39 +36,28 @@ class InstalledProvider:
         }
 
 
-def providers(*, inventory=False):
-    found = []
-    for path in manifests(inventory=inventory):
-        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
-            continue
-        try:
-            with path.open("rb") as stream:
-                data = stream.read(16_385)
-            if len(data) > 16_384:
-                continue
-            item = _contract.validate_json(data, strict=True, extra="forbid")
-        except (OSError, ValidationError):
-            continue
-        if (
-            (item.namespace, item.name) == (path.parent.name, path.stem)
-            and re.fullmatch("[0-9a-f]{40}", item.repo_ref)
-            and re.fullmatch("[A-Z][A-Z0-9_]*_PROFILE", item.profile_env)
-            and (
-                item.vault_env is None
-                or re.fullmatch("[A-Z][A-Z0-9_]*_STORAGE", item.vault_env)
-            )
-            and all(
-                argv and all(arg and "\x00" not in arg for arg in argv)
-                for argv in (item.runtime, item.login, item.verify, item.logout)
-            )
-        ):
-            found.append(InstalledProvider(item, hashlib.sha256(data).hexdigest()))
-    return found
+def parse_provider(data, digest):
+    item = _contract.validate_json(data, strict=True, extra="forbid")
+    if not (
+        re.fullmatch("[0-9a-f]{40}", item.repo_ref)
+        and re.fullmatch("[A-Z][A-Z0-9_]*_PROFILE", item.profile_env)
+        and (item.vault_env is None or re.fullmatch("[A-Z][A-Z0-9_]*_STORAGE", item.vault_env))
+        and all(
+            argv and all(arg and "\x00" not in arg for arg in argv)
+            for argv in (item.runtime, item.login, item.verify, item.logout)
+        )
+    ):
+        raise ValueError("Invalid setup provider")
+    return InstalledProvider(item, digest)
+
+
+def providers(*, inventory=False, session=None):
+    return load_packages(parse_provider, STATIC_LIMIT, inventory=inventory, session=session)
 
 
 def approved_provider(session, server):
     matches = []
-    for item in providers():
+    for item in providers(session=session):
         p = item.provider
         if (
             server.runner == p.runner

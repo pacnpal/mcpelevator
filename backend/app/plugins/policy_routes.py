@@ -43,7 +43,7 @@ def bind(server_id: str, body: Selection, session: Database, principal: Admin):
         session.expire_all()
         server = _server(session, server_id)
         available = {}
-        for item in packages(PolicyPackage):
+        for item in packages(PolicyPackage, session=session):
             if item.review(session)["enabled"]:
                 for contribution in item.package.contributes:
                     key = f"{item.package.id}/{contribution.id}"

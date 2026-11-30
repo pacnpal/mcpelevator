@@ -1,4 +1,6 @@
 <script lang="ts">
+	import PluginSources from './PluginSources.svelte';
+	import ManagedPlugin from './ManagedPlugin.svelte';
 	import { onMount } from 'svelte';
 	import { submit } from '#lib/publication.js';
 	import { errorMessage } from '#lib/api.js';
@@ -64,17 +66,24 @@
 			</div>
 		{/if}
 	{/each}
-	{#each rows as row (row.namespace + '/' + row.name)}
+	{#each rows.filter(row => !report?.managed?.some(p => p.id === row.namespace + '/' + row.name)) as row (row.namespace + '/' + row.name)}
 		<div class="space-y-2 border-t border-[var(--color-line)] pt-3 text-sm">
 			<h3 class="font-medium">{row.namespace}/{row.name} · {row.version}</h3>
 			<p class="break-all">SHA-256 <code>{row.digest}</code></p>
+			<p>Supplied by operator mount</p>
 			<p>Requested grants · {row.grants.join(', ')}</p>
 			<button class="rounded-lg border border-[var(--color-line)] px-3 py-1.5"
 				disabled={busy} onclick={() => update(() => setApproval(row))}>{row.enabled ? 'Disable' : report?.recovery_mode ? 'Approve for next normal boot' : 'Approve and enable'}</button>
 		</div>
 	{:else}
-		{#if !error}
+		{#if !error && !report?.managed?.length}
 			<p class="text-sm text-[var(--color-ink-muted)]">{busy ? 'Loading plugins…' : 'No plugin packages mounted.'}</p>
 		{/if}
 	{/each}
+	{#if report}
+		{#each report.managed ?? [] as item (item.id)}
+			<ManagedPlugin {item} {report} {rows} {busy} {update} />
+		{/each}
+	{/if}
+	{#if !report?.recovery_mode}<PluginSources staged={load} />{/if}
 </section>

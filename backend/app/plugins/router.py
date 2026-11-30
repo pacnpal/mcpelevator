@@ -2,18 +2,15 @@
 
 from typing import Annotated
 
-from app.account_setup.providers import providers as setup_providers
 from app.api.util import copy_base_url
 from app.auth import policy
-from app.auth.principal import Principal, admin_now, current_principal, require_admin
-from app.catalog.contributed import CatalogPackage
-from app.catalog.contributed import packages as catalog_packages
+from app.auth.principal import Principal, current_principal, require_admin
 from app.db import get_session, repo
 from app.groups import registry
-from app.plugins.blueprints import Installed, packages, validate_activation
+from app.plugins import managed, registry_routes
+from app.plugins.inventory import check_approval, installed, save
 from app.plugins.recipes import discover, pin_key
 from app.plugins.recovery import recovery_report
-from app.plugins.tool_policy import PolicyPackage
 from app.registry import service
 from app.registry.settings import default_auth_provider
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -23,19 +20,12 @@ from sqlmodel import Session
 router = APIRouter(prefix="/settings/plugins")
 
 
-def _installed_plugins():
-    return [
-        *discover(inventory=True),
-        *packages(inventory=True),
-        *catalog_packages(inventory=True),
-        *setup_providers(inventory=True),
-        *packages(PolicyPackage, inventory=True),
-    ]
+router.include_router(registry_routes.router)
 
 
 @router.get("", dependencies=[Depends(require_admin)])
 def inventory(session: Annotated[Session, Depends(get_session)]):
-    return [bundle.review(session) for bundle in _installed_plugins()]
+    return [bundle.review(session) for bundle in installed(session)]
 
 
 @router.get("/recovery")
@@ -43,13 +33,27 @@ def recovery(
     session: Annotated[Session, Depends(get_session)],
     principal: Annotated[Principal, Depends(require_admin)],
 ):
-    return recovery_report(session, inventory(session), principal)
+    peers = installed(session)
+    report = recovery_report(session, [p.review(session) for p in peers], principal)
+    selected = repo.setting_get(session, managed.ACTIVE, {})
+    report["managed"] = [
+        {
+            **item,
+            "id": identity,
+            "selected": selected.get(identity),
+            "dependents": managed.dependents(session, identity, peers),
+        }
+        for identity, item in managed.state(session).items()
+    ]
+    report["withdrawals"] = repo.setting_get(session, managed.WITHDRAWN, {})
+    return report
 
 
 class Approval(BaseModel):
     model_config = ConfigDict(extra="forbid")
     digest: str
     grants: list[str]
+    revision: int | None = None
 
 
 @router.put("/{namespace}/{name}/approval", status_code=204)
@@ -61,33 +65,22 @@ def approve(
     principal: Annotated[Principal, Depends(require_admin)],
 ):
     with service.config_write_lock():
-        installed = _installed_plugins()
+        session.expire_all()
+        peers = installed(session)
+        identity = f"{namespace}/{name}"
+        item = managed.state(session).get(identity)
+        if item:
+            return managed.approve(session, principal, identity, pin, item, peers)
         key = pin_key(namespace, name)
-        matches = [bundle for bundle in installed if bundle.pin_key == key]
+        matches = [bundle for bundle in peers if bundle.pin_key == key]
         if not matches:
             raise HTTPException(404, "Package not found")
         if len(matches) > 1:
             raise HTTPException(409, f"Duplicate plugin ID: {namespace}/{name}")
 
         bundle = matches[0]
-        expected = bundle.pin
-        if pin.digest != expected["digest"] or sorted(pin.grants) != sorted(
-            expected["grants"]
-        ):
-            raise HTTPException(
-                409, "Package or grants changed. Review the current inventory."
-            )
-        if isinstance(bundle, Installed):
-            peers = [
-                p
-                for p in installed
-                if isinstance(p, Installed) and type(p.package) is type(bundle.package)
-            ]
-            validate_activation(bundle, peers, session)
-        if isinstance(bundle, CatalogPackage):
-            catalogs = [p for p in installed if isinstance(p, CatalogPackage)]
-            bundle.validate_activation(catalogs, session)
-        write_pin(session, principal, key, expected)
+        check_approval(bundle, peers, pin, session)
+        save(session, principal, {key: bundle.pin})
 
 
 @router.delete("/{namespace}/{name}/approval", status_code=204)
@@ -98,17 +91,26 @@ def disable(
     principal: Annotated[Principal, Depends(require_admin)],
 ):
     with service.config_write_lock():
-        key = pin_key(namespace, name)
-        if repo.setting_get(session, key) is not None:
-            write_pin(session, principal, key, None)
+        session.expire_all()
+        managed.disable(session, principal, f"{namespace}/{name}")
 
 
-def write_pin(session: Session, principal: Principal, key: str, value: dict | None):
-    def guard(s):
-        if not admin_now(s, principal):
-            raise HTTPException(403, "Admin role required")
-
-    repo.setting_set_many(session, {key: value}, guard=guard)
+@router.delete("/{namespace}/{name}/managed", status_code=204)
+def remove(
+    namespace: str,
+    name: str,
+    revision: int,
+    session: registry_routes.Database,
+    principal: registry_routes.Admin,
+):
+    with service.config_write_lock():
+        session.expire_all()
+        identity = f"{namespace}/{name}"
+        report = recovery(session, principal)
+        bindings = next(
+            (row["servers"] for row in report["packages"] if row["id"] == identity), []
+        )
+        managed.remove(session, principal, identity, revision, bindings)
 
 
 @router.get("/recipes")
@@ -138,7 +140,7 @@ def recipes(
         if auth == "inherit":
             auth = default_auth_provider(session)
     results = []
-    for bundle in discover():
+    for bundle in discover(session=session):
         if bundle.review(session)["enabled"]:
             recipe = bundle.recipe
             config = {recipe["urlField"]: url}
