@@ -1,6 +1,6 @@
 name: Build and Push Docker Image
 
-# Builds the multi-arch image and pushes it to GHCR (ghcr.io/pacnpal/mcpelevator).
+# Builds the multi-arch image and pushes it to GHCR (ghcr.io/mcpelevator/mcpelevator).
 #
 # Runs on GitHub-hosted runners (ubuntu-latest). Docker and buildx are
 # pre-installed on GitHub-hosted runners, and arm64 layers are built via QEMU.
