@@ -7,7 +7,7 @@ import SettingsPage from './+page.svelte';
 vi.mock('$app/state', async () => ({ page: (await import('../login/fakePage.svelte')).page }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
-it('shows the Plugins panel when an admin opens Runtime', async () => {
+it('shows the Plugins panel through its admin Settings link', async () => {
 	page.url = new URL('/settings', window.location.href);
 	const responses: Record<string, unknown> = {
 		'/api/auth/status': { authenticated: true, user: { role: 'admin' } },
@@ -38,14 +38,14 @@ it('shows the Plugins panel when an admin opens Runtime', async () => {
 	});
 	const component = mount(SettingsPage, { target });
 	try {
-		const runtime = await vi.waitFor(() => {
+		const plugins = await vi.waitFor(() => {
 			const link = Array.from(target.querySelectorAll<HTMLAnchorElement>('nav a'))
-				.find((link) => link.textContent?.trim() === 'Runtime');
-			if (!link) throw new Error('Runtime link did not render');
+				.find((link) => link.textContent?.trim() === 'Plugins');
+			if (!link) throw new Error('Plugins link did not render');
 			return link;
 		});
-		runtime.click();
-		await vi.waitFor(() => expect(runtime.getAttribute('aria-current')).toBe('page'));
+		plugins.click();
+		await vi.waitFor(() => expect(plugins.getAttribute('aria-current')).toBe('page'));
 		await vi.waitFor(() => expect(target.textContent).toContain('No plugin packages mounted.'));
 	} finally {
 		await unmount(component);

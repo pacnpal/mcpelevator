@@ -82,3 +82,67 @@ it('resumes the signed-in admin’s exact staged upgrade after a normal boot', a
 		vi.unstubAllGlobals();
 	}
 });
+
+it('checks the publisher, stages its update and waits for local grant approval', async () => {
+	const id = 'io.github.example/worker';
+	const origin = { direct: { repository: 'direct', reviewed_by: null } };
+	const first = { id, repository: 'example/worker', version: '1.0.0', tag: 'v1.0.0', digest: 'a'.repeat(64),
+		grants: ['server.name'], dependencies: {}, contributions: ['server.blueprint@1'], runtime: 'python',
+		host_api: '^1.0.0', sources: origin, approved_before: true };
+	const second = { ...first, version: '1.1.0', tag: 'v1.1.0', digest: 'b'.repeat(64),
+		grants: [...first.grants, 'server.publish'], approved_before: false };
+	const releases: Record<string, typeof first> = { [first.digest]: first };
+	const item = { id, revision: 1, selected: first.digest, staged: null as string | null,
+		dependents: [], mount_conflict: false, releases };
+	const requests: string[] = [];
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/auth/status') return Response.json({ authenticated: true });
+		if (url.endsWith('/recovery')) return Response.json({ recovery_mode: false, withdrawals: {},
+			managed: [item], packages: [{ id, servers: [{id:'lab', name:'Lab Server', kind:'publication', digest:first.digest}] }] });
+		if (url.endsWith('/updates')) {
+			requests.push('check');
+			return Response.json({ errors: {}, packages: { [id]: { selected: first.digest, options: [{
+				source: null, repository: first.repository, tag: second.tag, digest: second.digest, reviewed_by: null
+			}] } } });
+		}
+		if (url.endsWith('/stage')) {
+			expect(JSON.parse(String(init?.body))).toEqual({ registry:null, url:first.repository, id,
+				tag:second.tag, digest:second.digest, update_from:first.digest });
+			requests.push('stage');
+			item.releases[second.digest] = second;
+			item.staged = second.digest;
+			item.revision++;
+			return new Response(null, {status:204});
+		}
+		if (url.endsWith('/approval')) {
+			expect(JSON.parse(String(init?.body))).toEqual({ digest:second.digest, grants:second.grants, revision:2 });
+			requests.push('approve');
+			item.selected = second.digest;
+			item.staged = null;
+			second.approved_before = true;
+			return new Response(null, {status:204});
+		}
+		return Response.json([{namespace:'io.github.example', name:'worker', ...item.releases[item.selected], enabled:true}]);
+	});
+	const root = document.createElement('div');
+	const component = mount(Plugins, {target: root});
+	const button = (label: string) => Array.from(root.querySelectorAll('button')).find(b => b.textContent?.trim() === label);
+	try {
+		await vi.waitFor(() => expect(button('Check for updates')).toBeDefined());
+		button('Check for updates')!.click();
+		await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+		expect(root.textContent).toContain('Newer release · v1.1.0');
+		button('Review update')!.click();
+		await vi.waitFor(() => expect(button('Approve update')).toBeDefined());
+		expect(requests).toEqual(['check', 'stage']);
+		expect(item.selected).toBe(first.digest);
+		expect(root.textContent).toContain('Grants added · server.publish');
+		expect(root.textContent).toContain('Lab Server (publication)');
+		button('Approve update')!.click();
+		await vi.waitFor(() => expect(root.textContent).toContain('Selected 1.1.0 · Approved'));
+		expect(requests).toEqual(['check', 'stage', 'approve']);
+	} finally {
+		await unmount(component);
+		vi.unstubAllGlobals();
+	}
+});

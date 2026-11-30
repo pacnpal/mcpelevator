@@ -47,7 +47,8 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
     <td><img src="docs/screenshots/settings-about.png" alt="Settings — About: version, signed-in user, instance URL and project links"><br><b>About</b> — the running version, who you're signed in as, and the instance URL.</td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/usage.png" alt="Usage dashboard — totals, calls over time, an activity grid, and a per-tool breakdown"><br><b>Usage</b> — what every server and tool is actually being called, and what never is.</td>
+    <td><img src="docs/screenshots/settings-plugins.png" alt="Plugins section with registry and GitHub installation options"><br><b>Plugins</b> — browse reviewed releases, install from GitHub, or add an independent registry.</td>
+    <td><img src="docs/screenshots/usage.png" alt="Usage dashboard — totals, calls over time, an activity grid, and a per-tool breakdown"><br><b>Usage</b> — what every server and tool is actually being called, and what never is.</td>
   </tr>
 </table>
 
@@ -827,6 +828,23 @@ answer it cached. The file is a cache: delete it and the next sync rebuilds it.
 Adding another directory is a small plugin: one `Source` module + one line in the source
 registry — see [`backend/app/catalog/README.md`](backend/app/catalog/README.md).
 
+### Install and publish gateway plugins
+
+Open **Settings → Plugins** as an administrator.
+
+| Entry point | How to use it |
+|---|---|
+| Browse registries | Choose the community registry, search for a package, compare its publisher and registry reviewer, and stage an exact version. |
+| Install from GitHub | Paste a public publisher repository or release URL, choose a tag and stage it. The gateway labels this acquisition **Direct from publisher**. |
+| Add registry | Enter a public GitHub repository that publishes a v1 index. The gateway verifies the repository identity on refresh. |
+| Offline mount | Place the SDK-packed file at `<data_dir>/plugins/<namespace>/<name>.json` and review it in Settings. |
+
+Staging verifies the immutable release, asset ID, SHA-256 and SDK package. Review its dependencies, grants, runtime and affected Servers before choosing **Approve and enable**. Executable workers run with the gateway OS identity. Staging an update keeps the selected revision running. Changing the selection commits its digest and grants together. Existing publications and bound tool policies retain their original pins. Use the Server upgrade preview for a publication or explicitly review a replacement tool-policy binding.
+
+Choose **Check for updates** to check selected plugins against their original registries and direct publishers. Choose a release, click **Review update**, compare the grants and affected Servers, then click **Approve update**. Direct checks read GitHub release metadata and verify the plugin ID and bytes when you stage the chosen version. Refreshing a registry also shows withdrawal advisories. A failed refresh leaves the last successful snapshot and sync time visible. To roll back, choose **Approve rollback** on a retained local release. The gateway rechecks the bytes, grants and dependencies. Disable revokes the saved approval. Removal requires resolving bound Servers and enabled dependents first. Removing a registry leaves local approvals and release provenance available.
+
+Authors can start with the [publisher template](https://github.com/pacnpal/mcpelevator-plugin-template), keep source and issues in their own repositories, and publish the packed file as `plugin.mcpe.json` on an immutable GitHub Release. A direct install works as soon as the publisher releases it. Each community listing needs a separate review. [Community directory](https://pacnpal.github.io/mcpelevator-plugins/) · [Submission and ownership guide](https://github.com/pacnpal/mcpelevator-plugins/blob/main/CONTRIBUTING.md) · [Pilot release](https://github.com/pacnpal/mcpelevator-plugin-client-recipe/releases/tag/v0.1.0)
+
 ### Recover an interrupted plugin upgrade
 
 Restart the gateway with `MCPE_PLUGIN_RECOVERY=true` and its existing data directory. The built-in control MCP and detached Servers can serve during recovery. The gateway suspends publication runtimes and refuses requests to Servers with a required tool policy. Server definitions and their revision history stay available.
@@ -853,7 +871,8 @@ Restart with `MCPE_PLUGIN_RECOVERY=false`. The admin who previewed an upgrade ca
 | `MCPE_GLAMA_API_KEY` | _(none)_ | API key for the Glama directory ([create one](https://glama.ai/settings/api-keys)); the catalog only offers Glama when it's set |
 | `MCPE_CONTROL_MCP` | `true` | Provision the built-in mcpelevator MCP server on boot when it's missing; `false` skips that (an existing one stays, turn it off in Settings) |
 | `MCPE_EXPERIMENTAL_WORKBOOK_UPLOADS` | `false` | Enable the [pinned experimental workbook upload profile](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md) on direct loopback `/api/mcp` for named Login tokens and compatible MCP clients. Requires debug tracing off. Released-client compatibility is pending. |
-| `MCPE_PLUGIN_RECOVERY` | `false` | Suspend mounted plugins during boot and serving so an admin can repair approvals and Server bindings. |
+| `MCPE_PLUGIN_DISCOVERY` | `true` | Allow admin-initiated public GitHub requests in Settings. Disable to use cached and mounted packages offline. |
+| `MCPE_PLUGIN_RECOVERY` | `false` | Suspend mounted and managed plugins during boot and serving so an admin can repair approvals and Server bindings. |
 | `MCPE_LIFECYCLE_SUBSCRIBER_URL` | _(none)_ | Opt-in HTTP(S) destination for the instance-wide lifecycle subscriber |
 | `MCPE_LIFECYCLE_SUBSCRIBER_TOKEN` | _(none)_ | Dedicated bearer token for the lifecycle subscriber's endpoint |
 | `MCPE_CF_ACCESS_TEAM_DOMAIN` | _(none)_ | Cloudflare Access team domain (`myteam.cloudflareaccess.com`). With `MCPE_CF_ACCESS_AUD`, the built-in server accepts Cloudflare Access sign-ins; see **Manage mcpelevator from an agent** |

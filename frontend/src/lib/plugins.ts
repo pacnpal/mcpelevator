@@ -1,6 +1,11 @@
 import { request } from './api';
 
-const plugins = '/settings/plugins';
+export const pluginPath = '/settings/plugins';
+const plugins = pluginPath;
+
+export function pluginPost<T>(path: string, body: unknown) {
+	return request<T>(pluginPath + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+}
 
 export interface PluginReview {
 	namespace: string;
@@ -18,7 +23,32 @@ export interface ClientRecipe {
 
 export const inventory = () => request<PluginReview[]>(plugins);
 
+export interface Release {
+	id: string; version: string; tag: string; digest: string; repository: string;
+	host_api: string; runtime: string; contributions: string[]; grants: string[];
+	dependencies: Record<string, string>;
+	summary: string; reviewed_by: string; status: string; reason?: string; advisory?: string;
+}
+
+export interface UpdateOption {
+	source: string | null; repository: string; tag: string; digest: string; reviewed_by: string | null;
+}
+
+export interface UpdateCheck {
+	packages: Record<string, { selected: string; options: UpdateOption[] }>;
+	errors: Record<string, string>;
+}
+
+export interface Managed {
+	id: string; mount_conflict: boolean; updates?: UpdateOption[]; selected: string | null; staged: string | null; revision: number; dependents: string[];
+	releases: Record<string, Omit<Release, 'summary' | 'reviewed_by' | 'status'> & {
+		also_listed?: Record<string, string>; approved_before: boolean; sources: Record<string, { repository: string; reviewed_by: string | null }>;
+	}>;
+}
+
 export interface RecoveryReport {
+	managed?: Managed[];
+	withdrawals?: Record<string, {source: string; reason: string; advisory: string}>;
 	recovery_mode: boolean;
 	staged_upgrades: { server_id: string; name: string; blueprint: string; version: string; preview_id: string }[];
 	packages: {

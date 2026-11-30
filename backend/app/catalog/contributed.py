@@ -1,7 +1,6 @@
 """Operator-approved catalog.source@1 contributions."""
 
 import asyncio
-import hashlib
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -18,7 +17,7 @@ from app.config import get_settings
 from app.db import repo
 from app.db.models import RUNNERS
 from app.plugins.blueprints import Name, Namespace, Version, WireModel
-from app.plugins.mount import manifests
+from app.plugins.mount import STATIC_LIMIT, load_packages
 from app.plugins.recipes import pin_key
 
 _RESPONSE_LIMIT = 1024 * 1024
@@ -205,25 +204,15 @@ class CatalogPackage:
         return result.model_dump()
 
 
-def packages(*, inventory=False) -> list[CatalogPackage]:
-    found = []
-    for path in manifests(inventory=inventory):
-        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
-            continue
-        try:
-            with path.open("rb") as stream:
-                data = stream.read(16_385)
-            if len(data) > 16_384:
-                continue
-            manifest = Manifest.model_validate_json(data)
-        except (OSError, ValidationError):
-            continue
-        if (manifest.id, manifest.name) == (path.parent.name, path.stem):
-            found.append(CatalogPackage(manifest, hashlib.sha256(data).hexdigest()))
-    return found
+def parse_catalog(data, digest):
+    return CatalogPackage(Manifest.model_validate_json(data), digest)
+
+
+def packages(*, inventory=False, session=None) -> list[CatalogPackage]:
+    return load_packages(parse_catalog, STATIC_LIMIT, inventory=inventory, session=session)
 
 
 def approved_sources(session: Session) -> list[CatalogPackage]:
-    approved = [item for item in packages() if item.approved(session)]
+    approved = [item for item in packages(session=session) if item.approved(session)]
     counts = Counter(item.id for item in approved)
     return [item for item in approved if counts[item.id] == 1]

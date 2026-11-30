@@ -1,12 +1,11 @@
 """Read bounded, self-contained blueprint packages from the operator's plugin mount."""
 
-import hashlib
 from collections import Counter
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from app.db import repo
-from app.plugins.mount import manifests
+from app.plugins.mount import MAX_PACKAGE_BYTES, load_packages
 from app.plugins.recipes import pin_key
 from fastapi import HTTPException
 from pydantic import (
@@ -316,25 +315,11 @@ class Installed:
         }
 
 
-MAX_PACKAGE_BYTES = 131_072
+def packages(manifest_type=Package, *, root=None, inventory=False, session=None) -> list[Installed]:
+    def parse(data, digest):
+        return Installed(manifest_type.model_validate_json(data), digest)
 
-
-def packages(manifest_type=Package, *, root=None, inventory=False) -> list[Installed]:
-    found = []
-    for path in manifests(root, inventory=inventory):
-        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
-            continue
-        try:
-            with path.open("rb") as stream:
-                data = stream.read(MAX_PACKAGE_BYTES + 1)
-            if len(data) > MAX_PACKAGE_BYTES:
-                continue
-            package = manifest_type.model_validate_json(data)
-        except (OSError, ValidationError):
-            continue
-        if (package.id, package.name) == (path.parent.name, path.stem):
-            found.append(Installed(package, hashlib.sha256(data).hexdigest()))
-    return found
+    return load_packages(parse, MAX_PACKAGE_BYTES, root=root, inventory=inventory, session=session)
 
 
 def collisions(entries):
@@ -464,7 +449,7 @@ def dependencies(candidate, by_id):
 
 
 def approved_packages(session, root=None):
-    approved = {p.id: p for p in packages(root=root) if p.review(session)["enabled"]}
+    approved = {p.id: p for p in packages(root=root, session=session) if p.review(session)["enabled"]}
     ambiguous = collisions(approved.values())
     return {
         k: p for k, p in approved.items() if ambiguous.isdisjoint(p.contribution_ids)

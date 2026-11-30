@@ -84,6 +84,13 @@
   wait_for: document.body.innerText.includes('Access tokens')
   wait: 400
 
+# Settings → Plugins — all three acquisition paths, available before a first sync.
+- output: docs/screenshots/settings-plugins.png
+  url: http://localhost:8080/settings?tab=plugins
+  width: 1440
+  wait_for: document.body.innerText.includes('Install from GitHub')
+  wait: 400
+
 # Settings → Help — client URLs, common tasks, troubleshooting, docs.
 - output: docs/screenshots/settings-help.png
   url: http://localhost:8080/settings?tab=help

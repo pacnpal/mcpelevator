@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import Server
 from app.plugins.blueprints import MAX_PACKAGE_BYTES
+from app.plugins.mount import ACTIVE, selected_path
 from app.plugins.recipes import pin_key
 
 
@@ -67,9 +68,10 @@ def _file_identity(info):
     return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size
 
 
-def _mounted_digest(package):
-    namespace, name = package.split("/")
-    path = get_settings().data_dir / "plugins" / namespace / f"{name}.json"
+def _mounted_digest(package, selected):
+    path = selected_path(get_settings().data_dir / "plugins", package, selected.get(package))
+    if path is None:
+        return None
     try:
         info = path.lstat()
         if path.parent.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PACKAGE_BYTES:
@@ -82,12 +84,13 @@ def _mounted_digest(package):
 def approved(session, bindings):
     if bindings and get_settings().plugin_recovery:
         return False
+    selected = repo.setting_get(session, ACTIVE, {}) if bindings else {}
     for binding in bindings:
         key = pin_key(*binding["package"].split("/"))
         expected = {"digest": binding["digest"], "grants": []}
         if repo.setting_get(session, key) != expected:
             return False
-        if _mounted_digest(binding["package"]) != binding["digest"]:
+        if _mounted_digest(binding["package"], selected) != binding["digest"]:
             return False
     return True
 
