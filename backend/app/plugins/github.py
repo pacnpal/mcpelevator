@@ -45,7 +45,6 @@ class GitHub:
         accept="application/vnd.github+json",
         asset=False,
         etag=None,
-        missing_ok=False,
     ):
         headers = {"Accept": accept, "Accept-Encoding": "identity"}
         if etag:
@@ -56,8 +55,6 @@ class GitHub:
             with self.client.stream(
                 "GET", url, headers=headers, follow_redirects=False
             ) as res:
-                if res.status_code == 404 and missing_ok:
-                    return None, None
                 if res.status_code == 304 and etag:
                     return None, etag
                 if res.is_redirect and asset:
@@ -152,37 +149,46 @@ class GitHub:
         if tag:
             return self.release_options(url)
         self.repository(name)
+        manifests = self.manifests(name)
+        published = {}
+        for option in self.release_options(name) if manifests else []:
+            package, _, version = option["tag"].rpartition("-v")
+            if package in manifests:
+                published.setdefault(package, {})[version] = option["digest"]
         result = []
-        for pkg, doc in sorted(self.manifests(name).items()):
-            tag = f"{pkg}-v{doc['version']}"
-            data, _ = self.read(f"/repos/{name}/releases/tags/{tag}", missing_ok=True)
-            release = json.loads(data) if data else None
-            asset = (
-                self.package_asset(release)
-                if release
-                and not release["draft"]
-                and release.get("immutable") is True
-                and release["tag_name"] == tag
-                else None
-            )
-            result.append(
-                {
-                    **doc,
-                    "id": f"{doc['namespace']}/{pkg}",
-                    "tag": tag,
-                    "digest": asset["digest"][7:] if asset else None,
-                }
-            )
+        for package, doc in sorted(manifests.items()):
+            versions = published.get(package, {})
+            versions.setdefault(doc["version"], None)
+            for version in sorted(
+                versions, key=lambda v: tuple(map(int, v.split("."))), reverse=True
+            ):
+                result.append(
+                    {
+                        **doc,
+                        "id": f"{doc['namespace']}/{package}",
+                        "version": version,
+                        "tag": f"{package}-v{version}",
+                        "digest": versions[version],
+                    }
+                )
         return result
+
+    def releases(self, name, tag):
+        if tag:
+            yield self.json(f"/repos/{name}/releases/tags/{tag}")
+            return
+        for page in range(1, 42):
+            batch = self.json(f"/repos/{name}/releases?per_page=25&page={page}")
+            if page == 41 and batch:
+                raise ValueError("Repository release history exceeds 1000 releases")
+            yield from batch
+            if len(batch) < 25:
+                return
 
     def release_options(self, url):
         name, tag = coordinates(url)
-        if tag:
-            releases = [self.json(f"/repos/{name}/releases/tags/{tag}")]
-        else:
-            releases = self.json(f"/repos/{name}/releases?per_page=100")
         options = []
-        for release in releases:
+        for release in self.releases(name, tag):
             if (
                 release["draft"]
                 or release.get("immutable") is not True

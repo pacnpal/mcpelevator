@@ -264,7 +264,8 @@ def check_updates(session: Database, principal: Admin):
                 else:
                     candidates = []
                 if any("-v" not in row["tag"] for row in rows):
-                    candidates.extend(github.release_options(name))
+                    seen = {c["tag"] for c in candidates}
+                    candidates.extend(c for c in github.release_options(name) if c["tag"] not in seen)
         except HTTPException as exc:
             errors[name] = exc.detail
             continue

@@ -576,6 +576,12 @@ def test_shared_repository_scopes_versions_and_updates_by_plugin(isolated, githu
                 },
             ).raise_for_status()
         latest = recipe("studio-view", "1.1.0")
+        # An unpublished bump on the default branch must leave older releases installable.
+        key = "extensions/studio-view/info.yml"
+        github.manifests[key] = github.manifests[key].replace(b"1.1.0", b"1.2.0")
+        choices = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
+        assert [(o["version"], o["digest"]) for o in choices if o["id"] == console.id] == [
+            ("1.2.0", None), ("1.1.0", latest.digest), ("1.0.0", console.digest)]
         updates = client.post(API + "/updates").json()["packages"]
         assert updates[studio.id]["options"] == []
         assert [r["tag"] for r in updates[console.id]["options"]] == [latest.tag]
