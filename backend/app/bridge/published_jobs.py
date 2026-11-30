@@ -1,9 +1,6 @@
 """Scope an idempotency key at each authorized MCP boundary before forwarding it."""
 
-import hashlib
-import hmac
 import json
-import secrets
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -28,10 +25,8 @@ from mcp.types import (
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from app.bridge.tasks import TASKS, TaskRelay, _WireResult, _unavailable, credential_scope
-from app.config import get_settings
 from app.plugins.comparison_input import units_form
-from app.plugins.comparison_jobs import MARKER
-from app.util import secret_file
+from app.plugins.comparison_jobs import MARKER, comparison_key
 
 
 class ComparisonScope(Middleware):
@@ -51,17 +46,11 @@ class ComparisonScope(Middleware):
         ):
             tool = await self.server.get_tool(message.name)
             if tool and (tool.meta or {}).get(MARKER):
-                secret = secret_file(
-                    get_settings().data_dir / "comparison-scope.key",
-                    lambda: secrets.token_bytes(32),
-                    lambda data: len(data) == 32,
-                )
                 rc = context.fastmcp_context.request_context
                 if rc is None or rc.request is None:
                     raise ToolError("A comparison job requires an MCP request")
                 principal = credential_scope(rc)
-                binding = json.dumps([self.route, message.name, principal, key]).encode()
-                private = hmac.new(secret, binding, hashlib.sha256).hexdigest()
+                private = comparison_key(self.route, message.name, principal, key)
                 message = message.model_copy(update={"arguments": {**args, "request_id": private}})
                 context = context.copy(message=message)
         return await call_next(context)

@@ -52,9 +52,11 @@ async def labs(tmp_path_factory):
             await lab.install_examples(http, data, gateway_data)
             servers = {}
             revisions = {}
+            owners = {}
             for label, notebook in runner.write_notebooks(data / "notebooks").items():
                 revisions[label] = hashlib.sha256(notebook.read_bytes()).hexdigest()
                 owner = await lab.owner(http, label)
+                owners[label] = owner
                 target = await lab.request(
                     http,
                     "POST",
@@ -97,7 +99,7 @@ async def labs(tmp_path_factory):
                 )
 
             yield SimpleNamespace(
-                client=client,
+                client=client, base=base, owners=owners, admin=lab.bearer(admin),
                 servers=servers,
                 revisions=revisions,
                 tools={k: lab.tool_name(v, lab.ROUTE) for k, v in servers.items()},
@@ -270,3 +272,37 @@ async def test_unattended_group_reader_opens_the_cited_source(labs):
         data = json.loads(cited.text)
         assert data["revision"] == result.structured_content["revision"]
         assert [c["id"] for c in data["cells"]] == ["north-a", "north-b"]
+
+
+async def test_dashboard_offers_the_exact_cited_revision(labs):
+    route = f"/api/servers/{labs.servers['north']['id']}/tools/compare_runs/call"
+    async with httpx.AsyncClient(base_url=labs.base, headers=labs.owners["north"]) as dashboard:
+        response = await dashboard.post(route, json={"arguments": {"units": "ms"}})
+        result = response.raise_for_status().json()
+        source = next(item for item in result["content"] if item.get("name") == "Cited notebook cells")
+        assert source["artifact"].get("revision") == labs.revisions["north"]
+        assert source["artifact"]["kind"] == "source"
+        assert source["artifact"]["handle"]
+
+
+async def test_dashboard_comparisons_resume_in_each_callers_server_context(labs):
+    path = f"/api/servers/{labs.servers['north']['id']}"
+    async with httpx.AsyncClient(base_url=labs.base) as dashboard:
+        scopes = []
+        for caller, units in [(labs.owners["north"], "ms"), (labs.admin, "s")]:
+            detail = (await dashboard.get(path, headers=caller)).raise_for_status().json()
+            tool = next(t for t in detail["tools"] if t["name"] == "compare_runs")
+            scope = tool.get("comparison_scope")
+            assert scope
+            scopes.append(scope)
+            for action in ["start", "status"]:
+                args = {"request_id": "dashboard-example", "job_action": action}
+                if action == "start":
+                    args["units"] = units
+                response = await dashboard.post(
+                    path + "/tools/compare_runs/call", headers=caller,
+                    json={"comparison_scope": scope, "arguments": args},
+                )
+                result = response.raise_for_status().json()["structured_content"]
+                assert (result["requested_units"], result["starts"]) == (units, 1)
+        assert scopes[0] != scopes[1]

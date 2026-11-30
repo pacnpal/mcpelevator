@@ -195,3 +195,13 @@ async def test_review_prompt_respects_hidden_comparison(published_lab):
         with pytest.raises(MCPError, match="unavailable"):
             await client.get_prompt("cite_comparison", {"notebook_revision": revision})
         assert not asked
+
+
+async def test_completed_comparison_includes_a_two_bar_static_preview(published_lab):
+    async with stock_session(published_lab) as client:
+        result = await client.call_tool("compare_runs", {"request_id": "plot", "units": "ms"})
+        finding = result.content[0]
+        assert finding.text.endswith("250 ms")
+        assert (finding.meta or {}).get("mcpelevator.io/run-plot") == {
+            "labels": ["north-a", "north-b"], "values": [450, 200], "units": "ms",
+        }

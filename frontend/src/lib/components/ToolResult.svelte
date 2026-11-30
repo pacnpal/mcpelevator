@@ -24,6 +24,21 @@
 			: text;
 	}
 
+	// A static two-run preview is data only. Limit both the series and labels
+	// before rendering metadata supplied by an MCP publisher.
+	function runPlot(meta: unknown) {
+		if (!meta || typeof meta !== 'object' || !('mcpelevator.io/run-plot' in meta)) return;
+		const plot = meta['mcpelevator.io/run-plot'];
+		if (!plot || typeof plot !== 'object' || !('units' in plot) ||
+			(plot.units !== 'ms' && plot.units !== 's')) return;
+		if (!('labels' in plot) || !Array.isArray(plot.labels) || plot.labels.length !== 2 ||
+			!plot.labels.every(label => typeof label === 'string' && label.length <= 64)) return;
+		if (!('values' in plot) || !Array.isArray(plot.values) || plot.values.length !== 2 ||
+			!plot.values.every(value => Number.isFinite(value) && value >= 0)) return;
+		return { labels: plot.labels, values: plot.values, units: plot.units,
+			max: Math.max(...plot.values) || 1 };
+	}
+
 	function imagePreview(mime: unknown, data: unknown): { src: string } | { message: string } {
 		if (mime !== 'image/png' && mime !== 'image/jpeg') {
 			const format = typeof mime === 'string' ? boundedText(mime) : 'unknown';
@@ -153,7 +168,20 @@
 
 {#each result.content as block}
 	{#if block.type === 'text' && typeof block.text === 'string'}
+		{@const plot = runPlot(block.meta)}
 		{@render preview(block.text)}
+		{#if plot}
+			<figure class="min-w-0 rounded-md border border-[var(--color-line)] p-3 text-xs">
+				<figcaption class="mb-2 font-medium">Run durations</figcaption>
+				{#each plot.labels as label, i}
+					<div class="mb-1 flex items-center gap-2">
+						<span class="min-w-0 flex-1 break-all">{label}</span>
+						<meter class="w-1/3" aria-label={label} min="0" max={plot.max} value={plot.values[i]}></meter>
+						<span>{plot.values[i]} {plot.units}</span>
+					</div>
+				{/each}
+			</figure>
+		{/if}
 	{:else if block.type === 'image'}
 		{@const image = imagePreview(block.mime_type ?? block.mimeType, block.data)}
 		{#if 'src' in image}

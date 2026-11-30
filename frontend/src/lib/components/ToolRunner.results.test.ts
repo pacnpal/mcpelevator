@@ -213,3 +213,18 @@ it('opens a fresh protected cell review from the published tool result', async (
 	await vi.waitFor(() => expect(document.querySelector('a[href="/?review=pending-1"]')).toBeTruthy());
 	expect(submitted).toEqual(edit);
 });
+
+it('shows both duration bars with the published units beside the finding', async () => {
+	vi.stubGlobal('fetch', async (url: string) => Response.json(url === '/api/auth/status'
+		? { required: false }
+		: { is_error: false, structured_content: null, duration_ms: 6, content: [{
+			type: 'text', text: 'North difference: 250 ms',
+			meta: { 'mcpelevator.io/run-plot': { labels: ['north-a', 'north-b'], values: [450, 200], units: 'ms' } }
+		}] }));
+	runTool();
+	await vi.waitFor(() => expect(document.querySelector('figure')?.textContent).toContain('450 ms'));
+	const bars = [...document.querySelectorAll('meter')];
+	expect(bars.map(bar => [bar.getAttribute('aria-label'), bar.value, bar.max])).toEqual([
+		['north-a', 450, 450], ['north-b', 200, 450]
+	]);
+});

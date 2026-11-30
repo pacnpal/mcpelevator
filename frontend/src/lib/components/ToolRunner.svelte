@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { callServerTool, errorMessage } from '#lib/api.js';
 	import type { ServerTool, ToolCallResult } from '#lib/types.js';
+	import NotebookComparison from './NotebookComparison.svelte';
 	import ProcedureReviewAction from './ProcedureReviewAction.svelte';
 	import ToolResult from './ToolResult.svelte';
 
@@ -149,6 +150,12 @@
 		}
 	}
 </script>
+
+{#if tool.comparison_scope}
+	{#key tool.comparison_scope}
+		<NotebookComparison {serverId} name={tool.name} scope={tool.comparison_scope} {runnable} />
+	{/key}
+{/if}
 
 <div class="flex flex-col gap-2">
 	<button
