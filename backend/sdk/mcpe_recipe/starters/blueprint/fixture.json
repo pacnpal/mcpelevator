@@ -1,0 +1,10 @@
+[
+  {
+    "request": {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"versions":["blueprint/1"]}},
+    "response": {"jsonrpc":"2.0","id":1,"result":{"version":"blueprint/1"}}
+  },
+  {
+    "request": {"jsonrpc":"2.0","id":2,"method":"dispatch","params":{"blueprint":"org.example/handbook","input":{"title":"On call"},"handles":{}}},
+    "response": {"jsonrpc":"2.0","id":2,"result":{"title":"On call","tools":[],"resources":[],"prompts":[]}}
+  }
+]

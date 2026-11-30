@@ -6,7 +6,8 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from . import CONTRACT, manifest
+from . import CONTRACT, manifest, validate
+from .author import run_fixture, scaffold
 
 
 def bindings(namespace: str, descriptor: dict) -> str:
@@ -61,6 +62,13 @@ def preview(url, payload):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init")
+    init.add_argument("directory", type=Path, nargs="?", default=Path("."))
+    init.add_argument("--template", choices=["recipe", "blueprint"], default="recipe")
+    fixture = commands.add_parser("test")
+    fixture.add_argument("bundle", type=Path)
+    fixture.add_argument("fixture", type=Path)
+    commands.add_parser("validate").add_argument("recipe", type=Path)
     commands.add_parser("pack").add_argument("recipe", type=Path)
     blueprint = commands.add_parser("pack-blueprint")
     blueprint.add_argument("manifest", type=Path)
@@ -76,6 +84,13 @@ def main():
     generate.add_argument("--descriptor", type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "init":
+            scaffold(args.directory, args.template)
+            return
+        if args.command == "test":
+            run_fixture(args.bundle, args.fixture)
+            print("Fixture passed")
+            return
         if args.command == "preview":
             print(preview(args.url, args.payload))
             return
@@ -110,7 +125,12 @@ def main():
             }
             print(json.dumps(document, sort_keys=True, separators=(",", ":")))
             return
-        recipe = manifest(json.loads(args.recipe.read_text(encoding="utf-8")))
+        recipe = json.loads(args.recipe.read_text(encoding="utf-8"))
+        if args.command == "validate":
+            validate(recipe)
+            print("Valid client recipe")
+            return
+        recipe = manifest(recipe)
     except (ValueError, TypeError, KeyError, OSError) as exc:
         parser.exit(1, f"{exc}\n")
     print(json.dumps(recipe, sort_keys=True, separators=(",", ":")))
