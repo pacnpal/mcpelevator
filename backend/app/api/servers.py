@@ -292,7 +292,8 @@ def _comparison_scope(server: Server, tool: dict, principal: Principal) -> str |
         return None
     return comparison_key(
         "playground", server.id, server.owner_generation, server.config_hash, tool["name"],
-        principal.user_id or principal.name, principal.token_id, principal.session_id,
+        principal.user_id or principal.name, principal.token_id,
+        "dashboard-session" if principal.session_id else None,
         principal.identity,
     )
 

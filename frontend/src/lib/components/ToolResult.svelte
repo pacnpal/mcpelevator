@@ -137,7 +137,7 @@
 	{#if read && 'busy' in read}
 		<p role="status">Reading…</p>
 	{:else if read && 'error' in read}
-		<p role="status">{read.error}{read.expired ? ' This link has expired.' : ''}</p>
+		<p class="break-all" role="status">{read.error}{read.expired ? ' This link has expired.' : ''}</p>
 	{:else if read && 'preview' in read}
 		{#each read.preview.contents as item}
 			{#if !isExport && typeof item.text === 'string'}
@@ -199,11 +199,12 @@
 			<h4 class="font-medium">{typeof block.name === 'string' ? boundedText(block.name) : 'Resource'}</h4>
 			{#if kind}<p class="text-[var(--color-ink-muted)]">{kind}</p>{/if}
 			<p class="break-all font-mono text-[var(--color-ink-muted)]">{boundedText(uri)}</p>
-			<p class="text-[var(--color-ink-muted)]">{revision ? label : 'Revision unknown'}</p>
+			<p class="break-all text-[var(--color-ink-muted)]">{revision ? label : 'Revision unknown'}</p>
 			{#if typeof artifact?.handle === 'string'}
 				{@render resourceAction(
 					artifact.handle,
-					revision ? `Open revision ${revision}` : 'Open resource',
+					kind === 'Source' && block.name === 'Cited notebook cells' ? 'Open cited cells' :
+						revision ? `Open revision ${revision}` : 'Open resource',
 					label,
 					kind === 'Export',
 					uri

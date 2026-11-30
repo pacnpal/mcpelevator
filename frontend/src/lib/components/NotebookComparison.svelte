@@ -10,40 +10,60 @@
 
 	const prefix = 'mcpe.comparison.';
 	const lifetime = 24 * 60 * 60 * 1000;
-	const storageKey = $derived(prefix + scope);
-	let deadline = 0;
+	const scopePrefix = $derived(prefix + scope + '.');
+	type Bookmark = { id: string; expires: number };
+	let bookmarks = $state<Bookmark[]>([]);
 	let id = $state('');
+	let deadline = 0;
 	let storageAvailable = $state(true);
-	onMount(() => {
+
+	function select(bookmark?: Bookmark) {
+		id = bookmark?.id ?? '';
+		deadline = bookmark?.expires ?? 0;
+		result = null;
+		message = '';
+	}
+
+	function loadBookmarks() {
 		try {
-			// Drop retired bookmarks, including scopes no longer discoverable.
+			const saved: Bookmark[] = [];
 			for (let i = localStorage.length - 1; i >= 0; i--) {
 				const key = localStorage.key(i);
 				if (!key?.startsWith(prefix)) continue;
-				const [until, savedId] = (localStorage.getItem(key) ?? '').split('.');
-				const expires = Number(until);
-				if (!Number.isSafeInteger(expires) || expires <= Date.now() || !/^[a-f0-9]{32}$/.test(savedId ?? '')) {
+				const expires = Number(localStorage.getItem(key));
+				const job = key.slice(key.lastIndexOf('.') + 1);
+				if (!Number.isSafeInteger(expires) || expires <= Date.now() || !/^[a-f0-9]{32}$/.test(job)) {
 					localStorage.removeItem(key);
-					if (key === storageKey) message = 'Saved comparison expired.';
-				} else if (key === storageKey) {
-					id = savedId;
-					deadline = expires;
+					if (key.startsWith(scopePrefix)) message = 'Saved comparison expired.';
+				} else if (key === scopePrefix + job) {
+					saved.push({ id: job, expires });
 				}
 			}
+			bookmarks = saved.sort((a, b) => a.expires - b.expires || a.id.localeCompare(b.id));
 		} catch {
 			storageAvailable = false;
 		}
+	}
+
+	onMount(() => {
+		loadBookmarks();
+		if (bookmarks.length === 1) select(bookmarks[0]);
+		function storageChanged(event: StorageEvent) {
+			if (event.key === null || event.key.startsWith(scopePrefix)) loadBookmarks();
+		}
+		window.addEventListener('storage', storageChanged);
+		return () => window.removeEventListener('storage', storageChanged);
 	});
 
 	function forget() {
 		try {
-			if (localStorage.getItem(storageKey) === `${deadline}.${id}`) localStorage.removeItem(storageKey);
+			localStorage.removeItem(scopePrefix + id);
 		} catch {
 			storageAvailable = false;
 		}
-		id = '';
-		result = null;
-		message = '';
+		select();
+		loadBookmarks();
+		if (bookmarks.length === 1) select(bookmarks[0]);
 	}
 
 	function unavailable() {
@@ -54,10 +74,11 @@
 	let busy = $state(false);
 	let message = $state('');
 	let result = $state<ToolCallResult | null>(null);
-	const choices = $derived(result?.structured_content?.status === 'input_required' &&
-		Array.isArray(result.structured_content.choices) ? result.structured_content.choices : []);
+	const status = $derived(result?.structured_content?.status);
+	const choices = $derived(status === 'input_required' &&
+		Array.isArray(result?.structured_content?.choices) ? result.structured_content.choices : []);
 
-	async function call(action: 'start' | 'answer' | 'status', units?: string) {
+	async function call(action: 'start' | 'answer' | 'status' | 'decline' | 'cancel', units?: string) {
 		if (busy || !runnable) return;
 		if (action !== 'start' && deadline <= Date.now()) {
 			forget();
@@ -70,7 +91,8 @@
 			id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
 				byte => byte.toString(16).padStart(2, '0')).join('');
 			try {
-				localStorage.setItem(storageKey, `${deadline}.${id}`);
+				localStorage.setItem(scopePrefix + id, String(deadline));
+				loadBookmarks();
 			} catch {
 				storageAvailable = false;
 			}
@@ -87,7 +109,9 @@
 				unavailable();
 			}
 		} catch (error) {
-			if (error instanceof ApiError && ([401, 403, 404, 410].includes(error.status) ||
+			if (error instanceof ApiError && error.status === 401) {
+				message = 'Sign in again to reopen your saved comparison.';
+			} else if (error instanceof ApiError && ([403, 404, 410].includes(error.status) ||
 				(error.status === 409 && errorMessage(error).includes('Saved comparison unavailable')))) {
 				unavailable();
 			} else {
@@ -100,6 +124,15 @@
 </script>
 
 <section aria-label="Notebook comparison" class="flex min-w-0 flex-col gap-2 text-xs">
+	{#if bookmarks.length > 1 || (bookmarks.length && !id)}
+		<select aria-label="Saved comparisons" value={id} disabled={busy}
+			onchange={(event) => select(bookmarks.find(b => b.id === event.currentTarget.value))}>
+			<option value="">Choose a saved comparison</option>
+			{#each bookmarks as bookmark, i (bookmark.id)}
+				<option value={bookmark.id}>Comparison {i + 1} · {new Date(bookmark.expires - lifetime).toLocaleString()}</option>
+			{/each}
+		</select>
+	{/if}
 	<div class="flex flex-wrap gap-2">
 		{#if id}
 			<button type="button" disabled={busy || !runnable} onclick={() => call('status')}>Reopen saved comparison</button>
@@ -112,6 +145,12 @@
 				<button type="button" disabled={busy || !runnable} onclick={() => call('answer', units)}>Answer in {units}</button>
 			{/if}
 		{/each}
+		{#if status === 'input_required'}
+			<button type="button" disabled={busy || !runnable} onclick={() => call('decline')}>Decline comparison</button>
+		{/if}
+		{#if status === 'input_required' || status === 'working'}
+			<button type="button" disabled={busy || !runnable} onclick={() => call('cancel')}>Cancel comparison</button>
+		{/if}
 	</div>
 	{#if !storageAvailable}<p role="status">Browser storage is unavailable. Keep this page open to return to the comparison.</p>{/if}
 	{#if message}<p role="status">{message}</p>{/if}

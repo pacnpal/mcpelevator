@@ -100,6 +100,7 @@ async def labs(tmp_path_factory):
 
             yield SimpleNamespace(
                 client=client, base=base, owners=owners, admin=lab.bearer(admin),
+                data_dir=gateway_data,
                 servers=servers,
                 revisions=revisions,
                 tools={k: lab.tool_name(v, lab.ROUTE) for k, v in servers.items()},
@@ -306,3 +307,42 @@ async def test_dashboard_comparisons_resume_in_each_callers_server_context(labs)
                 result = response.raise_for_status().json()["structured_content"]
                 assert (result["requested_units"], result["starts"]) == (units, 1)
         assert scopes[0] != scopes[1]
+
+
+async def test_owner_reopens_after_replacing_the_browser_sign_in(labs):
+    from datetime import datetime, timezone
+
+    from app.auth import sign_in
+    from sqlmodel import Session, create_engine
+
+    server = labs.servers["north"]
+    path = f"/api/servers/{server['id']}"
+    engine = create_engine(f"sqlite:///{labs.data_dir}/mcpelevator.db")
+    try:
+        scopes = []
+        for action in ["start", "status"]:
+            # Supply a fresh synthetic IdP grant as the authentication fixture.
+            # Discovery, CSRF, the job and logout use the running dashboard API.
+            with Session(engine) as db:
+                cookie = sign_in.start(db, server["owner_id"], sign_in.Grant(
+                    "", "", datetime.now(timezone.utc)
+                ), "synthetic")
+            async with httpx.AsyncClient(base_url=labs.base, cookies={"mcpe_session": cookie}) as ui:
+                status = (await ui.get("/api/auth/status")).raise_for_status().json()
+                ui.headers["x-mcpe-csrf"] = status["csrf"]
+                detail = (await ui.get(path)).raise_for_status().json()
+                scope = next(t["comparison_scope"] for t in detail["tools"] if t["name"] == "compare_runs")
+                scopes.append(scope)
+                assert scope == scopes[0]
+                args = {"request_id": "mobile-sign-in", "job_action": action}
+                if action == "start":
+                    args["units"] = "ms"
+                response = await ui.post(path + "/tools/compare_runs/call", json={
+                    "arguments": args, "comparison_scope": scope,
+                })
+                result = response.raise_for_status().json()["structured_content"]
+                assert (result["status"], result["starts"], result["delta"]) == ("completed", 1, 250)
+                (await ui.post("/api/auth/logout")).raise_for_status()
+                assert (await ui.get(path)).status_code == 401
+    finally:
+        engine.dispose()
