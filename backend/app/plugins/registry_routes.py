@@ -39,7 +39,7 @@ class Selection(Location):
 
 
 def sources(session):
-    return repo.setting_get(session, SOURCES, {COMMUNITY: None})
+    return {COMMUNITY: None, **repo.setting_get(session, SOURCES, {})}
 
 
 def version_key(tag):
@@ -200,7 +200,7 @@ def discover_publisher(body: Location, principal: Admin):
 @router.post("/github/resolve")
 def versions(body: Location, principal: Admin):
     with upstream() as github:
-        return [option["tag"] for option in github.release_options(body.url)]
+        return [option["tag"] for option in github.discover(body.url) if option["digest"]]
 
 
 @router.post("/updates")

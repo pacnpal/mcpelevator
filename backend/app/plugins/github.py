@@ -13,8 +13,8 @@ from app.plugins.distribution import ASSET, Index, Release, inspect_package
 from app.plugins.mount import MAX_PACKAGE_BYTES
 from fastapi import HTTPException
 
-COMMUNITY = "pacnpal/mcpelevator-plugins"
-COMMUNITY_IDS = (183241239, 1478158232)
+COMMUNITY = "mcpelevator/plugin-registry"
+COMMUNITY_IDS = (363257414, 1478158232)
 INDEX_LIMIT = 2 * 1024 * 1024
 VERSION = r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 RELEASE_TAG = rf"(?:[a-z][a-z0-9-]{{0,79}}-)?{VERSION}"

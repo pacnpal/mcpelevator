@@ -115,6 +115,6 @@
 	{#if busy}<p role="status">Contacting GitHub…</p>{/if}
 	{#if error}<p role="alert">{error}</p>{/if}
 	{#if message}<p role="status">{message}</p>{/if}
-	<p><a class="underline" href="https://pacnpal.github.io/mcpelevator-plugins/">Community directory</a> ·
-		<a class="underline" href="https://github.com/pacnpal/mcpelevator-plugins/blob/main/CONTRIBUTING.md">Submit a release</a></p>
+	<p><a class="underline" href="https://mcpelevator.github.io/plugin-registry/">Community directory</a> ·
+		<a class="underline" href="https://github.com/mcpelevator/plugin-registry/blob/main/CONTRIBUTING.md">Submit a release</a></p>
 </section>

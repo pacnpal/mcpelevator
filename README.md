@@ -845,7 +845,7 @@ Choose **Check for updates** to check selected plugins against their original re
 
 The gateway and registry discover `*.yml` and `*.yaml` in second-level directories of a public repository. For example, `plugins/studio/plugin.yml` and `clients/workbench/info.yml` can both declare version `1.0.0`. Their releases are `studio-v1.0.0` and `workbench-v1.0.0`. A manifest can appear in discovery before its immutable release is available. Authors submit the repository URL for registry review.
 
-Authors can start with the [publisher template](https://github.com/pacnpal/mcpelevator-plugin-template), keep source and issues in their own repositories, and publish the packed file as `plugin.mcpe.json` on an immutable GitHub Release. A direct install works as soon as the publisher releases it. Each community listing needs a separate review. [Community directory](https://pacnpal.github.io/mcpelevator-plugins/) · [Submission and ownership guide](https://github.com/pacnpal/mcpelevator-plugins/blob/main/CONTRIBUTING.md) · [Pilot release](https://github.com/pacnpal/mcpelevator-plugin-client-recipe/releases/tag/v0.1.0)
+Authors can start with the [publisher template](https://github.com/mcpelevator/plugin-template), keep source and issues in their own repositories, and publish the packed file as `plugin.mcpe.json` on an immutable GitHub Release. A direct install works as soon as the publisher releases it. Each community listing needs a separate review. [Community directory](https://mcpelevator.github.io/plugin-registry/) · [Submission and ownership guide](https://github.com/mcpelevator/plugin-registry/blob/main/CONTRIBUTING.md) · [Pilot release](https://github.com/mcpelevator/plugin-client-recipe/releases/tag/v0.1.0)
 
 ### Recover an interrupted plugin upgrade
 
