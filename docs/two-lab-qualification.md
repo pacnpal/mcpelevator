@@ -104,6 +104,17 @@ South's wrong-units candidate replaced the seconds step with the milliseconds st
 
 The focused stdio regression also observed a negotiated elicitation callback and checked that an ordinary answer and source link become unavailable after the native file changes. The published HTTP measurements above follow the ordinary-call fallback. The independent Datalayer evidence remains the run in the capability matrix. The published example reads selected cells without executing a notebook and retains the separate guarded edit handoff.
 
+### Native Claude Desktop Code
+
+On November 30, 2026, the protected two-lab fixture published the shipped Python and TypeScript Procedure examples on gateway `39d96f500ee08b35a02f1473aae80df14a518653`. The direct run used native macOS Claude Desktop 7.37095.0 with bundled Claude Code 2.1.331, Sonnet 5.5 Medium, and Manual permissions. The disposable local project was opened with the native folder picker. Each direct route used its own Server-scoped credential, with one-time consent for fixture calls.
+
+| Route | Skill and guide | Comparison and resource fallback | Inline MCP App |
+| --- | --- | --- | --- |
+| North published Server | Invoked `/north:run-comparison` from the native picker and read the guide specifying ms. | `compare_runs` returned 250 ms. Desktop read the exact revision-bound source and CSV showing `north-a` at 450 ms and `north-b` at 200 ms. | Rendered the chart and switched it to 0.25 s with the same source revision. |
+| South published Server | Invoked `/south:run-comparison` from the native picker and read the guide specifying s. | `compare_runs` returned 0.5 s. Desktop read the exact revision-bound source and CSV showing `south-a` at 0.8 s and `south-b` at 0.3 s. | Rendered the chart and switched it to 500 ms with the same source revision. |
+
+The source reads reopened both cited cells in each lab's canonical `research.ipynb` revision above. The direct receipt records the returned source and CSV reads alongside the rendered charts.
+
 ## Notebook revision observation
 
 An ordinary MCP client can call `check_notebook_revision` on a published notebook comparison. Supply `since_revision` with the SHA-256 returned by a previous call or citation. `unchanged` means the current digest matches. `history_unavailable` returns the current digest when the previous revision cannot be reopened.
