@@ -42,6 +42,7 @@ def _serve(preview_fn, invoke_fn=None):
                 )
                 return json.loads(next(lines))["result"]
 
+            read.has_step = frozenset(params.get("availableSteps", ())).__contains__
             result = preview_fn(params["input"], read)
             if isinstance(result, dict) and result.keys() == {"invalidField"}:
                 write(

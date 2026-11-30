@@ -68,7 +68,10 @@ export interface PreviewPlan {
   };
 }
 
-export type ReadService = (grant: 'server.name') => Promise<string>;
+export interface ReadService {
+  (grant: 'server.name'): Promise<string>;
+  hasStep(qualifiedStep: string): boolean;
+}
 
 /** The host supplies a directory scoped to the blueprint, Server and ownership generation. */
 export interface InspectCell {

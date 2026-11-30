@@ -207,6 +207,12 @@ async def preview(
             handles,
             read_handle,
             blueprint.inputSchema.properties,
+            available_steps=[
+                step["id"]
+                for step in workflow.editor_metadata(blueprint, installed, approved).get(
+                    "workflowSteps", []
+                )
+            ],
         )
     except (ValueError, OSError, KeyError, RecursionError):
         raise HTTPException(502, "Authoring worker failed") from None

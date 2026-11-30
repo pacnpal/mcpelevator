@@ -25,6 +25,8 @@ for (;;) {
       writeFrame({id: 'service', method: 'service.read', params: {handle: params.handles[service]}});
       return JSON.parse((await messages.next()).value).result;
     };
+    const available = new Set(params.availableSteps ?? []);
+    read.hasStep = step => available.has(step);
     const result = await preview(params.input, read);
     if (result && Object.keys(result).length === 1 && typeof result.invalidField === 'string') {
       writeFrame({id, error: {code: -32602, message: 'Invalid input', data: {field: result.invalidField}}});

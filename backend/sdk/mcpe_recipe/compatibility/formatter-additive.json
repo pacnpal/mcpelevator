@@ -1,0 +1,49 @@
+{
+  "contract": "org.words/formatter@1",
+  "methods": {
+    "format": {
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "prefix"
+        ]
+      },
+      "response": {
+        "type": "string"
+      },
+      "errors": []
+    },
+    "upper": {
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "prefix"
+        ]
+      },
+      "response": {
+        "type": "string"
+      },
+      "errors": []
+    }
+  }
+}
