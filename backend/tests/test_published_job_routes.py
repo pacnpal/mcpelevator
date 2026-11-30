@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import importlib
+import json
 import os
 import secrets
 from pathlib import Path
@@ -51,6 +52,7 @@ async def labs(tmp_path_factory):
             )
             await lab.install_examples(http, data, gateway_data)
             servers = {}
+            notebooks = {}
             revisions = {}
             owners = {}
             for label, notebook in runner.write_notebooks(data / "notebooks").items():
@@ -66,7 +68,7 @@ async def labs(tmp_path_factory):
                 )
                 workspace = gateway_data / "workspaces" / lab.PROVIDER / target["id"] / "0"
                 workspace.mkdir(parents=True)
-                notebook.rename(workspace / notebook.name)
+                notebooks[label] = notebook.rename(workspace / notebook.name)
                 preview = await lab.request(
                     http,
                     "POST",
@@ -100,7 +102,7 @@ async def labs(tmp_path_factory):
 
             yield SimpleNamespace(
                 client=client, base=base, owners=owners, admin=lab.bearer(admin),
-                data_dir=gateway_data,
+                data_dir=gateway_data, notebooks=notebooks,
                 servers=servers,
                 revisions=revisions,
                 tools={k: lab.tool_name(v, lab.ROUTE) for k, v in servers.items()},
@@ -346,3 +348,52 @@ async def test_owner_reopens_after_replacing_the_browser_sign_in(labs):
                 assert (await ui.get(path)).status_code == 401
     finally:
         engine.dispose()
+
+
+async def test_reopened_dashboard_job_cited_handle_after_native_source_change(labs):
+    path = f"/api/servers/{labs.servers['north']['id']}"
+    async with httpx.AsyncClient(
+        base_url=labs.base, headers=labs.owners["north"], timeout=45, trust_env=False
+    ) as ui:
+        detail = (await ui.get(path)).raise_for_status().json()
+        scope = next(t["comparison_scope"] for t in detail["tools"] if t["name"] == "compare_runs")
+
+        async def job(action, **args):
+            response = await ui.post(path + "/tools/compare_runs/call", json={
+                "comparison_scope": scope,
+                "arguments": {"request_id": "saved-source", "job_action": action, **args},
+            })
+            return response.raise_for_status().json()
+
+        started = await job("start", units="ms")
+        reopened = await job("status")
+        receipt = reopened["structured_content"]
+        assert receipt == started["structured_content"]
+        assert (receipt["status"], receipt["starts"]) == ("completed", 1)
+        source = next(b["artifact"] for b in reopened["content"] if b.get("name") == "Cited notebook cells")
+        assert source["revision"] == labs.revisions["north"]
+        read = {"handle": source["handle"]}
+        endpoint = path + "/library/read"
+        preview = (await ui.post(endpoint, json=read)).raise_for_status().json()
+        assert preview["uri"] == source["uri"]
+        cells = json.loads(preview["contents"][0]["text"])
+        assert cells["revision"] == source["revision"]
+        assert cells["cells"] == [
+            {"id": "north-a", "source": "Run A: 450 ms"},
+            {"id": "north-b", "source": "Run B: 0.2 s"},
+        ]
+
+        notebook = labs.notebooks["north"]
+        original = notebook.read_bytes()
+        updated = original.replace(b"Run A: 450 ms", b"Run A: 900 ms")
+        assert updated != original
+        try:
+            notebook.write_bytes(updated)
+            stale = await ui.post(endpoint, json=read)
+            assert stale.status_code in (404, 502)
+            assert set(stale.json()) == {"detail"}
+            assert "900 ms" not in stale.text
+        finally:
+            notebook.write_bytes(original)
+        restored = (await ui.post(endpoint, json=read)).raise_for_status()
+        assert restored.json() == preview
