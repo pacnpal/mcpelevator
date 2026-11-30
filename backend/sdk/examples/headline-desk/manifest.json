@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1, "hostApi": "^1.0.0", "version": "1.0.0",
+  "id": "org.press", "name": "headline-desk",
+  "requires": {"org.news/style": "1.0.0"},
+  "requests": ["server.publish", "workflow.invoke:org.news/sentence"],
+  "contributes": [{
+    "point": "server.blueprint@1", "editor": "workflow", "uses": ["org.editors/headline@1"], "id": "headline-desk",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "nodes": {"type": "array", "items": {
+          "type": "object", "properties": {
+            "id": {"type": "string"}, "source": {"type": "string"},
+            "step": {"type": "string"}, "prefix": {"type": "string"},
+            "config": {"type": "object", "additionalProperties": true}
+          }, "required": ["id", "source", "step", "prefix"]
+        }}
+      }, "required": ["title", "nodes"]
+    }
+  }]
+}

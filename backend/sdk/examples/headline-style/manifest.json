@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1, "hostApi": "^1.0.0", "version": "1.0.0",
+  "id": "org.news", "name": "style", "requires": {"org.editors/headlines": "1.0.0"}, "requests": [],
+  "contributes": [
+    {"point": "org.editors/headline@1", "method": "caption", "id": "sentence",
+      "configuration": {"type": "object", "properties": {"edition": {"type": "string"}},
+                        "required": []}},
+    {"point": "org.editors/headline@1", "method": "caption", "id": "upper"}
+  ]
+}

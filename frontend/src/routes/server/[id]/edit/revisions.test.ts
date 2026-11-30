@@ -20,7 +20,7 @@ function openEditor() {
 		});
 		if (url.endsWith('/servers/mine')) return Response.json({
 			id, revision: 'v1', version: '1.0.0', input: { title: 'East' }, inputSchema: schema,
-			missing_dependencies: ['example/notes'],
+			missing_dependencies: ['example/notes'], unavailable_steps: ['org.news/sentence'],
 			upgrade: { id, version: '2.0.0', inputSchema: schema }
 		});
 		if (url.includes('/revisions')) return Response.json([
@@ -67,4 +67,9 @@ it('reviews a historical revision before restoring it', async () => {
 	expect(target.textContent).toContain('Earlier author input');
 	button('Restore revision')!.click();
 	await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/server/mine'));
+});
+
+it('names the unavailable implementation when reopening a published workflow', async () => {
+	openEditor();
+	await vi.waitFor(() => expect(target.textContent).toContain('Unavailable workflow steps: org.news/sentence'));
 });

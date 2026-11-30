@@ -17,6 +17,8 @@ def _serve(preview_fn, invoke_fn=None):
             return
         if method == "initialize" and "blueprint/1" in request["params"]["versions"]:
             result = {"version": "blueprint/1"}
+            if "workflow.config@1" in request["params"].get("features", ()):
+                result["features"] = ["workflow.config@1"]
         elif method == "lookupChange":
             lookup = globals().get("lookup_change")
             result = lookup(**request["params"]) if lookup else None
@@ -28,7 +30,10 @@ def _serve(preview_fn, invoke_fn=None):
             result = globals()["preview_change"](**request["params"])
         elif method == "workflow.invoke":
             params = request["params"]
-            result = invoke_fn(params["step"], params["input"])
+            if "config" in params:
+                result = invoke_fn(params["step"], params["input"], params["config"])
+            else:
+                result = invoke_fn(params["step"], params["input"])
         elif method == "dispatch":
             params = request["params"]
 
@@ -43,6 +48,15 @@ def _serve(preview_fn, invoke_fn=None):
                 return json.loads(next(lines))["result"]
 
             read.has_step = frozenset(params.get("availableSteps", ())).__contains__
+
+            def implementations(contract, method, metadata=params):
+                return [
+                    step["id"]
+                    for step in metadata.get("implementations", ())
+                    if step["contract"] == contract and step["method"] == method
+                ]
+
+            read.implementations = implementations
             result = preview_fn(params["input"], read)
             if isinstance(result, dict) and result.keys() == {"invalidField"}:
                 write(

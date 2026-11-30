@@ -8,10 +8,16 @@ from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
 from app.plugins import detached
-from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.blueprints import (
+    Blueprint,
+    WireModel,
+    approved_packages,
+    catalog,
+    package_pins,
+)
 from app.plugins.publication_cases import require_passes
 from app.plugins.publication_skills import effective_tools, skill_changes
-from app.plugins.workflow import Graph, editor_metadata
+from app.plugins.workflow import Graph, editor_metadata, granted_steps
 from app.registry import service
 from app.util import new_id
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -399,6 +405,19 @@ def definition(
                 "inputSchema": blueprint.inputSchema,
                 **candidate_metadata,
             }
+    graph = revision.plan["publication"].get("workflow") or []
+    if graph:
+        # One unavailable peer hides the entire blueprint from new creations. For
+        # an existing owner, identify the individual saved steps still resolvable.
+        pinned = {k: item for k, item in approved.items() if revision.pins.get(k) == item.pin}
+        available = {
+            step["id"]
+            for item in pinned.values()
+            for b in item.package.contributes
+            if isinstance(b, Blueprint) and f"{item.package.id}/{b.id}" == key
+            for step in granted_steps(b, item, pinned)
+        }
+        metadata["unavailable_steps"] = sorted({node["step"] for node in graph} - available)
     return {
         **revision.authoring,
         **metadata,

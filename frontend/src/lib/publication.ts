@@ -1,10 +1,15 @@
 import { request } from './api';
 
 export type Scalar = string | number | boolean;
-export type Row = Record<string, Scalar>;
+export type Settings = Record<string, Scalar>;
+export type Row = Record<string, Scalar | Settings>;
 export type Simple = { type: 'string' | 'integer' | 'boolean' };
-type Collection = { type: 'array'; items: { properties: Record<string, Simple>; required: string[] } };
-export type WorkflowStep = { id: string; input: string; output: string };
+export type RowProperty = Simple | { type: 'object'; additionalProperties: true };
+type Collection = { type: 'array'; items: { properties: Record<string, RowProperty>; required: string[] } };
+export type WorkflowStep = {
+	id: string; input: string; output: string; contract?: string; method?: string;
+	configuration?: { type: 'object'; properties: Record<string, Simple>; required: string[] };
+};
 export type Blueprint = {
 	notebookProvider?: string;
 	workflowSteps?: WorkflowStep[];
@@ -19,6 +24,7 @@ export type Definition = Blueprint & {
 	revision: string;
 	binding_revision?: string;
 	missing_dependencies?: string[];
+	unavailable_steps?: string[];
 	version?: string;
 	upgrade?: (Blueprint & { version: string }) | null;
 };
@@ -39,7 +45,7 @@ export type SkillChange = {
 	previous_files: Record<string, string>;
 };
 
-type ReviewedNode = WorkflowStep & { source: string; step: string; prefix: string };
+type ReviewedNode = WorkflowStep & { source: string; step: string; prefix: string; config?: Settings };
 export type Plan = {
 	procedure?: {
 		workspace: {id: string; name: string; provider: string};

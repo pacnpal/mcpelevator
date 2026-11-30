@@ -44,28 +44,50 @@ function pack(path) {
   });
 }
 
-function bindings(namespace, descriptor) {
+const scalars = new Map([['string', 'string'], ['integer', 'number'], ['boolean', 'boolean']]);
+
+function bindings(namespace, descriptor, operation) {
+  let result;
+  if (operation) {
+    const [id, method] = operation.split('#');
+    const matches = (descriptor.contracts ?? [descriptor]).filter(d => d.contract === id);
+    if (matches.length !== 1 || !Object.hasOwn(matches[0].methods, method))
+      throw Error('Unknown contract operation');
+    const selected = matches[0].methods[method];
+    descriptor = selected.request;
+    const fields = Object.values(descriptor.properties);
+    const keys = Object.keys(descriptor).sort().join(',');
+    if (keys !== 'additionalProperties,properties,required,title,type' || descriptor.additionalProperties !== false ||
+        fields.length !== 1 || selected.errors?.length ||
+        [...fields, selected.response].some(rule => Object.keys(rule).join() !== 'type' || !scalars.has(rule.type)))
+      throw Error('Expected one closed scalar workflow input and a scalar response');
+    result = scalars.get(selected.response.type);
+  }
   if (!validField('namespace', namespace)) throw Error('Invalid namespace');
   if (!/^[A-Z][A-Za-z0-9]*$/.test(descriptor.title)) throw Error('Invalid type name');
   const keys = Object.keys(descriptor.properties).sort();
   if (descriptor.type !== 'object' || JSON.stringify(keys) !== JSON.stringify([...descriptor.required].sort()))
-    throw Error('Expected a descriptor with required string properties');
+    throw Error('Expected a descriptor with required scalar properties');
   const lines = ['export interface ' + descriptor.title + ' {'];
   for (const key of keys) {
     if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(key)) throw Error('Invalid field name');
     const rule = descriptor.properties[key];
-    if (typeof rule.const !== 'string' && rule.type !== 'string') throw Error('Unsupported property: ' + key);
-    const literal = key === 'namespace' ? namespace : rule.const;
-    lines.push('  ' + key + ': ' + (literal !== undefined ? JSON.stringify(literal) : 'string') + ';');
+    const scalar = scalars.get(rule.type);
+    if ((rule.const !== undefined && typeof rule.const !== 'string') || (!scalar && rule.const === undefined))
+      throw Error('Unsupported property: ' + key);
+    const literal = key === 'namespace' && !operation ? namespace : rule.const;
+    lines.push('  ' + key + ': ' + (literal !== undefined ? JSON.stringify(literal) : scalar) + ';');
   }
-  return [...lines, '}'].join('\n');
+  lines.push('}');
+  if (result) lines.push('export type ' + descriptor.title + 'Result = ' + result + ';');
+  return lines.join('\n');
 }
 
 const usage = `Usage: mcpe-recipe COMMAND
   init [DIRECTORY] [--template recipe|blueprint]
   compat BASELINE CANDIDATE [--reverse] [--fixtures FILE]
   validate RECIPE.json
-  bindings NAMESPACE [--descriptor FILE]
+  bindings NAMESPACE [--descriptor FILE] [--operation CONTRACT#METHOD]
   pack RECIPE.json
   pack-blueprint MANIFEST.json PLUGIN.mts
   pack-skills MANIFEST.json GUIDE.md
@@ -93,8 +115,13 @@ try {
     readRecipe(arg);
     console.log('Valid client recipe');
   }
-  else if (command === 'bindings' && (!flag || flag === '--descriptor')) {
-    console.log(bindings(arg, flag ? JSON.parse(readFileSync(path, 'utf8')) : contract));
+  else if (command === 'bindings') {
+    const {values, positionals} = parseArgs({
+      args: process.argv.slice(3), allowPositionals: true,
+      options: {descriptor: {type: 'string'}, operation: {type: 'string'}}
+    });
+    if (positionals.length !== 1) throw Error(usage);
+    console.log(bindings(positionals[0], values.descriptor ? JSON.parse(readFileSync(values.descriptor, 'utf8')) : contract, values.operation));
   }
   else if (command === 'preview' && arg && flag) {
     const headers = {'Content-Type': 'application/json'};

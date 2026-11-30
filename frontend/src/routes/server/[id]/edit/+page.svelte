@@ -202,6 +202,9 @@
 						{/if}
 					</p>
 				{/if}
+				{#if saved.unavailable_steps?.length}
+					<p role="status">Unavailable workflow steps: {saved.unavailable_steps.join(', ')}</p>
+				{/if}
 				{#key saved.revision}<PublicationEditor {saved} serverId={sid} />{/key}
 			{:catch err}
 				<p role="alert">{errorMessage(err)}</p>

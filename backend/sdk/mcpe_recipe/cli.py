@@ -9,8 +9,38 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from . import CONTRACT, compat, manifest, validate
 from .author import run_fixture, scaffold
 
+SCALARS = {"string": "str", "integer": "int", "boolean": "bool"}
 
-def bindings(namespace: str, descriptor: dict) -> str:
+
+def bindings(namespace: str, descriptor: dict, operation: str | None = None) -> str:
+    response = None
+    if operation:
+        contract, _, method = operation.partition("#")
+        matches = [
+            d
+            for d in descriptor.get("contracts", [descriptor])
+            if d.get("contract") == contract
+        ]
+        if len(matches) != 1 or method not in matches[0]["methods"]:
+            raise ValueError("Unknown contract operation")
+        selected = matches[0]["methods"][method]
+        descriptor = selected["request"]
+        fields = descriptor["properties"]
+        if (
+            set(descriptor)
+            != {"type", "title", "required", "properties", "additionalProperties"}
+            or descriptor["additionalProperties"] is not False
+            or len(fields) != 1
+            or selected.get("errors")
+            or any(
+                set(rule) != {"type"} or rule["type"] not in SCALARS
+                for rule in [*fields.values(), selected["response"]]
+            )
+        ):
+            raise ValueError(
+                "Expected one closed scalar workflow input and a scalar response"
+            )
+        response = SCALARS[selected["response"]["type"]]
     fields = descriptor["properties"]
     name = descriptor["title"]
     if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", name):
@@ -19,7 +49,7 @@ def bindings(namespace: str, descriptor: dict) -> str:
     if len(namespace) > ns["maxLength"] or not re.fullmatch(ns["pattern"], namespace):
         raise ValueError("Invalid namespace")
     if descriptor["type"] != "object" or set(fields) != set(descriptor["required"]):
-        raise ValueError("Expected a descriptor with required string properties")
+        raise ValueError("Expected a descriptor with required scalar properties")
     lines = [
         "from typing import Literal, TypedDict",
         "",
@@ -29,12 +59,21 @@ def bindings(namespace: str, descriptor: dict) -> str:
     for key, rule in sorted(fields.items()):
         if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*", key):
             raise ValueError("Invalid field name")
-        if not (isinstance(rule.get("const"), str) or rule.get("type") == "string"):
+        scalar = SCALARS.get(rule.get("type"))
+        literal = rule.get("const")
+        if ("const" in rule and not isinstance(literal, str)) or (
+            scalar is None and literal is None
+        ):
             raise ValueError(f"Unsupported property: {key}")
-        literal = namespace if key == "namespace" else rule.get("const")
-        annotation = f"Literal[{json.dumps(literal)}]" if literal is not None else "str"
+        if key == "namespace" and not operation:
+            literal = namespace
+        annotation = (
+            f"Literal[{json.dumps(literal)}]" if literal is not None else scalar
+        )
         lines.append(f"    {json.dumps(key)}: {annotation},")
     lines.append("})")
+    if response:
+        lines.extend(["", f"{name}Result = {response}"])
     return "\n".join(lines)
 
 
@@ -63,7 +102,9 @@ def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     compat.add_arguments(
-        commands.add_parser("compat", help="Check a candidate contract against a baseline")
+        commands.add_parser(
+            "compat", help="Check a candidate contract against a baseline"
+        )
     )
     init = commands.add_parser("init")
     init.add_argument("directory", type=Path, nargs="?", default=Path("."))
@@ -85,6 +126,7 @@ def main():
     generate = commands.add_parser("bindings")
     generate.add_argument("namespace")
     generate.add_argument("--descriptor", type=Path)
+    generate.add_argument("--operation")
     args = parser.parse_args()
     try:
         if args.command == "compat":
@@ -105,11 +147,11 @@ def main():
                 if args.descriptor
                 else CONTRACT
             )
-            print(bindings(args.namespace, descriptor))
+            print(bindings(args.namespace, descriptor, args.operation))
             return
         if args.command == "pack-skills":
             document = json.loads(args.manifest.read_text(encoding="utf-8"))
-            entry, = document["contributes"]
+            (entry,) = document["contributes"]
             if entry["point"] != "skill.pack@1":
                 raise ValueError("Expected one skill.pack@1 contribution")
             entry["instructions"] = args.guide.read_bytes().decode("utf-8")

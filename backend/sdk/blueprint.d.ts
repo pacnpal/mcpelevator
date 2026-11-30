@@ -38,6 +38,7 @@ export interface WorkflowNode {
   source: string;
   step: string;
   prefix: string;
+  config?: Record<string, string | number | boolean>;
 }
 
 export interface WorkflowStepInput<Value extends string | number | boolean = string> {
@@ -70,6 +71,7 @@ export interface PreviewPlan {
 
 export interface ReadService {
   (grant: 'server.name'): Promise<string>;
+  implementations(contract: string, method: string): string[];
   hasStep(qualifiedStep: string): boolean;
 }
 

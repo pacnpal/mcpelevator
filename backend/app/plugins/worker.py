@@ -20,6 +20,7 @@ from pydantic import Field, model_validator
 
 FRAME = 1024 * 1024
 VERSION = "blueprint/1"
+CONFIG_FEATURE = "workflow.config@1"
 
 
 class IncompatibleHandshake(ValueError):
@@ -130,14 +131,20 @@ async def dispatch(
     validate=PreviewPlan.model_validate,
     method="dispatch",
     available_steps=(),
+    config=None,
 ):
     params = (
         {"step": blueprint, "input": inputs}
         if method == "workflow.invoke"
         else {"blueprint": blueprint, "input": inputs, "handles": handles}
     )
+    if config is not None:
+        params["config"] = config
     if available_steps:
-        params["availableSteps"] = available_steps
+        params["availableSteps"] = [step["id"] for step in available_steps]
+        implementations = [step for step in available_steps if "contract" in step]
+        if implementations:
+            params["implementations"] = implementations
     with capacity(blueprint):
         return await invoke(
             worker,
@@ -145,9 +152,21 @@ async def dispatch(
             params,
             validate,
             request_id="preview",
+            require_config=bool(config),
             read_handle=read_handle,
             fields=fields,
         )
+
+
+async def require_configuration(worker, step):
+    """Check the pinned adapter without running the author's operation."""
+    with capacity(step):
+        try:
+            await invoke(worker, None, {}, None, request_id="probe", require_config=True)
+        except IncompatibleHandshake:
+            raise HTTPException(
+                409, f"{step} requires workflow configuration support. Repack its provider with a compatible SDK."
+            ) from None
 
 
 async def invoke(
@@ -157,6 +176,7 @@ async def invoke(
     validate,
     *,
     request_id,
+    require_config=False,
     before_write=None,
     read_handle=None,
     fields=(),
@@ -183,17 +203,24 @@ async def invoke(
         )
         pending = "init"
         try:
+            offered = {"versions": [VERSION]}
+            expected = {"version": VERSION}
+            if require_config:
+                offered["features"] = expected["features"] = [CONFIG_FEATURE]
             async with asyncio.timeout(5):
                 await send(
                     proc,
                     {
                         "id": "init",
                         "method": "initialize",
-                        "params": {"versions": [VERSION]},
+                        "params": offered,
                     },
                 )
-                if await reply(proc, "init") != {"version": VERSION}:
+                if await reply(proc, "init") != expected:
                     raise IncompatibleHandshake("Unsupported worker version")
+            if method is None:
+                pending = None
+                return
             pending = request_id
             async with asyncio.timeout(15):
                 await send(

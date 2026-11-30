@@ -33,6 +33,11 @@ def mount(projects, tmp_path, monkeypatch):
     def install(example, language, *, author=None, **changes):
         folder = SDK / "examples" / example
         manifest = json.loads((folder / "manifest.json").read_text()) | changes
+        path = tmp_path / "plugins" / manifest["id"] / (manifest["name"] + ".json")
+        path.parent.mkdir(exist_ok=True, parents=True)
+        if manifest.get("contracts") and not manifest.get("contributes"):
+            path.write_text(json.dumps(manifest))
+            return
         project = projects / language
         (project / "manifest.json").write_text(json.dumps(manifest))
         source = "plugin.py" if language == "python" else "plugin.mts"
@@ -44,8 +49,6 @@ def mount(projects, tmp_path, monkeypatch):
             if language == "python"
             else "node_modules/.bin/mcpe-recipe"
         )
-        path = tmp_path / "plugins" / manifest["id"] / (manifest["name"] + ".json")
-        path.parent.mkdir(exist_ok=True, parents=True)
         with path.open("wb") as out:
             subprocess.run(
                 [project / cli, "pack-blueprint", "manifest.json", source],
