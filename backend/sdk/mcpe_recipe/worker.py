@@ -22,6 +22,8 @@ def _serve(preview_fn, invoke_fn=None):
             result = lookup(**request["params"]) if lookup else None
         elif method == "applyChange":
             result = globals()["apply_change"](**request["params"])
+        elif method == "readCells":
+            result = globals()["read_cells"](**request["params"])
         elif method == "previewChange":
             result = globals()["preview_change"](**request["params"])
         elif method == "workflow.invoke":

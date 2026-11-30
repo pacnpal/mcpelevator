@@ -35,6 +35,7 @@ class NotebookUnavailable(Exception):
 
 class Comparison(WireModel):
     notebook: str = Field(pattern=r"^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}\.ipynb$")
+    execution_target: str | None = Field(default=None, min_length=1, max_length=256, exclude_if=lambda v: v is None)
     first_cell: str = Field(pattern=CELL_ID)
     second_cell: str = Field(pattern=CELL_ID)
     step: str = Field(min_length=1, max_length=161)
@@ -138,6 +139,7 @@ async def ask_units(ctx, question, choices):
 
 def register_comparison(mcp, database, mount, server_id, revision, pins, target, selection, run):
     from app.plugins.changes import workspace_directory
+    from app.plugins.native_notebook import native_snapshot
     from app.plugins.publication import unavailable_pins
 
     engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(database, uri=True))
@@ -161,29 +163,33 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
             approved = approved_packages(session, mount)
             if unavailable_pins(pins, approved):
                 raise NotebookUnavailable("Notebook comparison approval changed")
-            return workspace_directory(root, PROVIDER, source)
+            return workspace_directory(root, PROVIDER, source), approved[PROVIDER]
 
-    def snapshot(expected=None):
-        path = workspace() / notebook
+    async def snapshot(expected=None):
+        directory, provider = workspace()
         try:
-            content = read_notebook(root, path)
-            data, sources = notebook_cells(content, selection)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            if selection.get("execution_target"):
+                data, sources = await native_snapshot(provider, directory, target["name"], selection)
+            else:
+                content = read_notebook(root, directory / notebook)
+                data, sources = notebook_cells(content, selection)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, HTTPException):
             raise NotebookUnavailable("Selected notebook runs unavailable") from None
         workspace()
         if expected is not None and expected != data["revision"]:
             raise NotebookUnavailable("Notebook revision unavailable")
         return data, sources
 
-    def resource_snapshot(expected=None):
+    async def resource_snapshot(expected=None):
         try:
-            return snapshot(expected)
+            return await snapshot(expected)
         except NotebookUnavailable as exc:
             raise ResourceError(str(exc)) from None
 
     async def compare(sources, units):
         try:
-            value = await run(json.dumps({"cells": sources, "requested_units": units}))
+            cells = [{"id": cell["id"], "source": cell["source"]} for cell in sources]
+            value = await run(json.dumps({"cells": cells, "requested_units": units}))
             result = Finding.model_validate_json(value).model_dump(mode="json")
         except (ToolError, ValueError):
             raise NotebookUnavailable("Notebook comparison step failed") from None
@@ -198,7 +204,7 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
     ) -> ToolResult:
         """Compare the two notebook runs. Omit units to receive the lab's units question."""
         try:
-            data, sources = snapshot()
+            data, sources = await snapshot()
             answer_key = f"{revision}.{data['revision']}"
             if answer_for is not None and answer_for != answer_key:
                 raise NotebookUnavailable("Notebook comparison question changed")
@@ -219,7 +225,7 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
                 units = (reply.content or {}).get("units")
                 if units not in choices:
                     raise NotebookUnavailable("Choose ms or s")
-                data, sources = snapshot(data["revision"])
+                data, sources = await snapshot(data["revision"])
             data.update(await compare(sources, units))
         except NotebookUnavailable as exc:
             raise ToolError(str(exc)) from None
@@ -250,15 +256,15 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
         )
 
     @mcp.resource(source_uri, mime_type="application/json")
-    def source_cells(notebook_revision: str) -> str:
-        data, sources = resource_snapshot(notebook_revision)
+    async def source_cells(notebook_revision: str) -> str:
+        data, sources = await resource_snapshot(notebook_revision)
         return json.dumps(
             {"notebook": notebook, "revision": data["revision"], "cells": sources}
         )
 
     @mcp.resource(csv_uri, mime_type="text/csv")
     async def chart_data(notebook_revision: str, requested_units: Units) -> str:
-        data, sources = resource_snapshot(notebook_revision)
+        data, sources = await resource_snapshot(notebook_revision)
         try:
             data.update(await compare(sources, requested_units))
         except NotebookUnavailable as exc:
@@ -271,7 +277,7 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
         return "cell,value,units\n" + "".join(rows)
 
     @mcp.resource(CHART_URI, mime_type="text/html;profile=mcp-app")
-    def chart() -> str:
-        data, _ = resource_snapshot()
+    async def chart() -> str:
+        data, _ = await resource_snapshot()
         template = Path(__file__).with_name("two_lab_chart.html").read_text()
         return template.replace("__PUBLISHER__", html.escape(data["lab"]))
