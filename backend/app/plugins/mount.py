@@ -13,7 +13,11 @@ MAX_PACKAGE_BYTES = 131_072
 
 
 def blob_path(root, identity, digest):
-    return Path(root).parent / "plugin-revisions" / digest / (identity + ".json")
+    store = (Path(root).parent / "plugin-revisions").resolve()
+    path = store / digest / (identity + ".json")
+    if not path.resolve().is_relative_to(store):
+        raise ValueError("Invalid managed package path")
+    return path
 
 
 def selected_path(root, identity, digest):

@@ -47,7 +47,8 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
     <td><img src="docs/screenshots/settings-about.png" alt="Settings — About: version, signed-in user, instance URL and project links"><br><b>About</b> — the running version, who you're signed in as, and the instance URL.</td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/usage.png" alt="Usage dashboard — totals, calls over time, an activity grid, and a per-tool breakdown"><br><b>Usage</b> — what every server and tool is actually being called, and what never is.</td>
+    <td><img src="docs/screenshots/settings-plugins.png" alt="Plugins section with registry and GitHub installation options"><br><b>Plugins</b> — browse reviewed releases, install from GitHub, or add an independent registry.</td>
+    <td><img src="docs/screenshots/usage.png" alt="Usage dashboard — totals, calls over time, an activity grid, and a per-tool breakdown"><br><b>Usage</b> — what every server and tool is actually being called, and what never is.</td>
   </tr>
 </table>
 

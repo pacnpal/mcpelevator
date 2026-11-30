@@ -140,6 +140,7 @@
 		| 'auth'
 		| 'sso'
 		| 'runtime'
+		| 'plugins'
 		| 'help'
 		| 'about';
 	// `divider` starts the nav's second block: reference pages rather than settings.
@@ -151,6 +152,7 @@
 		{ id: 'auth', label: 'Server auth', adminOnly: true },
 		{ id: 'sso', label: 'Single sign-on', adminOnly: true },
 		{ id: 'runtime', label: 'Runtime', adminOnly: true },
+		{ id: 'plugins', label: 'Plugins', adminOnly: true },
 		{ id: 'help', label: 'Help', adminOnly: false, divider: true },
 		{ id: 'about', label: 'About', adminOnly: false }
 	];
@@ -2928,6 +2930,8 @@
 							</fieldset>
 						</div>
 					</div>
+					<a class="text-sm underline" href={tabHref('plugins')}>Manage plugins</a>
+				{:else if activeTab === 'plugins'}
 					<Plugins />
 				{:else if activeTab === 'help'}
 					<div class="flex flex-col gap-1">

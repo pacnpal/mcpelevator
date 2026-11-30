@@ -193,5 +193,5 @@ def remove(session, principal, identity, revision, servers):
         principal,
         {MANAGED: managed, ACTIVE: active, PIN_PREFIX + identity: None},
     )
-    for digest in item["releases"]:
-        blob_path(mount(), identity, digest).unlink(missing_ok=True)
+    for release in item["releases"].values():
+        blob_path(mount(), release["id"], release["digest"]).unlink(missing_ok=True)
