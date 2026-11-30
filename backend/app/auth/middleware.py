@@ -318,7 +318,7 @@ async def enforce(request: Request, server: Server) -> None:
     with Session(get_engine()) as session:
         from app.plugins.endpoint_routing import SCOPE, enforce_target
         if SCOPE in request.scope:
-            enforce_target(request, server, session)
+            await enforce_target(request, server, session)
             return
         default = runtime_settings.default_auth_provider(session)
         # Always validate Host/Origin (DNS-rebinding defense). In local mode only

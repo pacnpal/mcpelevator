@@ -265,8 +265,10 @@ async def lifespan(app: FastAPI):
             if row:
                 row.update(routes={}, recipes={}, next=0, status="pending", message="Awaiting startup verification")
                 controllers.store(session, identity, row)
-    tasks = [reconciler, usage_flusher, asyncio.create_task(app.state.controllers.poll())]
+    tasks = [reconciler, usage_flusher]
     lifecycle_settings = get_settings()
+    if not lifecycle_settings.plugin_recovery:
+        tasks.append(asyncio.create_task(app.state.controllers.poll()))
     if not lifecycle_settings.plugin_recovery and (url := lifecycle_settings.lifecycle_subscriber_url):
         token = lifecycle_settings.lifecycle_subscriber_token
         tasks.append(asyncio.create_task(lifecycle_delivery.run_forever(

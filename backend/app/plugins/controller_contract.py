@@ -28,7 +28,7 @@ class FormField(Model):
     hint: str = Field(default="", max_length=400)
 
 
-Scope = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:-]{1,96}$")]
+Scope = Annotated[str, Field(pattern=r"^[\x21\x23-\x5b\x5d-\x7e]{1,96}$")]
 
 
 class OAuthBinding(Model):

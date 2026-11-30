@@ -111,11 +111,38 @@ def test_route_contract_cannot_retarget_or_mount_the_control_plane():
             validated_routes(outcome, {"one": "token"}, registry)
 
 
+async def test_ready_probe_renews_existing_routes_and_drift_closes_them(monkeypatch):
+    from types import SimpleNamespace
+    from app.plugins import controllers
+
+    route = {"/s/test/mcp": {"target": "server"}}
+    recipe = {"client": {"url": "https://mcp.example.test"}}
+    row = dict(revision="r1", digest="p1", boot=controllers.BOOT, registry=controllers.signature({}),
+               status="ready", routes=route, recipes=recipe, targets={}, generations={}, config={},
+               hostname="mcp.example.test", bindings={}, expires=0)
+    item = SimpleNamespace(digest="p1", pin={"digest": "p1"}, package=SimpleNamespace(requests=[]))
+    monkeypatch.setattr(controllers, "installed", lambda *_: (item, SimpleNamespace(interval=60)))
+    monkeypatch.setattr(controllers, "registry_view", lambda _: {})
+    monkeypatch.setattr(controllers, "read", lambda *_: row.copy())
+    monkeypatch.setattr(controllers, "store", lambda session, identity, new: row.update(new))
+    status = "ready"
+
+    async def probe(_, params):
+        assert params["action"] == "preview"
+        return Outcome(status=status, message="Inspected")
+    monkeypatch.setattr(controllers, "dispatch", probe)
+    await controllers.run("org.example/test", force=True)
+    assert (row["routes"], row["recipes"]) == (route, recipe)
+    assert row["expires"] > row["verified"] > 0
+    status = "review"
+    await controllers.run("org.example/test", force=True)
+    assert row["status"] == "review" and not row["routes"] and not row["recipes"]
+
+
 def test_privileged_identity_is_bound_to_route_approval_and_active_user(monkeypatch):
     import time
     from types import SimpleNamespace
 
-    import jwt
     from app.plugins import endpoint_identity
     from app.runners.builtin import INTERNAL_HEADER, INTERNAL_SECRET
     from starlette.requests import Request
@@ -136,18 +163,29 @@ def test_privileged_identity_is_bound_to_route_approval_and_active_user(monkeypa
     monkeypatch.setattr(endpoint_identity, "enforcement_enabled", lambda s:True)
     monkeypatch.setattr(endpoint_identity.controllers, "read", lambda s,p:row)
     monkeypatch.setattr(endpoint_identity.controllers, "lease_valid", lambda s,p,r:True)
-    monkeypatch.setattr(endpoint_identity.controllers,"registry_view", lambda s:{"server-id":{"generation":"1","path":"/s/builtin/mcp"}})
+    monkeypatch.setattr(endpoint_identity.controllers,"registry_view", lambda s:{route["target"]:{"generation":"1","path":route["canonical"]}})
     user = SimpleNamespace(control_mcp=True, role="member")
     monkeypatch.setattr(endpoint_identity.repo,"match_user_by_name", lambda s,n:user if n=="alice" else None)
     assert endpoint_identity.user(req(False,proof),None) is None
     assert endpoint_identity.user(req(True,proof),None) is user
-    forged = jwt.encode({"sub":"alice","exp":time.time()+120, "aud":"internal-control-mcp"}, b"fixture-secret-that-is-at-least-32-bytes", algorithm="HS256")
-    assert endpoint_identity.user(req(True,forged),None) is None
+    with monkeypatch.context() as other:
+        other.setattr(endpoint_identity, "_KEY", b"independent-test-issuer-key-32-bytes")
+        other_proof = endpoint_identity.issue(identity, row, route, claims)
+    assert endpoint_identity.user(req(True,other_proof),None) is None
+    old_revision = endpoint_identity.issue(identity, {**row, "revision":"old"}, route, claims)
+    assert endpoint_identity.user(req(True,old_revision),None) is None
     user.control_mcp = False
     assert endpoint_identity.user(req(True,proof),None) is None
     user.control_mcp = True
     row["routes"] = {}
     assert endpoint_identity.user(req(True,proof),None) is None
+
+    route = {**route, "target": "group:all:1", "canonical": "/g/all/mcp", "path": "/secure/g/all/mcp"}
+    row["routes"] = {route["path"]: route}
+    group_proof = endpoint_identity.issue(identity, row, route, claims)
+    assert endpoint_identity.user(req(True,group_proof),None) is None
+    user.role = "admin"
+    assert endpoint_identity.user(req(True,group_proof),None) is user
 
 
 @pytest.mark.parametrize("suffix", ["", "/outputs/machine"])
@@ -177,7 +215,7 @@ async def test_debug_never_collects_controller_secrets(suffix, caplog):
 def test_oauth_binding_requires_fixed_endpoints_a_secret_slot_and_explicit_grants():
     profile = {"version": 1, "binding": "token", "label": "Connect inventory",
                "issuer": "https://identity.example", "authorize": "https://identity.example/consent",
-               "token": "https://identity.example/token", "scopes": ["inventory.read", "offline_access"]}
+               "token": "https://identity.example/token", "scopes": ["inventory.read", "api://example/access_as_user"]}
     form = {**FORM, "fields": [{"key": "token", "kind": "secret", "label": "Token"}], "oauth": profile}
     data = {**PACKAGE, "worker": {"runtime": "python", "source": "pass"},
             "requests": [*GRANTS, "credentials.bind", "credentials.oauth"], "contributes": [form]}

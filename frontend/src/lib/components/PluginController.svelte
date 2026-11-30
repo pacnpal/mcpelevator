@@ -24,20 +24,36 @@
 	let error = $state('');
 	let issued = $state('');
 	let revision = $state('');
+	let conflict = $state(false);
 	let clientId = $state('');
 	let optionalScopes = $state<string[]>([]);
 	let copied = $state('');
 	let timer: ReturnType<typeof setInterval> | undefined;
 	const base = $derived('/settings/plugins/' + id + '/controller');
 
-	async function refresh() {
-		const current = await request<Panel>(base);
-		if (!panel) {
+	let latest = 0;
+	function formConfig(form: Panel['form'], values: Record<string,string> = {}) {
+		return Object.fromEntries(form.fields.filter(f => f.kind !== 'secret' && Object.hasOwn(values, f.key))
+			.map(f => [f.key, values[f.key]]));
+	}
+	async function refresh(reset = false) {
+		const ticket = ++latest;
+		let current: Panel;
+		try {
+			current = await request<Panel>(base);
+		} catch (e) {
+			if (ticket === latest) throw e;
+			return;
+		}
+		if (ticket !== latest) return;
+		if (!panel || reset) {
 			hostname = current.hostname ?? '';
 			stage = current.revision ? 'status' : 'connection';
 			revision = current.revision ?? '';
-			config = { ...current.config };
+			config = formConfig(current.form, current.config);
 			targets = { ...current.targets };
+			credentials = {};
+			conflict = false;
 		}
 		panel = current;
 	}
@@ -45,15 +61,18 @@
 	async function operate(action: string) {
 		if (busy) return;
 		busy = true;
+		latest++;
 		error = '';
 		try {
 			if (action === 'open') {
 				await refresh();
 				timer ??= setInterval(() => { if (!busy) void refresh().catch(e => error = errorMessage(e)); }, 5000);
-			} else if (action === 'save' || action === 'connect') {
+			} else if (action === 'reload') {
+				await refresh(true);
+			} else if ((action === 'save' || action === 'connect') && panel) {
 				const selected = Object.fromEntries(Object.entries(targets).filter(([k,v]) => v && panel?.registry[k]));
 				panel = await request<Panel>(base, {method:'PUT', headers:{'Content-Type':'application/json'},
-					body:JSON.stringify({hostname, config, credentials, targets:selected, revision})});
+					body:JSON.stringify({hostname, config:formConfig(panel.form, config), credentials, targets:selected, revision})});
 				credentials = {};
 				revision = panel.revision ?? '';
 				if (action === 'connect') {
@@ -67,14 +86,17 @@
 				panel = await request<Panel>(base+'/'+action, {method:'POST', headers:{'Content-Type':'application/json'},
 					body:JSON.stringify(action === 'approve' ? {approval:panel?.review} : {})});
 			}
-		} catch (e) { error = errorMessage(e); }
+		} catch (e) {
+			error = errorMessage(e);
+			if ((action === 'save' || action === 'connect') && (e as {status?: number})?.status === 409) conflict = true;
+		}
 		finally { busy = false; }
 	}
 	async function copy(name: string, value: unknown) {
 		try { await navigator.clipboard.writeText(JSON.stringify(value, null, 2)); copied = name; }
 		catch { error = 'Select and copy the configuration shown below.'; }
 	}
-	onDestroy(() => clearInterval(timer));
+	onDestroy(() => { latest++; clearInterval(timer); });
 </script>
 
 {#if !panel}
@@ -167,3 +189,4 @@
 	</section>
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}
+{#if conflict}<button class="underline" disabled={busy} onclick={() => operate('reload')}>Discard edits and reload saved configuration</button>{/if}
