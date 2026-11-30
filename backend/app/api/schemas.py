@@ -132,6 +132,7 @@ class ToolCallRequest(BaseModel):
     """Playground invocation of one tool on a running server's bridge."""
 
     arguments: dict = {}
+    comparison_scope: str | None = Field(default=None, max_length=64)
     # Per-call wall clock in seconds; bounded so a hung upstream can't pin the
     # control plane worker forever.
     timeout_s: float = 60.0

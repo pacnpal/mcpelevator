@@ -81,6 +81,8 @@ export interface ServerSummary {
 
 /** A tool discovered on a running server. */
 export interface ServerTool {
+	/** Opaque dashboard context for a published comparison. */
+	comparison_scope?: string;
 	name: string;
 	description: string;
 	/** The tool's JSON input schema (from the readiness probe). The playground

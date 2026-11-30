@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import importlib
+import json
 import os
 import secrets
 from pathlib import Path
@@ -51,10 +52,13 @@ async def labs(tmp_path_factory):
             )
             await lab.install_examples(http, data, gateway_data)
             servers = {}
+            notebooks = {}
             revisions = {}
+            owners = {}
             for label, notebook in runner.write_notebooks(data / "notebooks").items():
                 revisions[label] = hashlib.sha256(notebook.read_bytes()).hexdigest()
                 owner = await lab.owner(http, label)
+                owners[label] = owner
                 target = await lab.request(
                     http,
                     "POST",
@@ -64,7 +68,7 @@ async def labs(tmp_path_factory):
                 )
                 workspace = gateway_data / "workspaces" / lab.PROVIDER / target["id"] / "0"
                 workspace.mkdir(parents=True)
-                notebook.rename(workspace / notebook.name)
+                notebooks[label] = notebook.rename(workspace / notebook.name)
                 preview = await lab.request(
                     http,
                     "POST",
@@ -97,7 +101,8 @@ async def labs(tmp_path_factory):
                 )
 
             yield SimpleNamespace(
-                client=client,
+                client=client, base=base, owners=owners, admin=lab.bearer(admin),
+                data_dir=gateway_data, notebooks=notebooks,
                 servers=servers,
                 revisions=revisions,
                 tools={k: lab.tool_name(v, lab.ROUTE) for k, v in servers.items()},
@@ -270,3 +275,125 @@ async def test_unattended_group_reader_opens_the_cited_source(labs):
         data = json.loads(cited.text)
         assert data["revision"] == result.structured_content["revision"]
         assert [c["id"] for c in data["cells"]] == ["north-a", "north-b"]
+
+
+async def test_dashboard_offers_the_exact_cited_revision(labs):
+    route = f"/api/servers/{labs.servers['north']['id']}/tools/compare_runs/call"
+    async with httpx.AsyncClient(base_url=labs.base, headers=labs.owners["north"]) as dashboard:
+        response = await dashboard.post(route, json={"arguments": {"units": "ms"}})
+        result = response.raise_for_status().json()
+        source = next(item for item in result["content"] if item.get("name") == "Cited notebook cells")
+        assert source["artifact"].get("revision") == labs.revisions["north"]
+        assert source["artifact"]["kind"] == "source"
+        assert source["artifact"]["handle"]
+
+
+async def test_dashboard_comparisons_resume_in_each_callers_server_context(labs):
+    path = f"/api/servers/{labs.servers['north']['id']}"
+    async with httpx.AsyncClient(base_url=labs.base) as dashboard:
+        scopes = []
+        for caller, units in [(labs.owners["north"], "ms"), (labs.admin, "s")]:
+            detail = (await dashboard.get(path, headers=caller)).raise_for_status().json()
+            tool = next(t for t in detail["tools"] if t["name"] == "compare_runs")
+            scope = tool.get("comparison_scope")
+            assert scope
+            scopes.append(scope)
+            for action in ["start", "status"]:
+                args = {"request_id": "dashboard-example", "job_action": action}
+                if action == "start":
+                    args["units"] = units
+                response = await dashboard.post(
+                    path + "/tools/compare_runs/call", headers=caller,
+                    json={"comparison_scope": scope, "arguments": args},
+                )
+                result = response.raise_for_status().json()["structured_content"]
+                assert (result["requested_units"], result["starts"]) == (units, 1)
+        assert scopes[0] != scopes[1]
+
+
+async def test_owner_reopens_after_replacing_the_browser_sign_in(labs):
+    from datetime import datetime, timezone
+
+    from app.auth import sign_in
+    from sqlmodel import Session, create_engine
+
+    server = labs.servers["north"]
+    path = f"/api/servers/{server['id']}"
+    engine = create_engine(f"sqlite:///{labs.data_dir}/mcpelevator.db")
+    try:
+        scopes = []
+        for action in ["start", "status"]:
+            # Supply a fresh synthetic IdP grant as the authentication fixture.
+            # Discovery, CSRF, the job and logout use the running dashboard API.
+            with Session(engine) as db:
+                cookie = sign_in.start(db, server["owner_id"], sign_in.Grant(
+                    "", "", datetime.now(timezone.utc)
+                ), "synthetic")
+            async with httpx.AsyncClient(base_url=labs.base, cookies={"mcpe_session": cookie}) as ui:
+                status = (await ui.get("/api/auth/status")).raise_for_status().json()
+                ui.headers["x-mcpe-csrf"] = status["csrf"]
+                detail = (await ui.get(path)).raise_for_status().json()
+                scope = next(t["comparison_scope"] for t in detail["tools"] if t["name"] == "compare_runs")
+                scopes.append(scope)
+                assert scope == scopes[0]
+                args = {"request_id": "mobile-sign-in", "job_action": action}
+                if action == "start":
+                    args["units"] = "ms"
+                response = await ui.post(path + "/tools/compare_runs/call", json={
+                    "arguments": args, "comparison_scope": scope,
+                })
+                result = response.raise_for_status().json()["structured_content"]
+                assert (result["status"], result["starts"], result["delta"]) == ("completed", 1, 250)
+                (await ui.post("/api/auth/logout")).raise_for_status()
+                assert (await ui.get(path)).status_code == 401
+    finally:
+        engine.dispose()
+
+
+async def test_reopened_dashboard_job_cited_handle_after_native_source_change(labs):
+    path = f"/api/servers/{labs.servers['north']['id']}"
+    async with httpx.AsyncClient(
+        base_url=labs.base, headers=labs.owners["north"], timeout=45, trust_env=False
+    ) as ui:
+        detail = (await ui.get(path)).raise_for_status().json()
+        scope = next(t["comparison_scope"] for t in detail["tools"] if t["name"] == "compare_runs")
+
+        async def job(action, **args):
+            response = await ui.post(path + "/tools/compare_runs/call", json={
+                "comparison_scope": scope,
+                "arguments": {"request_id": "saved-source", "job_action": action, **args},
+            })
+            return response.raise_for_status().json()
+
+        started = await job("start", units="ms")
+        reopened = await job("status")
+        receipt = reopened["structured_content"]
+        assert receipt == started["structured_content"]
+        assert (receipt["status"], receipt["starts"]) == ("completed", 1)
+        source = next(b["artifact"] for b in reopened["content"] if b.get("name") == "Cited notebook cells")
+        assert source["revision"] == labs.revisions["north"]
+        read = {"handle": source["handle"]}
+        endpoint = path + "/library/read"
+        preview = (await ui.post(endpoint, json=read)).raise_for_status().json()
+        assert preview["uri"] == source["uri"]
+        cells = json.loads(preview["contents"][0]["text"])
+        assert cells["revision"] == source["revision"]
+        assert cells["cells"] == [
+            {"id": "north-a", "source": "Run A: 450 ms"},
+            {"id": "north-b", "source": "Run B: 0.2 s"},
+        ]
+
+        notebook = labs.notebooks["north"]
+        original = notebook.read_bytes()
+        updated = original.replace(b"Run A: 450 ms", b"Run A: 900 ms")
+        assert updated != original
+        try:
+            notebook.write_bytes(updated)
+            stale = await ui.post(endpoint, json=read)
+            assert stale.status_code in (404, 502)
+            assert set(stale.json()) == {"detail"}
+            assert "900 ms" not in stale.text
+        finally:
+            notebook.write_bytes(original)
+        restored = (await ui.post(endpoint, json=read)).raise_for_status()
+        assert restored.json() == preview

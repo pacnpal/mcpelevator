@@ -65,6 +65,7 @@ from app.runners import cache as server_cache
 from app.runners import repo as repo_checkout
 from app.groups import registry as group_registry
 from app.outcomes.calls import observe
+from app.plugins.comparison_jobs import comparison_key
 from app.plugins.serving_policy import visible_tools
 from app.plugins import detached, publication
 from app.registry import service
@@ -286,6 +287,17 @@ def _oauth_status(server: Server) -> OAuthStatus:
     )
 
 
+def _comparison_scope(server: Server, tool: dict, principal: Principal) -> str | None:
+    if server.runner != "publication" or not tool.get("published_comparison"):
+        return None
+    return comparison_key(
+        "playground", server.id, server.owner_generation, server.config_hash, tool["name"],
+        principal.user_id or principal.name, principal.token_id,
+        "dashboard-session" if principal.session_id else None,
+        principal.identity,
+    )
+
+
 def _detail(
     server: Server, sup, session: Session, base: str, *, include_document: bool = False
 ) -> ServerDetail:
@@ -453,13 +465,20 @@ async def get_server(
     include_document: bool = Query(default=False),
 ):
     server = _visible(principal, session, server_id)
-    return _detail(
+    detail = _detail(
         server,
         request.app.state.supervisor,
         session,
         copy_base_url(request),
         include_document=include_document,
     )
+    detail.tools = [
+        {**tool, "comparison_scope": scope}
+        if (scope := _comparison_scope(server, tool, principal)) else tool
+        for tool in detail.tools
+    ]
+    return detail
+
 
 
 @router.get("/servers/{server_id}/usage", response_model=ServerUsage)
@@ -1374,8 +1393,21 @@ async def call_server_tool(
     # Access assertion an OAuth-only client signs in with. No other bridge gets either.
     headers = bridge_caller_headers(server, request)
     extra = {"headers": headers} if headers else {}
-    if not any(t.get("name") == tool_name for t in visible_tools(session, server, unit.tools or [])):
+    tool = next((t for t in visible_tools(session, server, unit.tools or [])
+                 if t.get("name") == tool_name), None)
+    if tool is None:
         raise HTTPException(status_code=404, detail=f"tool {tool_name!r} not found")
+    scope = _comparison_scope(server, tool, principal)
+    if payload.comparison_scope is not None and payload.comparison_scope != scope:
+        raise HTTPException(409, "Saved comparison unavailable")
+    arguments = payload.arguments
+    key = arguments.get("request_id")
+    if scope and isinstance(key, str) and 0 < len(key) <= 128:
+        if unit.config_hash != server.config_hash:
+            raise HTTPException(409, "Saved comparison unavailable")
+        # Bind ordinary dashboard calls on the server side. No control credential
+        # reaches the publication bridge and the browser scope is never authority.
+        arguments = {**arguments, "request_id": comparison_key("playground-job", scope, key)}
     timeout = min(max(float(payload.timeout_s), 1.0), 300.0)
     started = time.monotonic()
     # In-flight bookkeeping for the WHOLE awaited call (like the /s proxy path):
@@ -1384,7 +1416,7 @@ async def call_server_tool(
     sup.request_started(server_id)
     try:
         result = await _call_bridge_tool(
-            f"http://{unit.host}:{unit.port}/mcp", tool_name, payload.arguments, timeout,
+            f"http://{unit.host}:{unit.port}/mcp", tool_name, arguments, timeout,
             server=server, **extra,
         )
     except (asyncio.TimeoutError, TimeoutError) as exc:

@@ -1,6 +1,9 @@
 """Revision-bound receipts for the published notebook comparison."""
 
+import hashlib
+import hmac
 import json
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -12,10 +15,21 @@ from fastmcp.tools import ToolResult
 from mcp.types import CallToolResult
 from pydantic import Field
 
+from app.config import get_settings
+from app.util import secret_file
+
 RequestId = Annotated[str, Field(min_length=1, max_length=128)]
 Action = Literal["start", "status", "answer", "cancel", "decline"]
 MARKER = "mcpelevator.io/published-comparison-job"
 MISSING = "Comparison job lost or unavailable"
+
+
+def comparison_key(*binding) -> str:
+    secret = secret_file(
+        get_settings().data_dir / "comparison-scope.key",
+        lambda: secrets.token_bytes(32), lambda data: len(data) == 32,
+    )
+    return hmac.new(secret, json.dumps(binding).encode(), hashlib.sha256).hexdigest()
 
 
 class ComparisonJobs:

@@ -176,7 +176,12 @@ def tool_summary(tool) -> dict:
         "input_schema": tool.input_schema or {},
         "has_output_schema": tool.output_schema is not None,
     }
-    upstream = (getattr(tool, "meta", None) or {}).get(UPSTREAM_META_KEY)
+    from app.plugins.comparison_jobs import MARKER
+
+    meta = getattr(tool, "meta", None) or {}
+    if meta.get(MARKER) is True:
+        summary["published_comparison"] = True
+    upstream = meta.get(UPSTREAM_META_KEY)
     if isinstance(upstream, dict) and isinstance(upstream.get("name"), str):
         summary["upstream_name"] = upstream["name"]
     return summary

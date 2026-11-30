@@ -256,16 +256,23 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
         except NotebookUnavailable as exc:
             raise ToolError(str(exc)) from None
         first, second = data["cells"]
+        cited_uri = source_uri.format(notebook_revision=data["revision"])
         return ToolResult(
             content=[
                 TextContent(
                     type="text",
+                    meta={"mcpelevator.io/run-plot": {
+                        "labels": data["cells"], "values": data["runs"], "units": data["units"],
+                    }},
                     text=f"{data['lab']} {notebook}: {first} − {second} = "
                     f"{data['delta']:g} {data['units']}",
                 ),
                 ResourceLink(
                     type="resource_link",
-                    uri=source_uri.format(notebook_revision=data["revision"]),
+                    uri=cited_uri,
+                    meta={"mcpelevator.io/artifact": {
+                        "kind": "source", "revision": data["revision"], "versionedUri": cited_uri,
+                    }},
                     name="Cited notebook cells",
                     mimeType="application/json",
                 ),

@@ -440,12 +440,13 @@ export function clearServerCache(id: string): Promise<CacheClearResult> {
 export function callServerTool(
 	id: string,
 	tool: string,
-	args: Record<string, unknown>
+	args: Record<string, unknown>,
+	comparisonScope?: string
 ): Promise<ToolCallResult> {
 	return jsonRequest<ToolCallResult>(
 		`/servers/${encodeURIComponent(id)}/tools/${encodeURIComponent(tool)}/call`,
 		'POST',
-		{ arguments: args }
+		{ arguments: args, comparison_scope: comparisonScope }
 	);
 }
 
