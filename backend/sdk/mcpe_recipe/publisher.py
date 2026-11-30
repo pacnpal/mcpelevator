@@ -10,6 +10,8 @@ import tempfile
 
 import yaml
 
+from .package_check import check_package
+
 NAME = re.compile(r"[a-z][a-z0-9-]{0,79}")
 NAMESPACE = re.compile(r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
@@ -191,6 +193,8 @@ def main():
             )
         else:
             data = package(path, d)
+            if d["manifest"].get("kind") != "client.recipe@1":
+                check_package(data, d)
             output = Path("dist") / d["name"] / "plugin.mcpe.json"
             output.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as f:
