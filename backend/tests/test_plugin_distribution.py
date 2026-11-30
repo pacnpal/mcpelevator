@@ -38,10 +38,12 @@ class Releases:
         self.corrupt = False
         self.downloads = 0
 
-    def publish(self, doc):
+    def publish(self, doc, *, scoped=False):
         data = json.dumps(doc).encode()
         tag = "v" + doc["version"]
         _, info = inspect_package(data)
+        if scoped:
+            tag = info.id.split("/")[1] + "-" + tag
         asset_id = 100 + len(self.assets)
         listing = Listing(
             **info.model_dump(),
@@ -510,3 +512,48 @@ def test_registry_managed_controller_uses_the_selected_release(isolated, github,
         assert client.get(control).status_code == 409
         client.delete(f"{API}/{release.id}/managed", params={"revision": state(client)["revision"]}).raise_for_status()
         assert client.get("/api/settings", headers={"host": "inventory.example"}).status_code == 404
+
+
+def test_shared_repository_scopes_versions_and_updates_by_plugin(isolated, github):
+    from copy import deepcopy
+
+    def recipe(name, version):
+        doc = deepcopy(MANIFEST)
+        doc["contributes"][0]["id"] = name
+        doc["version"] = version
+        return github.publish(doc, scoped=True)
+
+    studio = recipe("studio", "1.0.0")
+    console = recipe("studio-view", "1.0.0")
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        for row in (studio, console):
+            url = f"https://github.com/{PUBLISHER}/releases/tag/{row.tag}"
+            assert client.post(API + "/github/resolve", json={"url": url}).json() == [
+                row.tag
+            ]
+            stage(client, row).raise_for_status()
+            items = client.get(API + "/recovery").json()["managed"]
+            item = next(i for i in items if i["id"] == row.id)
+            assert item["staged"] == row.digest and item["selected"] is None
+            client.put(
+                API + "/" + row.id + "/approval",
+                json={
+                    "digest": row.digest,
+                    "grants": row.grants,
+                    "revision": item["revision"],
+                },
+            ).raise_for_status()
+        latest = recipe("studio-view", "1.1.0")
+        updates = client.post(API + "/updates").json()["packages"]
+        assert updates[studio.id]["options"] == []
+        assert [r["tag"] for r in updates[console.id]["options"]] == [latest.tag]
+        # A publisher cannot label a console bundle as a studio update.
+        wrong = "studio-v1.1.0"
+        release, data = github.assets[latest.tag]
+        github.assets[wrong] = {**release, "tag_name": wrong}, data
+        assert (
+            client.post(
+                API + "/stage", json={"url": PUBLISHER, "tag": wrong}
+            ).status_code
+            == 422
+        )

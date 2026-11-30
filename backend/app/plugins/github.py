@@ -15,8 +15,9 @@ COMMUNITY = "pacnpal/mcpelevator-plugins"
 COMMUNITY_IDS = (183241239, 1478158232)
 INDEX_LIMIT = 2 * 1024 * 1024
 VERSION = r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+RELEASE_TAG = rf"(?:[a-z][a-z0-9-]{{0,79}}-)?{VERSION}"
 COORDINATES = re.compile(
-    rf"(?:https://github\.com/)?([A-Za-z0-9-]{{1,39}}/[A-Za-z0-9_.-]{{1,100}})(?:/releases/tag/({VERSION}))?/?",
+    rf"(?:https://github\.com/)?([A-Za-z0-9-]{{1,39}}/[A-Za-z0-9_.-]{{1,100}})(?:/releases/tag/({RELEASE_TAG}))?/?",
     re.ASCII,
 )
 
@@ -25,7 +26,7 @@ def coordinates(value):
     match = COORDINATES.fullmatch(value.strip())
     if not match or match[1].split("/")[1] in (".", ".."):
         raise ValueError(
-            "Enter a public GitHub owner/repo or an exact vX.Y.Z release URL"
+            "Enter a public GitHub owner/repo or an exact plugin release URL"
         )
     return match[1].lower(), match[2]
 
@@ -105,7 +106,7 @@ class GitHub:
             if (
                 release["draft"]
                 or release.get("immutable") is not True
-                or not re.fullmatch(VERSION, release["tag_name"], re.ASCII)
+                or not re.fullmatch(RELEASE_TAG, release["tag_name"], re.ASCII)
             ):
                 continue
             asset = self.package_asset(release)
@@ -134,8 +135,8 @@ class GitHub:
         return None
 
     def release(self, repository, tag):
-        if not re.fullmatch(VERSION, tag, re.ASCII):
-            raise ValueError("Select an exact vX.Y.Z release")
+        if not re.fullmatch(RELEASE_TAG, tag, re.ASCII):
+            raise ValueError("Select an exact plugin release tag")
         repo = self.repository(repository)
         path = "/repos/" + repo["full_name"]
         release = self.json(f"{path}/releases/tags/{tag}")

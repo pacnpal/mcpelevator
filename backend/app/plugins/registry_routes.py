@@ -31,7 +31,7 @@ class Location(WireModel):
 
 
 class Selection(Location):
-    tag: str = Field(max_length=50)
+    tag: str = Field(max_length=122)
     registry: Input | None = None
     id: Identity | None = None
     digest: Digest | None = None
@@ -43,7 +43,7 @@ def sources(session):
 
 
 def version_key(tag):
-    return tuple(map(int, tag.removeprefix("v").split(".")))
+    return tuple(map(int, tag.rsplit("-v", 1)[-1].removeprefix("v").split(".")))
 
 
 def same_origin(first, second):
@@ -267,7 +267,11 @@ def check_updates(session: Database, principal: Admin):
             results[row["id"]]["options"].extend(
                 {**candidate, "repository": name, "source": None, "reviewed_by": None}
                 for candidate in candidates
-                if version_key(candidate["tag"]) > version_key(row["tag"])
+                if (
+                    candidate["tag"].rpartition("-v")[0] == row["id"].split("/")[1]
+                    or ("-v" not in row["tag"] and "-v" not in candidate["tag"])
+                )
+                and version_key(candidate["tag"]) > version_key(row["tag"])
                 and candidate["digest"] not in withdrawn
             )
     for result in results.values():

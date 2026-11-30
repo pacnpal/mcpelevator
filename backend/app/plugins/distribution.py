@@ -70,8 +70,9 @@ class Release(PackageInfo):
 
     @model_validator(mode="after")
     def exact_tag(self):
-        if self.tag != f"v{self.version}":
-            raise ValueError("Release tag must match the package version")
+        name = self.id.split("/")[1]
+        if self.tag not in (f"{name}-v{self.version}", f"v{self.version}"):
+            raise ValueError("Release tag must match the package name and version")
         return self
 
 

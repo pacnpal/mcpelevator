@@ -13,14 +13,13 @@
 	let selectedOption = $state('');
 	const optionKey = (option: UpdateOption) => (option.source ?? 'direct') + '/' + option.digest;
 	let options = $derived((checkedUpdates && checkedUpdates.selected === item.selected ? checkedUpdates.options : item.updates ?? [])
-		.filter(option => option.digest !== item.staged && !report.withdrawals?.[option.digest])
-		.sort((a, b) => b.tag.localeCompare(a.tag, 'en', { numeric: true })));
+		.filter(option => option.digest !== item.staged && !report.withdrawals?.[option.digest]));
 	let candidate = $derived(options.find(option => optionKey(option) === selectedOption) ?? options[0]);
 
-	function approvalLabel(tag: string) {
+	function approvalLabel(version: string) {
 		if (report.recovery_mode) return 'Approve for next normal boot';
-		if (!active || !current?.enabled || active.tag === tag) return 'Approve and enable';
-		return tag.localeCompare(active.tag, 'en', { numeric: true }) < 0 ? 'Approve rollback' : 'Approve update';
+		if (!active || !current?.enabled || active.version === version) return 'Approve and enable';
+		return version.localeCompare(active.version, 'en', { numeric: true }) < 0 ? 'Approve rollback' : 'Approve update';
 	}
 
 	function reviewUpdate(option: UpdateOption) {
@@ -83,7 +82,7 @@
 				<button class={button} disabled={busy || item.mount_conflict} onclick={() => update(() => request(pluginPath + '/' + item.id + '/approval', {
 					method: 'PUT', headers: {'content-type':'application/json'},
 					body: JSON.stringify({ digest: release.digest, grants: release.grants, revision: item.revision })
-				}))}>{approvalLabel(release.tag)}</button>
+				}))}>{approvalLabel(release.version)}</button>
 			{/if}
 		</div>
 	{/each}
