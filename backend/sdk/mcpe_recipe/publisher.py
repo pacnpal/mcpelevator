@@ -1,4 +1,4 @@
-"""Discover and pack mcpelevator plugins from second-level YAML manifests."""
+"""Discover and pack mcpelevator plugins from YAML in immediate subdirectories."""
 
 import argparse
 import hashlib
@@ -51,7 +51,7 @@ class ManifestLoader(yaml.SafeLoader):
 def manifest_path(path):
     parts = path.split("/")
     return (
-        len(parts) == 3
+        len(parts) == 2
         and all(p and not p.startswith(".") for p in parts)
         and parts[-1].lower().endswith((".yml", ".yaml"))
     )
@@ -103,7 +103,7 @@ def descriptor(data):
 
 def local_plugins():
     plugins = {}
-    for path in sorted(Path(".").glob("*/*/*")):
+    for path in sorted(Path(".").glob("*/*")):
         if (
             not manifest_path(path.as_posix())
             or not path.is_file()

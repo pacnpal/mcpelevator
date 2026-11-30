@@ -80,7 +80,7 @@ class Releases:
         }
         if scoped:
             namespace, name = info.id.split("/")
-            self.manifests["extensions/" + name + "/info.yml"] = json.dumps(
+            self.manifests[name + "/info.yml"] = json.dumps(
                 dict(namespace=namespace, name=name, version=info.version, summary="Fixture",
                      license="MIT", support="https://example.com", manifest={})
             ).encode()
@@ -544,20 +544,20 @@ def test_shared_repository_scopes_versions_and_updates_by_plugin(isolated, githu
     studio = recipe("studio", "1.0.0")
     console = recipe("studio-view", "1.0.0")
     with TestClient(create_app(), headers=LOOPBACK) as client:
-        github.manifests["docs/sample/options.yml"] = b"sample: true"
-        github.manifests["too/deep/example/extra.yml"] = b"manifest: {}"
+        github.manifests["docs/options.yml"] = b"sample: true"
+        github.manifests["plugins/studio/info.yml"] = b"manifest: {}"
         github.manifests["root.yml"] = b"manifest: {}"
         found = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
         assert [(r["id"], r["digest"]) for r in found] == [
             (studio.id, studio.digest), (console.id, console.digest)]
         # Discover source-only plugins too, without offering to stage their bytes.
-        extra = "extensions/next/my-release.yml"
-        github.manifests[extra] = github.manifests["extensions/studio/info.yml"].replace(b'"studio"', b'"next"')
+        extra = "next/my-release.yaml"
+        github.manifests[extra] = github.manifests["studio/info.yml"].replace(b'"studio"', b'"next"')
         found = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
         assert next(row for row in found if row["path"] == extra)["digest"] is None
-        github.manifests["extra/copy/info.yml"] = github.manifests.pop(extra).replace(b'"next"', b'"studio"')
+        github.manifests["copy/info.yml"] = github.manifests.pop(extra).replace(b'"next"', b'"studio"')
         assert client.post(API + "/github/discover", json={"url": PUBLISHER}).status_code == 422
-        del github.manifests["extra/copy/info.yml"]
+        del github.manifests["copy/info.yml"]
         for row in (studio, console):
             url = f"https://github.com/{PUBLISHER}/releases/tag/{row.tag}"
             assert client.post(API + "/github/resolve", json={"url": url}).json() == [
@@ -577,7 +577,7 @@ def test_shared_repository_scopes_versions_and_updates_by_plugin(isolated, githu
             ).raise_for_status()
         latest = recipe("studio-view", "1.1.0")
         # An unpublished bump on the default branch must leave older releases installable.
-        key = "extensions/studio-view/info.yml"
+        key = "studio-view/info.yml"
         github.manifests[key] = github.manifests[key].replace(b"1.1.0", b"1.2.0")
         choices = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
         assert [(o["version"], o["digest"]) for o in choices if o["id"] == console.id] == [
