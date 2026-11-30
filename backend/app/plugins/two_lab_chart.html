@@ -47,11 +47,14 @@
     }
     if (data.method === "ui/notifications/tool-result") {
       const result = data.params.structuredContent;
-      if (result?.lab === document.documentElement.dataset.lab) {
-        render(result, result.units);
-      } else {
+      if (result?.lab !== document.documentElement.dataset.lab) {
         chart.hidden = true;
         finding.textContent = "Comparison unavailable";
+      } else if (result.required === "units") {
+        chart.hidden = true;
+        finding.textContent = `${result.lab} ${result.notebook}: choose units (${result.choices.join(" or ")}).`;
+      } else {
+        render(result, result.units);
       }
     }
     if (data.method === "ui/resource-teardown") send({ id: data.id, result: {} });

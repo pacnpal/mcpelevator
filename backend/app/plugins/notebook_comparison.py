@@ -263,8 +263,9 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
             data.update(await compare(sources, requested_units))
         except NotebookUnavailable as exc:
             raise ResourceError(str(exc)) from None
+        # Keep round-trip precision and the existing integer CSV form.
         rows = (
-            f"{cell},{value:g},{data['units']}\n"
+            f"{cell},{str(value).removesuffix('.0')},{data['units']}\n"
             for cell, value in zip(data["cells"], data["runs"], strict=True)
         )
         return "cell,value,units\n" + "".join(rows)

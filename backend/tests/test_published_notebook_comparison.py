@@ -208,3 +208,18 @@ async def test_workspace_transfer_invalidates_an_existing_publication_citation(
         ).raise_for_status()
         with pytest.raises(MCPError, match="Notebook workspace binding changed"):
             await client.read_resource(link.uri)
+
+
+async def test_published_csv_preserves_distinct_run_durations(gateway, lab_pack, tmp_path):
+    target = procedure.project(gateway)
+    path = seed_notebook(tmp_path, target)
+    path.write_bytes(
+        path.read_bytes().replace(b"450 ms", b"1234567 ms").replace(b"0.2 s", b"1234566 ms")
+    )
+    async with workflows.stock_session(publish(gateway, target)) as client:
+        result = await client.call_tool("compare_runs", {"units": "ms"})
+        assert result.structured_content["runs"] == [1234567, 1234566]
+        assert result.structured_content["delta"] == 1
+        (link,) = [item for item in result.content if getattr(item, "mime_type", None) == "text/csv"]
+        (csv,) = (await client.read_resource(link.uri)).contents
+    assert csv.text == "cell,value,units\nnorth-a,1234567,ms\nnorth-b,1234566,ms\n"
