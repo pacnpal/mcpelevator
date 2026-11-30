@@ -250,6 +250,14 @@ async def run(identity, *, action="sync", approval="", force=False):
             outcome.outputs or outcome.state != params["state"]
         ):
             raise ValueError("Read-only operation returned changes")
+        if params["action"] == "sync":
+            row.update(
+                sealedState=sealed.seal(json.dumps(outcome.state)),
+                outputs={
+                    **row.get("outputs", {}),
+                    **{k: sealed.seal(v) for k, v in outcome.outputs.items()},
+                },
+            )
         if (probe or action == "preview") and outcome.status != "ready":
             row.update(routes={}, recipes={}, status=outcome.status, next=0)
         row["preview"] = outcome.preview
@@ -270,11 +278,6 @@ async def run(identity, *, action="sync", approval="", force=False):
                 choices=outcome.choices or row.get("choices", {}),
                 attempts=0,
                 next=time.time() + delay,
-                sealedState=sealed.seal(json.dumps(outcome.state)),
-                outputs={
-                    **row.get("outputs", {}),
-                    **{k: sealed.seal(v) for k, v in outcome.outputs.items()},
-                },
             )
             if outcome.status == "ready" and action == "sync":
                 row.update(verified=time.time(), expires=time.time()+contribution.interval+10, pin=item.pin)

@@ -36,6 +36,10 @@
 		return Object.fromEntries(form.fields.filter(f => f.kind !== 'secret' && Object.hasOwn(values, f.key))
 			.map(f => [f.key, values[f.key]]));
 	}
+	function currentTargets(panel: Panel, values: Record<string,string> = {}) {
+		return Object.fromEntries(Object.entries(values).filter(([key, mode]) =>
+			Object.hasOwn(panel.registry, key) && Object.hasOwn(panel.form.modes, mode)));
+	}
 	async function refresh(reset = false) {
 		const ticket = ++latest;
 		let current: Panel;
@@ -51,7 +55,7 @@
 			stage = current.revision ? 'status' : 'connection';
 			revision = current.revision ?? '';
 			config = formConfig(current.form, current.config);
-			targets = { ...current.targets };
+			targets = currentTargets(current, current.targets);
 			credentials = {};
 			conflict = false;
 		}
@@ -70,7 +74,7 @@
 			} else if (action === 'reload') {
 				await refresh(true);
 			} else if ((action === 'save' || action === 'connect') && panel) {
-				const selected = Object.fromEntries(Object.entries(targets).filter(([k,v]) => v && panel?.registry[k]));
+				const selected = currentTargets(panel, targets);
 				panel = await request<Panel>(base, {method:'PUT', headers:{'Content-Type':'application/json'},
 					body:JSON.stringify({hostname, config:formConfig(panel.form, config), credentials, targets:selected, revision})});
 				credentials = {};

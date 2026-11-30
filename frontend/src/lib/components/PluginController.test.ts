@@ -38,8 +38,9 @@ it('renders package-defined setup and approves the exact reviewed change', async
 
 it('ignores a late poll and reloads a conflicting save using the current form schema', async () => {
 	const panel = {
-		form: {title:'Sample', fields:[{key:'name', kind:'text', stage:'connection', label:'Name'}], modes:{}},
-		hostname:'test.example', registry:{}, revision:'r1', status:'ready', message:'Original',
+		form: {title:'Sample', fields:[{key:'name', kind:'text', stage:'connection', label:'Name'}], modes:{token:'Scoped token'}},
+		hostname:'test.example', registry:{alpha:{name:'Alpha',path:'/s/alpha/mcp'}, beta:{name:'Beta',path:'/s/beta/mcp'}},
+		revision:'r1', status:'ready', message:'Original', targets:{alpha:'removed',beta:'token',retired:'token'},
 		config:{name:'Alice', obsolete:'retired'}
 	};
 	const saved = {...panel, revision:'r2', message:'Current', config:{name:'Bob', obsolete:'old'}};
@@ -67,5 +68,6 @@ it('ignores a late poll and reloads a conflicting save using the current form sc
 		const submission = JSON.parse(options.body);
 		expect(submission.revision).toBe('r2');
 		expect(submission.config).toEqual({name:'Bob'});
+		expect(submission.targets).toEqual({beta:'token'});
 	} finally { await unmount(instance); vi.useRealTimers(); }
 });
