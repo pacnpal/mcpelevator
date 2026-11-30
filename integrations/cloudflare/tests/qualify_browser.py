@@ -56,9 +56,11 @@ def test_dashboard_account_consent(tmp_path, monkeypatch):
             while not server.started and thread.is_alive() and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert server.started
-            with httpx.Client(base_url=origin + "/api/settings/plugins/", trust_env=False) as client:
-                item, = client.get("").raise_for_status().json()
-                client.put("org.mcpelevator/cloudflare/approval",
+            api = "/api/settings/plugins"
+            control = api + "/org.mcpelevator/cloudflare"
+            with httpx.Client(base_url=origin, trust_env=False) as client:
+                item, = client.get(api).raise_for_status().json()
+                client.put(control + "/approval",
                            json={k: item[k] for k in ("digest", "grants")}).raise_for_status()
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(executable_path=shutil.which("google-chrome") or None)
@@ -81,7 +83,7 @@ def test_dashboard_account_consent(tmp_path, monkeypatch):
                     page.get_by_text("Approve test account").click()
                     page.get_by_text("Account connected. The integration will synchronize automatically.").wait_for()
                     assert "#" not in page.url and "?" not in page.url
-                    assert client.get("org.mcpelevator/cloudflare/controller").json()["oauthConnected"]
+                    assert client.get(control + "/controller").json()["oauthConnected"]
                     browser.close()
         finally:
             server.should_exit = True
