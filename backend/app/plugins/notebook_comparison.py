@@ -188,6 +188,10 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
         except NotebookUnavailable as exc:
             raise ResourceError(str(exc)) from None
 
+    from app.plugins.notebook_revisions import register_revision_poll
+
+    register_revision_poll(mcp, resource_snapshot, revision)
+
     async def compare(sources, units):
         try:
             cells = [{"id": cell["id"], "source": cell["source"]} for cell in sources]
