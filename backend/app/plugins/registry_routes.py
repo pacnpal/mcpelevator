@@ -1,13 +1,10 @@
 """Administrator-initiated network access. Boot and local recovery never fetch a registry."""
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import Field, ValidationError
-
 from app.auth.principal import Principal, require_admin
 from app.config import get_settings
 from app.db import get_session, repo
@@ -17,6 +14,8 @@ from app.plugins.distribution import Digest, Identity, Release
 from app.plugins.github import COMMUNITY, GitHub, coordinates
 from app.plugins.inventory import save
 from app.registry.service import config_write_lock
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import Field, ValidationError
 from sqlmodel import Session
 
 router = APIRouter()
@@ -77,7 +76,7 @@ def refresh(session, principal, name, *, add=False):
         raise HTTPException(404, "Registry is not configured")
     with upstream() as github:
         snapshot = github.snapshot(name, before.get(name))
-    snapshot["synced_at"] = datetime.now(timezone.utc).isoformat()
+    snapshot["synced_at"] = datetime.now(UTC).isoformat()
     with config_write_lock():
         session.expire_all()
         current = sources(session)
@@ -91,9 +90,11 @@ def refresh(session, principal, name, *, add=False):
         withdrawals = repo.setting_get(session, managed.WITHDRAWN, {})
         for entry in snapshot["entries"]:
             if entry["status"] == "withdrawn":
-                withdrawals[entry["digest"]] = dict(
-                    source=name, reason=entry["reason"], advisory=entry["advisory"]
-                )
+                withdrawals[entry["digest"]] = {
+                    "source": name,
+                    "reason": entry["reason"],
+                    "advisory": entry["advisory"],
+                }
         save(session, principal, {SOURCES: current, managed.WITHDRAWN: withdrawals})
     return snapshot
 

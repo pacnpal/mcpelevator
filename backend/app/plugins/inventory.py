@@ -1,18 +1,18 @@
 """Common approval checks for mounted packages and verified release candidates."""
 
-from fastapi import HTTPException
-
 from app.account_setup.providers import providers
 from app.auth.principal import admin_now
-from app.catalog.contributed import CatalogPackage, packages as catalog_packages
+from app.catalog.contributed import CatalogPackage
+from app.catalog.contributed import packages as catalog_packages
 from app.db import repo
 from app.plugins.blueprints import Installed, packages, validate_activation
 from app.plugins.recipes import discover
 from app.plugins.tool_policy import PolicyPackage
+from fastapi import HTTPException
 
 
 def installed(session):
-    options = dict(inventory=True, session=session)
+    options = {"inventory": True, "session": session}
     return [
         *discover(**options),
         *packages(**options),

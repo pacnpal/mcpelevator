@@ -7,10 +7,9 @@ from time import monotonic
 from urllib.parse import quote
 
 import httpx
-from fastapi import HTTPException
-
 from app.plugins.distribution import ASSET, Index, Release, inspect_package
 from app.plugins.mount import MAX_PACKAGE_BYTES
+from fastapi import HTTPException
 
 COMMUNITY = "pacnpal/mcpelevator-plugins"
 COMMUNITY_IDS = (183241239, 1478158232)
@@ -198,11 +197,11 @@ class GitHub:
             accept="application/vnd.github.raw+json",
         )
         index = Index.model_validate_json(raw)
-        return dict(
-            repository=name,
-            owner_id=ids[0],
-            repository_id=ids[1],
-            commit=commit,
-            etag=etag,
-            entries=[e.model_dump() for e in index.entries],
-        )
+        return {
+            "repository": name,
+            "owner_id": ids[0],
+            "repository_id": ids[1],
+            "commit": commit,
+            "etag": etag,
+            "entries": [e.model_dump() for e in index.entries],
+        }

@@ -3,8 +3,6 @@
 import os
 import tempfile
 
-from fastapi import HTTPException
-
 from app.config import get_settings
 from app.db import repo
 from app.plugins.distribution import inspect_package
@@ -16,6 +14,7 @@ from app.plugins.mount import (
     blob_path,
     read_bytes,
 )
+from fastapi import HTTPException
 
 MANAGED = "plugins.managed"
 WITHDRAWN = "plugins.withdrawals"

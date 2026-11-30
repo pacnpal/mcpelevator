@@ -4,8 +4,6 @@ import hashlib
 import json
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
-
 from app.account_setup.providers import parse_provider
 from app.catalog.contributed import parse_catalog
 from app.plugins.blueprints import (
@@ -19,6 +17,7 @@ from app.plugins.blueprints import (
 from app.plugins.mount import MAX_PACKAGE_BYTES, STATIC_LIMIT
 from app.plugins.recipes import parse_recipe
 from app.plugins.tool_policy import PolicyPackage
+from pydantic import Field, model_validator
 
 Coordinates = Annotated[
     str, Field(pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$", max_length=141)
@@ -40,7 +39,9 @@ ASSET = "plugin.mcpe.json"
 class PublisherClaim(WireModel):
     namespace: Namespace
     owner_id: Number
-    packages: dict[Name, Number] = Field(min_length=1, max_length=1024)
+    packages: dict[Name, Number] = Field(
+        min_length=1, max_length=1024, json_schema_extra={"additionalProperties": False}
+    )
 
 
 class PackageInfo(WireModel):
@@ -50,7 +51,9 @@ class PackageInfo(WireModel):
     contributions: list[Label] = Field(max_length=64)
     runtime: Literal["static", "python", "typescript", "command"]
     grants: list[Label] = Field(max_length=32)
-    dependencies: dict[Identity, Version] = Field(max_length=16)
+    dependencies: dict[Identity, Version] = Field(
+        max_length=16, json_schema_extra={"additionalProperties": False}
+    )
 
 
 class Release(PackageInfo):
@@ -106,7 +109,7 @@ def inspect_package(data):
         raise ValueError("Package exceeds the gateway size limit")
     doc = json.loads(data)
     if not isinstance(doc, dict):
-        raise ValueError("Expected a packed JSON object")
+        raise TypeError("Expected a packed JSON object")
     digest = hashlib.sha256(data).hexdigest()
     runtime = "static"
     if doc.get("point") == "server.setup@1":
