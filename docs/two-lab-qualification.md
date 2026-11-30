@@ -63,3 +63,31 @@ The following evidence gates come from the gateway interoperability spec. [#334]
 | Tasks, elicitation and guarded edits | Separate extension and authorization evidence for task continuations, decline or cancellation, and conditional notebook writes. This fixture observes read-only status polls. |
 
 The fixture uses synthetic data and a loopback gateway. Shared deployments, real enterprise identities, notebook execution, edits, off-device ingress and compatibility outside the routes and operations in the matrix remain outside these observations.
+
+## Published Procedure rehearsal
+
+North author and South author are separate synthetic members with their own Notebook Studio workspaces containing the same two `research.ipynb` files used above. Each owner reviews a workspace binding when publishing their Procedure and mints a credential scoped to their own published Server. A reader uses a separate, admin-issued Group-only bearer. The published Server reads its selected cells live and invokes the pinned TypeScript lab step. The two independent publishers and the Datalayer peer remain separate ways to inspect the canonical inputs.
+
+```sh
+backend/.venv/bin/python scripts/qualify-two-labs.py --published
+backend/.venv/bin/python scripts/qualify-two-labs.py --published --port 18778 --hold
+```
+
+The second command keeps the protected Group available after rehearsal. Connect Inspector to the URL in the `inspector-ready` event and use the disposable bearer from its private credential file. In the Apps tab, select `north-procedure_compare_runs` or `south-procedure_compare_runs` and enter that tool's argument object from the same event. Those arguments answer the lab's units question and identify the publication and notebook revisions that issued it. Stop the fixture with Ctrl-C to discard the gateway and credential.
+
+### Recorded November 29, 2026
+
+For “Which run took longer, and by how much?”, the reader selected the lab's tool on `/g/published-labs/mcp` using MCP SDK 2.3.0. It called with `{}` to receive the units question, then supplied `units` and `answer_for`. With each owner's Server-scoped token, the SDK also verified both direct routes and reopened the exact source texts and CSV. The Group reader's token received HTTP 403 on both direct routes. The plain SDK and Inspector used Streamable HTTP `2025-11-25`.
+
+| Lab | Answer | Cited durations | Source / CSV / App body bytes |
+| --- | --- | --- | --- |
+| North | Run A took 250 ms longer | `north-a` at 450 ms, `north-b` at 200 ms | 212 / 47 / 2,935 |
+| South | Run A took 0.5 s longer | `south-a` at 0.8 s, `south-b` at 0.3 s | 212 / 45 / 2,935 |
+
+Inspector 2.17.0 rendered the published charts over that Group, including restored South. The North display changed to 0.25 s and the South display changed to 500 ms. The browser observed the exact tool arguments, the two cell labels and a revision-bound source link for each chart. Both charts retained the same notebook SHA-256 as the corresponding SDK result. The SDK fetched and verified the source bodies.
+
+The tools-plus-Skill run used FastMCP 4.2.4 with Skills on MCP `2026-07-28`. It made one list call and one get call, selected the same-named `run-comparison` Skill by its originating member, and read its 400-byte `SKILL.md` and its `units.txt` (26 bytes North, 25 bytes South). One explicit comparison call then produced the same numeric answer and citations. The tools-only run used two comparison calls and fetched the source, CSV and App body once each. Both comparison paths used zero status polls. Byte counts exclude MCP envelopes. This measures the client interaction, with no model-generated answer or token measurement.
+
+South's wrong-units candidate replaced the seconds step with the milliseconds step. With the same `{"units":"s"}` case input and the same notebook revision and cells, the candidate returned 500 ms. The required case failed at `/structuredContent/units` on direct and Group routes. Commit returned HTTP 409 and active South continued serving 0.5 s. A separately reviewed revision passed and was activated. An explicit restore of the original definition then passed and returned 0.5 s on both routes. Revision history retained the original (`gCStkXAm…`), the reviewed revision (`gvFMqKXS…`), and the restored revision (`_3USSvp7…`). The rejected fixture (`a9a60d73…`) stayed outside active history. These prefixes are specific to the disposable run.
+
+The focused stdio regression also observed a negotiated elicitation callback and checked that an ordinary answer and source link become unavailable after the native file changes. The published HTTP measurements above follow the ordinary-call fallback. The independent Datalayer evidence remains the run in the capability matrix. The published example reads selected cells without executing a notebook and retains the separate guarded edit handoff.

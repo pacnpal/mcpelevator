@@ -8,6 +8,7 @@ from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
 from app.plugins import changes, detached, procedures, publication, rehearsal, workflow
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
+from app.plugins.notebook_comparison import CHART_URI, PROVIDER, TOOL, reviewed_guide
 from app.plugins.publication_skills import skill_snapshot
 from app.plugins.worker import FRAME, dispatch
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -156,6 +157,7 @@ async def preview(
             raise HTTPException(422, "Invalid notebook procedure selection") from None
         template = {"blueprint": key, "input": portable.model_dump(exclude_unset=True)}
     target = None
+    comparison = None
     handles = {}
     if target_id is not None:
         if "server.name" not in installed.package.requests:
@@ -168,6 +170,11 @@ async def preview(
             "generation": source.owner_generation,
             "name": source.name,
         }
+        if template and portable.comparison:
+            owner = server.owner_id if server else principal.user_id
+            if blueprint.notebookProvider != PROVIDER or source.owner_id != owner:
+                raise HTTPException(422, "Choose your own Notebook Studio workspace")
+            comparison = portable.comparison[0].model_dump()
         handles["server.name"] = secrets.token_urlsafe(32)
 
     def read_handle(handle):
@@ -218,7 +225,23 @@ async def preview(
         raise HTTPException(403, "Publication grant required")
     reviewed, step_pins = review_workflow(plan.publication.workflow, installed, blueprint, approved)
     pins.update(step_pins)
-    skills = skill_snapshot(key, approved, plan, server)
+    if comparison:
+        if TOOL in plan.tools or CHART_URI in plan.resources or not reviewed.get("workflow"):
+            raise HTTPException(422, "Comparison requires a notebook procedure workflow")
+        step_id = comparison["step"]
+        provider, step = workflow.granted_step(
+            step_id, installed, workflow.providers(installed, approved, blueprint)
+        )
+        if step.input != "string" or step.output != "string":
+            raise HTTPException(422, "Comparison step must accept and return JSON text")
+        guide = await reviewed_guide(provider.package.worker, step_id)
+        comparison["units"] = guide.units
+        node = workflow.Node(id="compare", source="", step=step_id, prefix="")
+        comparison["workflow"] = [node.model_dump()]
+        pins.update(package_pins(provider, approved))
+        plan.tools.append(TOOL)
+        plan.resources.append(CHART_URI)
+    skills = skill_snapshot(key, approved, plan, server, comparison=comparison)
     for skill in skills:
         pins.update(skill["pins"])
     procedure = {}
@@ -232,6 +255,8 @@ async def preview(
             reviewed.get("workflow", []),
             portable.input_name,
         )
+        if comparison:
+            procedure["procedure"]["comparison"] = comparison
     receipt = publication.save_preview(
         session,
         principal,

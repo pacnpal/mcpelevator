@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1, "hostApi": "^1.0.0", "version": "1.0.0",
+  "id": "org.lab", "name": "lab-runs",
+  "requires": {"org.mcpelevator/notebook-procedure": "1.0.0"},
+  "requests": ["server.publish", "workflow.invoke:org.lab/compare-ms", "workflow.invoke:org.lab/compare-s"],
+  "contributes": [
+    {"point": "workflow.step@1", "id": "compare-ms",
+     "target": "org.mcpelevator/notebook-procedure", "input": "string", "output": "string"},
+    {"point": "workflow.step@1", "id": "compare-s",
+     "target": "org.mcpelevator/notebook-procedure", "input": "string", "output": "string"},
+    {"point": "skill.pack@1", "id": "run-comparison", "target": "org.mcpelevator/notebook-procedure",
+     "description": "Compare two lab runs and verify their source cells.",
+     "instructions": "For 'Which run took longer, and by how much?', select the named lab's Procedure. Read units.txt and send those units to compare_runs. Check the result against the caller's requested units. Cite the notebook revision and both cell IDs, and verify their text at the returned source link.",
+     "tools": ["compare_runs"]}
+  ]
+}

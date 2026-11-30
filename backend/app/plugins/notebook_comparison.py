@@ -1,0 +1,277 @@
+"""Read an explicitly published pair of run durations from Notebook Studio."""
+
+import hashlib
+import html
+import json
+import os
+import sqlite3
+import stat
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Annotated, Literal, get_args
+
+from app.db.models import Server
+from app.plugins.blueprints import WireModel, approved_packages
+from fastapi import HTTPException
+from fastmcp import Context
+from fastmcp.exceptions import ResourceError, ToolError
+from fastmcp.tools import ToolResult
+from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.types import ResourceLink, TextContent
+from pydantic import Field, FiniteFloat, model_validator
+from sqlmodel import Session, create_engine
+
+PROVIDER = "org.mcpelevator/notebook-studio"
+TOOL = "compare_runs"
+CHART_URI = "ui://charts/review"
+MAX_NOTEBOOK_BYTES = 256 * 1024
+CELL_ID = r"^[a-zA-Z0-9_-]{1,64}$"
+Units = Literal["ms", "s"]
+
+
+class NotebookUnavailable(Exception):
+    pass
+
+
+class Comparison(WireModel):
+    notebook: str = Field(pattern=r"^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}\.ipynb$")
+    first_cell: str = Field(pattern=CELL_ID)
+    second_cell: str = Field(pattern=CELL_ID)
+    step: str = Field(min_length=1, max_length=161)
+
+    @model_validator(mode="after")
+    def distinct_cells(self):
+        if self.first_cell == self.second_cell:
+            raise ValueError("Choose two different run cells")
+        return self
+
+
+class ComparisonGuide(WireModel):
+    units: Units
+
+
+class Finding(ComparisonGuide):
+    runs: tuple[FiniteFloat, FiniteFloat]
+    delta: FiniteFloat
+
+
+async def reviewed_guide(worker, step):
+    from app.plugins.worker import dispatch
+
+    try:
+        return await dispatch(
+            worker, step,
+            {"value": '{"operation":"describe"}', "prefix": ""},
+            {}, None, (),
+            validate=ComparisonGuide.model_validate_json,
+            method="workflow.invoke",
+        )
+    except (ValueError, OSError, TypeError, KeyError, RecursionError):
+        raise HTTPException(422, "Comparison step must describe its report units") from None
+
+
+def notebook_cells(content, selection):
+    notebook = json.loads(content)
+    lab = notebook["metadata"]["lab"]
+    if not isinstance(lab, str) or not 1 <= len(lab) <= 80:
+        raise ValueError("Expected a lab name")
+    cells = [selection["first_cell"], selection["second_cell"]]
+    sources = []
+    for cell_id in cells:
+        cell, = [c for c in notebook["cells"] if c.get("id") == cell_id]
+        source = cell["source"]
+        if isinstance(source, list):
+            source = "".join(source)
+        if not isinstance(source, str):
+            raise ValueError("Expected notebook cell source text")
+        sources.append({"id": cell_id, "source": source})
+    return {
+        "lab": lab,
+        "notebook": selection["notebook"],
+        "revision": hashlib.sha256(content).hexdigest(),
+        "cells": cells,
+    }, sources
+
+
+def read_notebook(root, path):
+    with ExitStack() as stack:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        stack.callback(os.close, directory)
+        for name in path.parent.relative_to(root).parts:
+            directory = os.open(
+                name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory
+            )
+            stack.callback(os.close, directory)
+        fd = os.open(
+            path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+        )
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("Expected a notebook file")
+            content = stream.read(MAX_NOTEBOOK_BYTES + 1)
+    if len(content) > MAX_NOTEBOOK_BYTES:
+        raise ValueError("Notebook too large")
+    return content
+
+
+async def ask_units(ctx, question, choices):
+    try:
+        return await ctx.session.elicit_form(
+            message=question,
+            requested_schema={
+                "type": "object",
+                "required": ["units"],
+                "properties": {"units": {"type": "string", "enum": choices}},
+            },
+            related_request_id=ctx.request_id,
+        )
+    except NoBackChannelError:
+        return None
+    except MCPError as exc:
+        if (
+            exc.message == "Elicitation not supported"
+            or "does not support elicitation" in exc.message
+        ):
+            return None
+        raise
+
+
+def register_comparison(mcp, database, mount, server_id, revision, pins, target, selection, run):
+    from app.plugins.changes import workspace_directory
+    from app.plugins.publication import unavailable_pins
+
+    engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(database, uri=True))
+    root = mount.parent
+    notebook = selection["notebook"]
+    source_uri = f"notebook://runs/{revision}/{{notebook_revision}}/source"
+    csv_uri = f"notebook://runs/{revision}/{{notebook_revision}}/{{requested_units}}/csv"
+
+    def workspace():
+        with Session(engine) as session:
+            published = session.get(Server, server_id)
+            source = session.get(Server, target["id"])
+            if (
+                published is None
+                or published.command != revision
+                or source is None
+                or source.owner_generation != target["generation"]
+                or source.owner_id != published.owner_id
+            ):
+                raise NotebookUnavailable("Notebook workspace binding changed")
+            approved = approved_packages(session, mount)
+            if unavailable_pins(pins, approved):
+                raise NotebookUnavailable("Notebook comparison approval changed")
+            return workspace_directory(root, PROVIDER, source)
+
+    def snapshot(expected=None):
+        path = workspace() / notebook
+        try:
+            content = read_notebook(root, path)
+            data, sources = notebook_cells(content, selection)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            raise NotebookUnavailable("Selected notebook runs unavailable") from None
+        workspace()
+        if expected is not None and expected != data["revision"]:
+            raise NotebookUnavailable("Notebook revision unavailable")
+        return data, sources
+
+    def resource_snapshot(expected=None):
+        try:
+            return snapshot(expected)
+        except NotebookUnavailable as exc:
+            raise ResourceError(str(exc)) from None
+
+    async def compare(sources, units):
+        try:
+            value = await run(json.dumps({"cells": sources, "requested_units": units}))
+            result = Finding.model_validate_json(value).model_dump(mode="json")
+        except (ToolError, ValueError):
+            raise NotebookUnavailable("Notebook comparison step failed") from None
+        workspace()
+        return result
+
+    @mcp.tool(name=TOOL, meta={"ui": {"resourceUri": CHART_URI}})
+    async def compare_runs(
+        ctx: Context,
+        units: Units | None = None,
+        answer_for: Annotated[str, Field(max_length=100)] | None = None,
+    ) -> ToolResult:
+        """Compare the two notebook runs. Omit units to receive the lab's units question."""
+        try:
+            data, sources = snapshot()
+            answer_key = f"{revision}.{data['revision']}"
+            if answer_for is not None and answer_for != answer_key:
+                raise NotebookUnavailable("Notebook comparison question changed")
+            if units is None:
+                question = f"{data['lab']} {notebook}: choose units (ms or s)."
+                choices = list(get_args(Units))
+                reply = await ask_units(ctx, question, choices)
+                if reply is None:
+                    return ToolResult(
+                        content=question,
+                        structured_content={
+                            **data, "publication_revision": revision, "required": "units",
+                            "choices": choices, "answer_for": answer_key,
+                        },
+                    )
+                if reply.action != "accept":
+                    return ToolResult(content=reply.action)
+                units = (reply.content or {}).get("units")
+                if units not in choices:
+                    raise NotebookUnavailable("Choose ms or s")
+                data, sources = snapshot(data["revision"])
+            data.update(await compare(sources, units))
+        except NotebookUnavailable as exc:
+            raise ToolError(str(exc)) from None
+        first, second = data["cells"]
+        return ToolResult(
+            content=[
+                TextContent(
+                    type="text",
+                    text=f"{data['lab']} {notebook}: {first} − {second} = "
+                    f"{data['delta']:g} {data['units']}",
+                ),
+                ResourceLink(
+                    type="resource_link",
+                    uri=source_uri.format(notebook_revision=data["revision"]),
+                    name="Cited notebook cells",
+                    mimeType="application/json",
+                ),
+                ResourceLink(
+                    type="resource_link",
+                    uri=csv_uri.format(notebook_revision=data["revision"], requested_units=units),
+                    name="Cited run durations",
+                    mimeType="text/csv",
+                ),
+            ],
+            structured_content={
+                **data, "publication_revision": revision, "requested_units": units
+            },
+        )
+
+    @mcp.resource(source_uri, mime_type="application/json")
+    def source_cells(notebook_revision: str) -> str:
+        data, sources = resource_snapshot(notebook_revision)
+        return json.dumps(
+            {"notebook": notebook, "revision": data["revision"], "cells": sources}
+        )
+
+    @mcp.resource(csv_uri, mime_type="text/csv")
+    async def chart_data(notebook_revision: str, requested_units: Units) -> str:
+        data, sources = resource_snapshot(notebook_revision)
+        try:
+            data.update(await compare(sources, requested_units))
+        except NotebookUnavailable as exc:
+            raise ResourceError(str(exc)) from None
+        # Keep round-trip precision and the existing integer CSV form.
+        rows = (
+            f"{cell},{str(value).removesuffix('.0')},{data['units']}\n"
+            for cell, value in zip(data["cells"], data["runs"], strict=True)
+        )
+        return "cell,value,units\n" + "".join(rows)
+
+    @mcp.resource(CHART_URI, mime_type="text/html;profile=mcp-app")
+    def chart() -> str:
+        data, _ = resource_snapshot()
+        template = Path(__file__).with_name("two_lab_chart.html").read_text()
+        return template.replace("__PUBLISHER__", html.escape(data["lab"]))

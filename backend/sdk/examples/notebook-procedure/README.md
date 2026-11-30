@@ -35,3 +35,32 @@ Prepare each workspace using its Server ID and ownership generation. The Noteboo
 Call `prepare_replacement` with fresh text and the native binding. The default argument names are `text`, `document`, `execution_target` and `cell`. A renamed text input appears under its published name in MCP discovery.
 
 The tool returns `edit` and a revision-specific `review_path`. In Playground, choose **Prepare cell review**. An API client posts the returned edit to that gateway path using the owner's control credential. Notebook Studio returns a pending review URL for an atomically guarded target, or a draft when the adapter cannot guard the edit. Approval rechecks the native revision before applying the replacement.
+
+## Publish a run comparison
+
+Pack and approve the separately installed TypeScript example after Notebook Procedure.
+
+```sh
+"$NPM_RECIPE" pack-blueprint lab-runs/manifest.json lab-runs/plugin.mts > "$plugins/org.lab/lab-runs.json"
+```
+
+Place `research.ipynb` in the selected Notebook Studio workspace for the current Server owner and ownership generation. Give it a `metadata.lab` label and two cells with stable nbformat IDs. The example step understands cell text such as `Run A: 450 ms` and `Run B: 0.2 s`.
+
+Include one optional `comparison` selection in the Procedure preview API's `input`, alongside the ordinary `title` and `steps`.
+
+```json
+{
+  "comparison": [{
+    "notebook": "research.ipynb",
+    "first_cell": "north-a",
+    "second_cell": "north-b",
+    "step": "org.lab/compare-ms"
+  }]
+}
+```
+
+Publish and enable the reviewed Procedure. Discover `compare_runs` on its MCP endpoint, or its namespaced tool on a Group. Omit `units` to receive the lab's question. Clients with an elicitation callback can answer in the same call. An ordinary client can send `units` and the returned `answer_for` in a second call, or send `units` on its first call. The reply identifies the publication revision, the source notebook SHA-256, the two cells, the requested units and the units actually reported by the approved step.
+
+Follow the returned source and CSV links to reopen the issued revision. The source link exposes the selected cell texts. The notebook hash identifies the full live file, and a new native revision makes the old links unavailable. An Apps client can open the tool's chart and change its display units locally.
+
+The comparison step receives JSON text containing the selected `cells` and `requested_units`. It returns JSON text with `units`, two numeric `runs` in cell order, and a numeric `delta`. On preview the gateway sends `{"operation":"describe"}` and expects `{"units":"ms"}` or `{"units":"s"}`. It uses this reviewed unit to generate the published Skill's `units.txt`.

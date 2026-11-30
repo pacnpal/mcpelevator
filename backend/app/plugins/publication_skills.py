@@ -1,6 +1,7 @@
 """Resolve declarative skills using only the reviewed publication's public assets."""
 
 from app.plugins.blueprints import SkillPack, WorkflowStep, package_pins
+from app.plugins.notebook_comparison import TOOL
 from app.plugins.publication_runtime import tool_bindings
 from fastapi import HTTPException
 from fastmcp.skills import Skill
@@ -12,18 +13,19 @@ def effective_tools(names, server):
     return tool_bindings(names, disabled, overrides)
 
 
-def skill_snapshot(key, packages, plan, server):
+def skill_snapshot(key, packages, plan, server, *, comparison=None):
     result = []
     total_bytes = 0
+    selected_steps = {n.step for n in plan.publication.workflow or []}
+    if comparison:
+        selected_steps.add(comparison["step"])
     for package in packages.values():
         lab_steps = {
             f"{package.package.id}/{step.id}"
             for step in package.package.contributes
             if isinstance(step, WorkflowStep) and step.target == key
         }
-        if lab_steps and lab_steps.isdisjoint(
-            n.step for n in plan.publication.workflow or []
-        ):
+        if lab_steps and lab_steps.isdisjoint(selected_steps):
             continue
         for spec in package.package.contributes:
             if not isinstance(spec, SkillPack) or spec.target != key:
@@ -49,12 +51,17 @@ def skill_snapshot(key, packages, plan, server):
             tools = list(bindings.values())
             if tools:
                 instructions += "\n\nTools: " + ", ".join(tools)
+            files = spec.files
+            if comparison and TOOL in spec.tools:
+                if "units.txt" in files:
+                    raise HTTPException(422, "Comparison units.txt is supplied by the selected step")
+                files = {**files, "units.txt": f"Report comparisons in {comparison['units']}.\n"}
             try:
                 skill = Skill(
                     name=spec.id,
                     description=spec.description,
                     instructions=instructions,
-                    files=spec.files,
+                    files=files,
                 )
             except ValueError:
                 raise HTTPException(
