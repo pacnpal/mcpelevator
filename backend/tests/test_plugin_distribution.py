@@ -38,6 +38,7 @@ class Releases:
         self.corrupt = False
         self.downloads = 0
         self.manifests = {}
+        self.folder_index = None
 
     def publish(self, doc, *, scoped=False):
         data = json.dumps(doc).encode()
@@ -117,6 +118,10 @@ class Releases:
         elif suffix.startswith("git/blobs/"):
             return httpx.Response(200, content=next(d for d in self.manifests.values()
                                                     if suffix.endswith(hashlib.sha1(d).hexdigest())))
+        elif suffix == "contents/v2/index.json":
+            if self.folder_index is None:
+                return httpx.Response(404)
+            obj = {"schema_version": 2, "entries": self.folder_index}
         elif suffix == "contents/v1/index.json":
             assert request.url.params["ref"] == self.commit
             obj = {"schema_version": 1, "entries": self.index}
@@ -532,66 +537,40 @@ def test_registry_managed_controller_uses_the_selected_release(isolated, github,
         assert client.get("/api/settings", headers={"host": "inventory.example"}).status_code == 404
 
 
-def test_shared_repository_scopes_versions_and_updates_by_plugin(isolated, github):
-    from copy import deepcopy
+def test_yaml_repository_discovery_staging_updates_and_registry_review(isolated, github):
+    def publish(name, version):
+        doc = dict(namespace="org.example", name=name, version=version, summary="Client example",
+                   license="MIT", support="https://example.org/issues",
+                   manifest={"kind":"client.recipe@1", "urlField":"url", "credentialField":"token"})
+        github.manifests[name+"/plugin.yml"] = json.dumps(doc).encode()
 
-    def recipe(name, version):
-        doc = deepcopy(MANIFEST)
-        doc["contributes"][0]["id"] = name
-        doc["version"] = version
-        return github.publish(doc, scoped=True)
-
-    studio = recipe("studio", "1.0.0")
-    console = recipe("studio-view", "1.0.0")
+    publish("studio", "1.0.0")
+    publish("console", "1.0.0")
+    github.manifests["docs/options.yml"] = b"example: true"
+    github.manifests["deep/folder/ignored.yml"] = b"name: ignored"
     with TestClient(create_app(), headers=LOOPBACK) as client:
-        github.manifests["docs/options.yml"] = b"sample: true"
-        github.manifests["plugins/studio/info.yml"] = b"manifest: {}"
-        github.manifests["root.yml"] = b"manifest: {}"
-        found = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
-        assert [(r["id"], r["digest"]) for r in found] == [
-            (studio.id, studio.digest), (console.id, console.digest)]
-        # Discover source-only plugins too, without offering to stage their bytes.
-        extra = "next/my-release.yaml"
-        github.manifests[extra] = github.manifests["studio/info.yml"].replace(b'"studio"', b'"next"')
-        found = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
-        assert next(row for row in found if row["path"] == extra)["digest"] is None
-        github.manifests["copy/info.yml"] = github.manifests.pop(extra).replace(b'"next"', b'"studio"')
-        assert client.post(API + "/github/discover", json={"url": PUBLISHER}).status_code == 422
-        del github.manifests["copy/info.yml"]
-        for row in (studio, console):
-            url = f"https://github.com/{PUBLISHER}/releases/tag/{row.tag}"
-            assert client.post(API + "/github/resolve", json={"url": url}).json() == [
-                row.tag
-            ]
-            stage(client, row).raise_for_status()
-            items = client.get(API + "/recovery").json()["managed"]
-            item = next(i for i in items if i["id"] == row.id)
-            assert item["staged"] == row.digest and item["selected"] is None
-            client.put(
-                API + "/" + row.id + "/approval",
-                json={
-                    "digest": row.digest,
-                    "grants": row.grants,
-                    "revision": item["revision"],
-                },
-            ).raise_for_status()
-        latest = recipe("studio-view", "1.1.0")
-        # An unpublished bump on the default branch must leave older releases installable.
-        key = "studio-view/info.yml"
-        github.manifests[key] = github.manifests[key].replace(b"1.1.0", b"1.2.0")
-        choices = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
-        assert [(o["version"], o["digest"]) for o in choices if o["id"] == console.id] == [
-            ("1.2.0", None), ("1.1.0", latest.digest), ("1.0.0", console.digest)]
-        updates = client.post(API + "/updates").json()["packages"]
-        assert updates[studio.id]["options"] == []
-        assert [r["tag"] for r in updates[console.id]["options"]] == [latest.tag]
-        # A publisher cannot label a console bundle as a studio update.
-        wrong = "studio-v1.1.0"
-        release, data = github.assets[latest.tag]
-        github.assets[wrong] = {**release, "tag_name": wrong}, data
-        assert (
-            client.post(
-                API + "/stage", json={"url": PUBLISHER, "tag": wrong}
-            ).status_code
-            == 422
-        )
+        def discover():
+            return client.post(API+"/github/discover", json={"url":PUBLISHER}).raise_for_status().json()
+        choices = discover()
+        assert {o["id"] for o in choices} == {"org.example/studio", "org.example/console"}
+        studio = next(o for o in choices if o["id"] == "org.example/studio")
+        body = {k:studio[k] for k in ("id","version","digest")} | {"url":PUBLISHER}
+        client.post(API+"/stage", json=body).raise_for_status()
+        assert state(client)["selected"] is None
+        listing = {k:v for k,v in studio.items() if k != "name"}
+        github.folder_index = [{**listing, "status":"listed", "reviewed_by":"Community maintainers"}]
+        client.post(API+"/stage",json={**body,"registry":COMMUNITY}).raise_for_status()
+        row = state(client)
+        assert set(row["releases"][studio["digest"]]["sources"]) == {"direct", COMMUNITY}
+        assert row["selected"] is None
+        approve(client, SimpleNamespace(**studio)).raise_for_status()
+        publish("studio","1.1.0")
+        options = client.post(API+"/updates").raise_for_status().json()["packages"][studio["id"]]["options"]
+        assert len(options) == 1 and options[0]["version"] == "1.1.0"
+        assert client.post(API+"/stage",json={**body,"registry":COMMUNITY}).status_code == 409
+        next_version = {k:options[0][k] for k in ("version","digest")}
+        client.post(API+"/stage", json={**body, **next_version, "update_from":studio["digest"]}).raise_for_status()
+        assert state(client)["selected"] == studio["digest"] and state(client)["staged"] == next_version["digest"]
+        github.manifests["copy/info.yml"] = github.manifests["studio/plugin.yml"]
+        assert client.post(API+"/github/discover",json={"url":PUBLISHER}).status_code == 422
+        assert not github.assets

@@ -8,8 +8,8 @@ from urllib.parse import quote
 
 import httpx
 import yaml
-from sdk.mcpe_recipe.publisher import descriptor, manifest_path
-from app.plugins.distribution import ASSET, Index, Release, inspect_package
+from sdk.mcpe_recipe.publisher import descriptor, manifest_path, pack_source, source_file
+from app.plugins.distribution import ASSET, Index, Release, RepositoryIndex, RepositoryPackage, inspect_package
 from app.plugins.mount import MAX_PACKAGE_BYTES
 from fastapi import HTTPException
 
@@ -45,6 +45,7 @@ class GitHub:
         accept="application/vnd.github+json",
         asset=False,
         etag=None,
+        optional=False,
     ):
         headers = {"Accept": accept, "Accept-Encoding": "identity"}
         if etag:
@@ -72,6 +73,8 @@ class GitHub:
                         raise ValueError("Unexpected release asset redirect")
                     url = str(dest)
                     continue
+                if res.status_code == 404 and optional:
+                    return None, None
                 if res.status_code != 200:
                     raise HTTPException(
                         502,
@@ -97,81 +100,61 @@ class GitHub:
             raise ValueError("Repository moved or is not public")
         return repo
 
-    def manifests(self, repository, ref="HEAD"):
-        """Discover metadata from one Git tree. Read blobs by SHA at that snapshot."""
-        tree = self.json(f"/repos/{repository}/git/trees/{ref}?recursive=1")
+    def folder_packages(self, repository, *, identity=None):
+        repo = self.repository(repository)
+        tree = self.json(f"/repos/{repository}/git/trees/HEAD?recursive=1")
         if tree["truncated"]:
             raise ValueError("GitHub returned an incomplete repository tree")
-        files = [
-            item
-            for item in tree["tree"]
-            if item["type"] == "blob"
-            and item["mode"] in {"100644", "100755"}
-            and manifest_path(item["path"])
-        ]
-        if len(files) > 64 or sum(item["size"] for item in files) > INDEX_LIMIT:
+        files = {f["path"]: f for f in tree["tree"] if f["type"] == "blob" and f["mode"] in {"100644", "100755"}}
+        manifests = [p for p in sorted(files) if manifest_path(p)]
+        if len(manifests) > 64 or sum(files[p]["size"] for p in manifests) > INDEX_LIMIT:
             raise ValueError("Repository exceeds the YAML discovery limit")
+        remaining = INDEX_LIMIT * 4
+
+        def blob(path, limit):
+            nonlocal remaining
+            file = files.get(path)
+            if not file or not re.fullmatch(r"[0-9a-f]{40}", file["sha"]) or file["size"] > min(limit, remaining):
+                raise ValueError(f"Expected a bounded ordinary file: {path}")
+            data, _ = self.read(f"/repos/{repository}/git/blobs/{file['sha']}",
+                                accept="application/vnd.github.raw+json", limit=min(limit, remaining))
+            remaining -= len(data)
+            return data
+
         found = {}
-        for item in files:
-            sha = item["sha"]
-            if item["size"] > 131072 or not re.fullmatch(r"[0-9a-f]{40}", sha):
-                raise ValueError("Invalid or oversized YAML blob")
-            data, _ = self.read(
-                f"/repos/{repository}/git/blobs/{sha}",
-                accept="application/vnd.github.raw+json",
-                limit=131072,
-            )
+        names = set()
+        for path in manifests:
             try:
-                doc = descriptor(data)
+                doc = descriptor(blob(path, 131072))
             except (yaml.YAMLError, RecursionError, ValueError) as exc:
-                raise ValueError(f"Invalid YAML at {item['path']}") from exc
+                raise ValueError(f"Invalid YAML at {path}") from exc
             if doc is None:
                 continue
             name = doc["name"]
-            if name in found:
+            if name in names:
                 raise ValueError(f"Duplicate plugin name {name}")
-            found[name] = {
-                k: doc[k]
-                for k in (
-                    "namespace",
-                    "name",
-                    "version",
-                    "summary",
-                    "license",
-                    "support",
-                )
-            }
-            found[name]["path"] = item["path"]
+            names.add(name)
+            package_id = f"{doc['namespace']}/{name}"
+            if identity is not None and identity != package_id:
+                continue
+            filename = source_file(doc)
+            source = blob(path.split("/")[0] + "/" + filename, MAX_PACKAGE_BYTES) if filename else None
+            data = pack_source(doc, source)
+            _, info = inspect_package(data)
+            if (info.id, info.version) != (package_id, doc["version"]):
+                raise ValueError("Package identity differs from its YAML")
+            package = RepositoryPackage(**info.model_dump(), repository=repo["full_name"],
+                owner_id=repo["owner"]["id"], repository_id=repo["id"], path=path,
+                size=len(data), digest=hashlib.sha256(data).hexdigest())
+            found[package_id] = (package, data, {k: doc[k] for k in ("summary", "license", "support")})
         return found
 
     def discover(self, url):
-        name, tag = coordinates(url)
+        repository, tag = coordinates(url)
         if tag:
             return self.release_options(url)
-        self.repository(name)
-        manifests = self.manifests(name)
-        published = {}
-        for option in self.release_options(name) if manifests else []:
-            package, _, version = option["tag"].rpartition("-v")
-            if package in manifests:
-                published.setdefault(package, {})[version] = option["digest"]
-        result = []
-        for package, doc in sorted(manifests.items()):
-            versions = published.get(package, {})
-            versions.setdefault(doc["version"], None)
-            for version in sorted(
-                versions, key=lambda v: tuple(map(int, v.split("."))), reverse=True
-            ):
-                result.append(
-                    {
-                        **doc,
-                        "id": f"{doc['namespace']}/{package}",
-                        "version": version,
-                        "tag": f"{package}-v{version}",
-                        "digest": versions[version],
-                    }
-                )
-        return result
+        return [{**package.model_dump(), **metadata, "name": package.id.split("/")[1]}
+                for package, _, metadata in self.folder_packages(repository).values()]
 
     def releases(self, name, tag):
         if tag:
@@ -284,27 +267,29 @@ class GitHub:
             raise ValueError(
                 "Registry ownership changed. Review the source before adding it again."
             )
-        branch = quote(repo["default_branch"], safe="")
-        raw, etag = self.read(
-            f"/repos/{name}/branches/{branch}", etag=(previous or {}).get("etag")
-        )
-        if raw is None:
+        raw, etag = self.read(f"/repos/{name}/contents/v2/index.json",
+                              accept="application/vnd.github.raw+json", optional=True,
+                              etag=(previous or {}).get("etag") if (previous or {}).get("schema_version") == 2 else None)
+        if raw is None and etag:
             return previous.copy()
-        commit = json.loads(raw)["commit"]["sha"]
-        if not re.fullmatch("[0-9a-f]{40}", commit):
-            raise ValueError("Invalid registry snapshot commit")
-        if previous and previous["commit"] == commit:
-            return {**previous, "etag": etag}
-        raw, _ = self.read(
-            f"/repos/{name}/contents/v1/index.json?ref={commit}",
-            accept="application/vnd.github.raw+json",
-        )
-        index = Index.model_validate_json(raw)
+        if raw is not None:
+            index = RepositoryIndex.model_validate_json(raw)
+            revision = hashlib.sha256(raw).hexdigest()
+        else:
+            branch = quote(repo["default_branch"], safe="")
+            commit = self.json(f"/repos/{name}/branches/{branch}")["commit"]["sha"]
+            if not re.fullmatch("[0-9a-f]{40}", commit):
+                raise ValueError("Invalid registry snapshot commit")
+            raw, _ = self.read(f"/repos/{name}/contents/v1/index.json?ref={commit}",
+                               accept="application/vnd.github.raw+json")
+            index = Index.model_validate_json(raw)
+            revision = commit
         return {
             "repository": name,
             "owner_id": ids[0],
             "repository_id": ids[1],
-            "commit": commit,
+            "revision": revision,
+            "schema_version": index.schema_version,
             "etag": etag,
             "entries": [e.model_dump() for e in index.entries],
         }

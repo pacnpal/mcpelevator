@@ -76,7 +76,7 @@ class Release(PackageInfo):
         return self
 
 
-class Listing(Release):
+class ListingDetails(WireModel):
     summary: str = Field(min_length=1, max_length=512)
     license: Label
     support: WebLink
@@ -92,6 +92,23 @@ class Listing(Release):
         return self
 
 
+class Listing(Release, ListingDetails):
+    pass
+
+
+class RepositoryPackage(PackageInfo):
+    repository: Coordinates
+    owner_id: Number
+    repository_id: Number
+    path: Annotated[str, Field(max_length=1024, pattern=r"^[^./][^/]*/[^./][^/]*\.(?:yml|yaml)$")]
+    size: int = Field(gt=0, le=MAX_PACKAGE_BYTES)
+    digest: Digest
+
+
+class RepositoryListing(RepositoryPackage, ListingDetails):
+    pass
+
+
 class Index(WireModel):
     schema_version: Literal[1]
     entries: list[Listing] = Field(max_length=2048)
@@ -103,6 +120,11 @@ class Index(WireModel):
         ):
             raise ValueError("Duplicate plugin ID and version in registry")
         return self
+
+
+class RepositoryIndex(Index):
+    schema_version: Literal[2]
+    entries: list[RepositoryListing] = Field(max_length=2048)
 
 
 def inspect_package(data):
