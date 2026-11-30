@@ -432,10 +432,9 @@ def test_bearer_provider_rejects_control_token_on_data_plane():
     matching server-id) token, but a `control` admin token is rejected even though both
     live in one table."""
     import asyncio
-    from types import SimpleNamespace
 
     import pytest
-    from fastapi import HTTPException
+    from fastapi import HTTPException, Request
 
     from app.auth.bearer import BearerProvider
     from app.db.models import Server
@@ -446,8 +445,13 @@ def test_bearer_provider_rejects_control_token_on_data_plane():
         provider = BearerProvider()
         server = Server(id="x", slug="x", name="x", runner="npx", command="npx", args=[], env={})
 
-        def req(token: str):
-            return SimpleNamespace(headers={"authorization": f"Bearer {token}"})
+        def req(token: str) -> Request:
+            return Request(
+                {
+                    "type": "http",
+                    "headers": [(b"authorization", f"Bearer {token}".encode("ascii"))],
+                }
+            )
 
         asyncio.run(provider.authenticate(req(all_token), server))  # "all" scope: accepted
         with pytest.raises(HTTPException) as exc:
