@@ -98,7 +98,7 @@ async def configure(
                 or not set(setup.targets.values()) <= form.modes.keys()
             ):
                 raise HTTPException(422, "Unknown field, target or mode")
-            if form.oauth and setup.credentials.get(form.oauth.binding):
+            if not form.oauth or setup.credentials.get(form.oauth.binding):
                 row.pop("oauthGrant", None)
                 row.pop("oauthDigest", None)
                 row.pop("oauthRequired", None)
