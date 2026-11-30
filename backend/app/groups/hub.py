@@ -316,6 +316,14 @@ class GroupHub:
                 return entry[2], entry[3]
         return None
 
+    def mounts_process(self, name: str, slug: str, server_id: str, process) -> bool:
+        """Whether this Group has the selected member activation mounted now."""
+        instance = self._instances.get(name)
+        if instance is None or instance.members.get(slug) != server_id or instance.skills is None:
+            return False
+        member = instance.skills.members.get(server_id)
+        return member is not None and member.process is process
+
     def _live_process(self, server_id):
         unit = getattr(self._supervisor, "units", {}).get(server_id)
         return getattr(unit, "proc", None)

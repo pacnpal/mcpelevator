@@ -37,6 +37,7 @@ from starlette.routing import get_route_path
 from starlette.types import Message, Receive, Scope, Send
 
 from app import usage
+from app.plugins.notebook_revisions import EVENTS_DISPATCH
 from app.account_setup.access import OWNER_HEADER, OWNER_SCOPE
 from app.auth.bearer import _bearer_token
 from app.util import hash_token
@@ -185,6 +186,11 @@ class GroupDispatch:
             response = JSONResponse(
                 {"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers
             )
+            await response(scope, receive, send)
+            return
+
+        if subpath == "mcp" and (observe := scope.get(EVENTS_DISPATCH)):
+            response = await observe(request)
             await response(scope, receive, send)
             return
 

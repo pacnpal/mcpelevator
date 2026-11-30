@@ -313,6 +313,12 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="mcpelevator", version=__version__, lifespan=lifespan)
 
+
+    if slug := settings.experimental_notebook_events_server:
+        from app.plugins.notebook_events import NotebookEvents
+
+        app.add_middleware(NotebookEvents, slug=slug)
+
     @app.middleware("http")
     async def _control_plane_allowlist(request: Request, call_next):
         # Guard the control plane (/api) with the same Host/Origin allowlist as the

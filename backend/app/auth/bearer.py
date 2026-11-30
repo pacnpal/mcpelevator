@@ -12,6 +12,9 @@ from app.db.models import BUILTIN_RUNNER, Server
 from app.util import hash_token
 
 
+VERIFIED_DATA_BEARER = "mcpe.verified_data_bearer"
+
+
 def _bearer_token(request: Request) -> str:
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     return token.strip() if scheme.lower() == "bearer" else ""
@@ -68,7 +71,7 @@ class BearerProvider:
                     detail="invalid token",
                     headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
                 )
-            scope = record.scope  # read inside the session; the row detaches on exit
+            scope, credential_id = record.scope, record.id
         # "all" (the default) authorizes every bearer-protected surface. Otherwise the
         # scope must equal this surface's id: a real server id for a /s/<slug> request,
         # or the synthetic "group:<name>" id for a /g/<name> request (see
@@ -81,3 +84,5 @@ class BearerProvider:
                 detail="token not authorized for this server",
                 headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'},
             )
+
+        request.scope[VERIFIED_DATA_BEARER] = credential_id

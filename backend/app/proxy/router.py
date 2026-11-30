@@ -28,6 +28,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app import usage
+from app.plugins.notebook_revisions import EVENTS_DISPATCH
 from app.account_setup.access import OWNER_HEADER, authorize_direct
 from app.account_setup.runtime import profile_key
 from app.auth.middleware import enforce
@@ -150,6 +151,9 @@ async def proxy(slug: str, path: str, request: Request) -> Response:
     # It uses the same edge auth above, without entering wake or usage accounting.
     if probe := request.scope.get("mcpe.diagnostic"):
         return await probe.dispatch(request)
+
+    if path == "mcp" and (observe := request.scope.get(EVENTS_DISPATCH)):
+        return await observe(request)
 
     sup = request.app.state.supervisor
     # Only authenticated traffic counts as activity — an unauthorized probe must not
