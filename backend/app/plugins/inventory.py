@@ -1,10 +1,14 @@
 """Common approval checks for mounted packages and verified release candidates."""
 
+from uuid import uuid4
+
 from app.account_setup.providers import providers
 from app.auth.principal import admin_now
 from app.catalog.contributed import CatalogPackage
 from app.catalog.contributed import packages as catalog_packages
 from app.db import repo
+from app.plugins import controllers
+from app.plugins.mount import PIN_PREFIX
 from app.plugins.blueprints import Installed, packages, validate_activation
 from app.plugins.recipes import discover
 from app.plugins.tool_policy import PolicyPackage
@@ -50,4 +54,12 @@ def save(session, principal, changes):
         if not admin_now(s, principal):
             raise HTTPException(403, "Admin role required")
 
+    for key in tuple(changes):
+        if key.startswith(PIN_PREFIX):
+            identity = key.removeprefix(PIN_PREFIX)
+            row = controllers.read(session, identity)
+            if row:
+                row.update(routes={}, recipes={}, review="", next=0, status="pending",
+                           revision=uuid4().hex, message="Package approval changed. Verification required.")
+                changes[controllers.PREFIX + identity] = row
     repo.setting_set_many(session, changes, guard=guard)

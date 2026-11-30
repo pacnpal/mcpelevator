@@ -1,10 +1,6 @@
 """Compiled tool restrictions shared by MCP, REST and cached Playground discovery."""
 
-import hashlib
-import os
-import stat
 from asyncio import to_thread
-from functools import lru_cache
 
 from fastmcp.server.transforms import Transform
 from sqlalchemy.exc import SQLAlchemyError
@@ -14,8 +10,7 @@ from starlette.responses import PlainTextResponse
 from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import Server
-from app.plugins.blueprints import MAX_PACKAGE_BYTES
-from app.plugins.mount import ACTIVE, selected_path
+from app.plugins.mount import ACTIVE, mounted_digest
 from app.plugins.recipes import pin_key
 
 
@@ -53,34 +48,6 @@ class ToolRestrictions(Transform):
         return tool if tool is None or self.permits(tool) else None
 
 
-@lru_cache(maxsize=128)
-def _digest(path, file_identity):
-    # Reuse the digest only for the same inode, change time, modification time and size.
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as stream:
-        if _file_identity(os.fstat(fd)) != file_identity:
-            return None
-        data = stream.read(MAX_PACKAGE_BYTES + 1)
-    return hashlib.sha256(data).hexdigest() if len(data) <= MAX_PACKAGE_BYTES else None
-
-
-def _file_identity(info):
-    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size
-
-
-def _mounted_digest(package, selected):
-    path = selected_path(get_settings().data_dir / "plugins", package, selected.get(package))
-    if path is None:
-        return None
-    try:
-        info = path.lstat()
-        if path.parent.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PACKAGE_BYTES:
-            return None
-        return _digest(path, _file_identity(info))
-    except OSError:
-        return None
-
-
 def approved(session, bindings):
     if bindings and get_settings().plugin_recovery:
         return False
@@ -90,7 +57,7 @@ def approved(session, bindings):
         expected = {"digest": binding["digest"], "grants": []}
         if repo.setting_get(session, key) != expected:
             return False
-        if _mounted_digest(binding["package"], selected) != binding["digest"]:
+        if mounted_digest(binding["package"], selected) != binding["digest"]:
             return False
     return True
 

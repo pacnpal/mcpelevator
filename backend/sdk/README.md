@@ -118,3 +118,7 @@ Detached previews report the effective runner and are committed through the same
 **Export definition** downloads the versioned launch configuration and binding names. Import that JSON in **Add a server → Import definition** or use `POST /api/servers/import-definition`. Use **Clone** to create another disabled Server with fresh bindings from the same definition. The control MCP offers `export_server_definition` and `import_server_definition`.
 
 A Server with a bound tool policy can be cloned on the same gateway. The clone retains the pinned policy. Portable export returns a conflict for policy-bound Servers.
+
+## Managed ingress controllers
+
+An approved worker can reconcile an external ingress service and declare authenticated endpoint aliases for existing servers and groups. See the [controller contract and independent author example](CONTROLLERS.md).

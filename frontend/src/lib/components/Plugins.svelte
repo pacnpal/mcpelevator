@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PluginController from './PluginController.svelte';
 	import PluginSources from './PluginSources.svelte';
 	import ManagedPlugin from './ManagedPlugin.svelte';
 	import { onMount } from 'svelte';
@@ -50,7 +51,7 @@
 	onMount(() => { void load(); });
 </script>
 
-<section class="space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
+<section id="plugins" class="space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h2 class="font-semibold">Plugins</h2>
 		{#if !report?.recovery_mode && report?.managed?.some(item => item.selected)}
@@ -103,6 +104,7 @@
 			<p>Requested grants · {row.grants.join(', ')}</p>
 			<button class="rounded-lg border border-[var(--color-line)] px-3 py-1.5"
 				disabled={busy} onclick={() => update(() => setApproval(row))}>{row.enabled ? 'Disable' : report?.recovery_mode ? 'Approve for next normal boot' : 'Approve and enable'}</button>
+			{#if row.controller && row.enabled && !report?.recovery_mode}<PluginController id={row.namespace+'/'+row.name} />{/if}
 		</div>
 	{:else}
 		{#if !error && !report?.managed?.length}

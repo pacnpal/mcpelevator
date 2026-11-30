@@ -53,6 +53,8 @@ from app.groups.hub import GroupHub
 from app.groups.route import GroupDispatch
 from app.lifecycle import delivery as lifecycle_delivery
 from app.lifecycle.router import router as lifecycle_router
+from app.plugins import controllers, controller_routes
+from app.plugins.endpoint_routing import EndpointRouting
 from app.proxy.router import router as proxy_router
 from app.registry import service
 from app.registry import settings as runtime_settings
@@ -256,7 +258,14 @@ async def lifespan(app: FastAPI):
     # Usage counters accumulate in memory on the data-plane hot path; this task is
     # what ever writes them (and applies their retention).
     usage_flusher = asyncio.create_task(usage.run_forever())
-    tasks = [reconciler, usage_flusher]
+    with Session(get_engine()) as session:
+        app.state.controllers.hosts = repo.setting_get(session, controllers.HOSTS, {})
+        for identity in app.state.controllers.hosts.values():
+            row = controllers.read(session, identity)
+            if row:
+                row.update(routes={}, recipes={}, next=0, status="pending", message="Awaiting startup verification")
+                controllers.store(session, identity, row)
+    tasks = [reconciler, usage_flusher, asyncio.create_task(app.state.controllers.poll())]
     lifecycle_settings = get_settings()
     if not lifecycle_settings.plugin_recovery and (url := lifecycle_settings.lifecycle_subscriber_url):
         token = lifecycle_settings.lifecycle_subscriber_token
@@ -356,6 +365,7 @@ def create_app() -> FastAPI:
     app.include_router(catalog_api.router, prefix="/api", dependencies=gated)
     app.include_router(tokens_api.router, prefix="/api", dependencies=gated)
     app.include_router(settings_api.router, prefix="/api", dependencies=gated)
+    app.include_router(controller_routes.router, prefix="/api", dependencies=gated)
     app.include_router(usage_api.router, prefix="/api", dependencies=gated)
     app.include_router(lifecycle_router, prefix="/api", dependencies=gated)
     # Groups and user management are global, admin-owned surfaces (their routers
@@ -384,6 +394,8 @@ def create_app() -> FastAPI:
     if debug.enabled():
         app.add_middleware(debug.TraceMiddleware)  # outermost: sees every refusal too
 
+    app.state.controllers = controllers.ControllerRuntime()
+    app.add_middleware(EndpointRouting)
     fe = settings.frontend_dir
     if not fe.is_absolute():
         fe = (settings.backend_root / fe).resolve()

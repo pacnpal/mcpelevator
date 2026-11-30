@@ -27,7 +27,7 @@ from app.auth.bearer import BearerProvider
 from app.auth.none import NoneProvider
 from app.auth.oauth import OAuthProvider
 from app.config import get_settings
-from app.db import get_engine
+from app.db import get_engine, repo
 from app.db.models import Server
 from app.registry import settings as runtime_settings
 from app.util import host_only
@@ -294,6 +294,11 @@ def enforce_host(request: Request, session: Session) -> None:
     from app.runners.builtin import is_internal  # circular-import guard
 
     allowed = request_allowlist(session)
+    if is_internal(request):
+        from app.auth.principal import in_control_call
+        if in_control_call():
+            from app.plugins.controllers import HOSTS
+            allowed.extend(repo.setting_get(session, HOSTS, {}).keys())
     allow_private = private_lan_allowed(request, session)
     ok, reason = host_allowed(
         request.headers.get("host", ""),
@@ -311,6 +316,10 @@ def enforce_host(request: Request, session: Session) -> None:
 
 async def enforce(request: Request, server: Server) -> None:
     with Session(get_engine()) as session:
+        from app.plugins.endpoint_routing import SCOPE, enforce_target
+        if SCOPE in request.scope:
+            enforce_target(request, server, session)
+            return
         default = runtime_settings.default_auth_provider(session)
         # Always validate Host/Origin (DNS-rebinding defense). In local mode only
         # loopback and the configured public host pass; expose adds the runtime

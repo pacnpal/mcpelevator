@@ -60,60 +60,66 @@ class Approval(BaseModel):
 
 
 @router.put("/{namespace}/{name}/approval", status_code=204)
-def approve(
+async def approve(
+    request: Request,
     namespace: str,
     name: str,
     pin: Approval,
     session: Annotated[Session, Depends(get_session)],
     principal: Annotated[Principal, Depends(require_admin)],
 ):
-    with service.config_write_lock():
-        session.expire_all()
-        peers = installed(session)
-        identity = f"{namespace}/{name}"
-        item = managed.state(session).get(identity)
-        if item:
-            return managed.approve(session, principal, identity, pin, item, peers)
-        key = pin_key(namespace, name)
-        matches = [bundle for bundle in peers if bundle.pin_key == key]
-        if not matches:
-            raise HTTPException(404, "Package not found")
-        if len(matches) > 1:
-            raise HTTPException(409, f"Duplicate plugin ID: {namespace}/{name}")
+    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+        with service.config_write_lock():
+            session.expire_all()
+            peers = installed(session)
+            identity = f"{namespace}/{name}"
+            item = managed.state(session).get(identity)
+            if item:
+                return managed.approve(session, principal, identity, pin, item, peers)
+            key = pin_key(namespace, name)
+            matches = [bundle for bundle in peers if bundle.pin_key == key]
+            if not matches:
+                raise HTTPException(404, "Package not found")
+            if len(matches) > 1:
+                raise HTTPException(409, f"Duplicate plugin ID: {namespace}/{name}")
 
-        bundle = matches[0]
-        check_approval(bundle, peers, pin, session)
-        save(session, principal, {key: bundle.pin})
+            bundle = matches[0]
+            check_approval(bundle, peers, pin, session)
+            save(session, principal, {key: bundle.pin})
 
 
 @router.delete("/{namespace}/{name}/approval", status_code=204)
-def disable(
+async def disable(
+    request: Request,
     namespace: str,
     name: str,
     session: Annotated[Session, Depends(get_session)],
     principal: Annotated[Principal, Depends(require_admin)],
 ):
-    with service.config_write_lock():
-        session.expire_all()
-        managed.disable(session, principal, f"{namespace}/{name}")
+    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+        with service.config_write_lock():
+            session.expire_all()
+            managed.disable(session, principal, f"{namespace}/{name}")
 
 
 @router.delete("/{namespace}/{name}/managed", status_code=204)
-def remove(
+async def remove(
+    request: Request,
     namespace: str,
     name: str,
     revision: int,
     session: registry_routes.Database,
     principal: registry_routes.Admin,
 ):
-    with service.config_write_lock():
-        session.expire_all()
-        identity = f"{namespace}/{name}"
-        report = recovery(session, principal)
-        bindings = next(
-            (row["servers"] for row in report["packages"] if row["id"] == identity), []
-        )
-        managed.remove(session, principal, identity, revision, bindings)
+    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+        with service.config_write_lock():
+            session.expire_all()
+            identity = f"{namespace}/{name}"
+            report = recovery(session, principal)
+            bindings = next(
+                (row["servers"] for row in report["packages"] if row["id"] == identity), []
+            )
+            managed.remove(session, principal, identity, revision, bindings)
 
 
 @router.get("/recipes")

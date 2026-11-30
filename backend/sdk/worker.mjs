@@ -12,8 +12,13 @@ for (;;) {
   if (method === 'shutdown' || method === 'cancel') break;
   if (method === 'initialize' && params.versions.includes('blueprint/1')) {
     const result = {version: 'blueprint/1'};
-    if (params.features?.includes('workflow.config@1')) result.features = ['workflow.config@1'];
+    const supported = ['workflow.config@1'];
+    if (typeof reconcile === 'function') supported.push('exposure.controller@1');
+    const selected = (params.features ?? []).filter(f => supported.includes(f));
+    if (selected.length) result.features = selected;
     writeFrame({id, result});
+  } else if (method === 'exposure.reconcile@1') {
+    writeFrame({id, result: await reconcile(params)});
   } else if (method === 'lookupChange') {
     writeFrame({id, result: typeof lookupChange === 'function' ? await lookupChange(params) : null});
   } else if (method === 'applyChange') {
