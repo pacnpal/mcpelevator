@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from . import CONTRACT, manifest, validate
+from . import CONTRACT, compat, manifest, validate
 from .author import run_fixture, scaffold
 
 
@@ -62,6 +62,9 @@ def preview(url, payload):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
+    compat.add_arguments(
+        commands.add_parser("compat", help="Check a candidate contract against a baseline")
+    )
     init = commands.add_parser("init")
     init.add_argument("directory", type=Path, nargs="?", default=Path("."))
     init.add_argument("--template", choices=["recipe", "blueprint"], default="recipe")
@@ -84,6 +87,8 @@ def main():
     generate.add_argument("--descriptor", type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "compat":
+            return compat.run(args)
         if args.command == "init":
             scaffold(args.directory, args.template)
             return

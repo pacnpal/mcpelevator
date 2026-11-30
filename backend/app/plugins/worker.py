@@ -22,6 +22,10 @@ FRAME = 1024 * 1024
 VERSION = "blueprint/1"
 
 
+class IncompatibleHandshake(ValueError):
+    """The peer did not select the protocol offered by this host."""
+
+
 _active = Counter()
 _capacity_lock = Lock()
 
@@ -125,12 +129,15 @@ async def dispatch(
     *,
     validate=PreviewPlan.model_validate,
     method="dispatch",
+    available_steps=(),
 ):
     params = (
         {"step": blueprint, "input": inputs}
         if method == "workflow.invoke"
         else {"blueprint": blueprint, "input": inputs, "handles": handles}
     )
+    if available_steps:
+        params["availableSteps"] = available_steps
     with capacity(blueprint):
         return await invoke(
             worker,
@@ -186,7 +193,7 @@ async def invoke(
                     },
                 )
                 if await reply(proc, "init") != {"version": VERSION}:
-                    raise ValueError("Unsupported worker version")
+                    raise IncompatibleHandshake("Unsupported worker version")
             pending = request_id
             async with asyncio.timeout(15):
                 await send(

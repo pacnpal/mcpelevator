@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { compat } from './compat.mjs';
 import { runFixture, scaffold } from './author.mjs';
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -62,6 +63,7 @@ function bindings(namespace, descriptor) {
 
 const usage = `Usage: mcpe-recipe COMMAND
   init [DIRECTORY] [--template recipe|blueprint]
+  compat BASELINE CANDIDATE [--reverse] [--fixtures FILE]
   validate RECIPE.json
   bindings NAMESPACE [--descriptor FILE]
   pack RECIPE.json
@@ -73,6 +75,7 @@ const usage = `Usage: mcpe-recipe COMMAND
 try {
   const [command, arg, flag, path] = process.argv.slice(2);
   if (command === '--help' || command === '-h') console.log(usage);
+  else if (command === 'compat') process.exitCode = compat(process.argv.slice(3));
   else if (command === 'init') {
     const {positionals, values} = parseArgs({
       args: process.argv.slice(3), allowPositionals: true,

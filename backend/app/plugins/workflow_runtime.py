@@ -7,12 +7,22 @@ from pathlib import Path
 
 from app.db.models import Server
 from app.plugins.blueprints import approved_packages, catalog, package_pins
-from app.plugins.worker import dispatch
+from app.plugins.worker import VERSION, IncompatibleHandshake, dispatch
 from app.plugins.workflow import Graph, ordered_nodes, resolve_steps, scalar
 from fastapi import HTTPException
 from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter
 from sqlmodel import Session, create_engine
+
+
+def step_result(provider_id, qualified_step, output_type, value):
+    try:
+        return scalar(output_type, value)
+    except ValueError:
+        raise ToolError(
+            f"{provider_id}: workflow.step@1 {qualified_step} returned an incompatible result. "
+            f"Return the declared portable {output_type} value."
+        ) from None
 
 
 def workflow_tool(database, plugins, blueprint, pins, definition, server_id, revision):
@@ -44,16 +54,16 @@ def workflow_tool(database, plugins, blueprint, pins, definition, server_id, rev
                 for key, pin in package_pins(provider, approved).items()
             ):
                 raise ToolError(f"Workflow step approval changed: {node.step}")
-            return provider.package.worker, step
+            return provider, step
 
     async def run(text: str) -> str:
         """Pass text through the published workflow."""
         values = {"": scalar("string", text)}
         for node in order:
-            worker, step = current_worker(node)
+            provider, step = current_worker(node)
             try:
                 values[node.id] = await dispatch(
-                    worker,
+                    provider.package.worker,
                     node.step,
                     {
                         "value": scalar(step.input, values[node.source]),
@@ -62,9 +72,14 @@ def workflow_tool(database, plugins, blueprint, pins, definition, server_id, rev
                     {},
                     None,
                     (),
-                    validate=partial(scalar, step.output),
+                    validate=partial(step_result, provider.id, node.step, step.output),
                     method="workflow.invoke",
                 )
+            except IncompatibleHandshake:
+                raise ToolError(
+                    f"{provider.id}: workflow.step@1 {node.step} could not negotiate {VERSION}. "
+                    "Pack the provider with a compatible SDK."
+                ) from None
             except (ValueError, KeyError, OSError, HTTPException, RecursionError):
                 raise ToolError("Workflow step failed") from None
         results = [values[key] for key in leaves]

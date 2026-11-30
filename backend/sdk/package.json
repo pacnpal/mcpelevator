@@ -4,5 +4,5 @@
   "type": "module",
   "bin": { "mcpe-recipe": "./cli.mjs" },
   "types": "./blueprint.d.ts",
-  "files": ["worker.mjs", "blueprint.d.ts", "cli.mjs", "author.mjs", "mcpe_recipe/contract.json", "mcpe_recipe/starters/*/*.json", "mcpe_recipe/starters/blueprint/plugin.mts"]
+  "files": ["worker.mjs", "blueprint.d.ts", "cli.mjs", "author.mjs", "compat.mjs", "COMPATIBILITY.md", "mcpe_recipe/contract.json", "mcpe_recipe/compatibility/*.json", "mcpe_recipe/starters/*/*.json", "mcpe_recipe/starters/blueprint/plugin.mts"]
 }

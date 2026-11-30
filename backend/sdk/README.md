@@ -28,6 +28,8 @@ mcpe-recipe bindings org.example > recipe_types.py
 
 Both read the bundled offline contract. For a third-party contract, pass `--descriptor path/to/descriptor.json`. This generator supports a JSON Schema object with a type name in `title`, all properties required, and string or string-literal fields. A field named `namespace` specializes to the supplied namespace. The installed tools can generate a contract owned by another project without loading project code.
 
+Compare a candidate descriptor with an archived baseline from either installed CLI using `mcpe-recipe compat BASELINE CANDIDATE --fixtures FILE`. The [compatibility guide](COMPATIBILITY.md) covers request and response directions, exit codes, prior fixtures and independent SDK qualification.
+
 ## Install on a gateway
 
 Mount the prepared `plugins/` directory read-only at `<MCPE_DATA_DIR>/plugins/`. Each file must be named `<namespace>/<name>.json` and contain one matching static contribution. The gateway reads regular files up to 16 KiB. Unsupported or malformed bundles contribute no recipes.
