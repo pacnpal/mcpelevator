@@ -268,6 +268,7 @@ class GroupHub:
         # mirroring how tests patch app.bridge.host._build_transport
         self._transport_factory = transport_factory
         self._instances: dict[str, _Instance] = {}
+        self._published_slugs: set[str] = set()
         self._retiring: set[_Instance] = set()  # replaced, finishing their requests
         self._lock = asyncio.Lock()
         # A modern caller's interactive request spans several round trips (bridge.host
@@ -335,6 +336,7 @@ class GroupHub:
                 # detach on exit, and detached-attribute access must never be
                 # load-bearing here
                 rows = repo.list_servers(session)
+                self._published_slugs = {s.slug for s in rows if s.runner == "publication"}
                 owners = {s.id: (s.owner_id, s.owner_generation) for s in rows}
                 servers = {
                     s.id: (s.mcp_http, s.auth_provider) for s in rows
@@ -597,6 +599,14 @@ class GroupHub:
         bundle.add_extension(
             TaskRelay(_CURRENT_TURN.get, project_member_result=skills.project_member_result)
         )
+        from app.bridge.published_jobs import ComparisonScope
+        from app.usage.attribution import split_namespaced
+
+        def published(tool):
+            hit = split_namespaced(tool, self.mounted_members(name))
+            return hit is not None and hit[0] in self._published_slugs
+
+        bundle.add_middleware(ComparisonScope(bundle, "group:" + name, enabled_for=published))
         bundle.add_extension(skills)
         bundle.add_middleware(ContentReads(skills))
         sessions = _Sessions()

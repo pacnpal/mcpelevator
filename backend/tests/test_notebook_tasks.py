@@ -32,7 +32,9 @@ def tasks_sdk():
             list(extension_hooks._internal_client_extension_factories),
         )
         import fastmcp_tasks
+        from fastmcp_tasks.client import _build_tasks_client_extension
 
+        extension_hooks.register_internal_client_extension_factory(_build_tasks_client_extension)
         yield fastmcp_tasks
 
 

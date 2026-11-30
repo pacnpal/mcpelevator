@@ -172,7 +172,7 @@ class TaskRelay(ServerExtension):
             MethodBinding("tasks/update", _UpdateParams, self._follow, MODERN_PROTOCOL_VERSIONS),
         ]
 
-    async def _follow(self, ctx, params):
+    def _check_follow(self, ctx, params):
         if self.client_settings(ctx) is None:
             raise MCPError(
                 code=MISSING_REQUIRED_CLIENT_CAPABILITY,
@@ -183,6 +183,9 @@ class TaskRelay(ServerExtension):
             name = ctx.request.headers.get(MCP_NAME_HEADER)
             if name is None or decode_header_value(name) != params.task_id:
                 raise MCPError(code=HEADER_MISMATCH, message="Mcp-Name must match taskId")
+
+    async def _follow(self, ctx, params):
+        self._check_follow(ctx, params)
         try:
             owner, exposed, version, identity, job = json.loads(self.codec.unseal(params.task_id))
         except InvalidRequestState:
