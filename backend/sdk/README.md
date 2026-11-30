@@ -1,4 +1,4 @@
-# Static client recipes
+# Plugin authoring CLI
 
 A recipe adds a JSON format to **Add to client** for Servers and groups. The author chooses the output field names. The host supplies the selected endpoint URL and, for bearer auth, the literal placeholder `<YOUR_TOKEN>`. The control plane renders these values directly.
 
@@ -6,23 +6,18 @@ A recipe adds a JSON format to **Add to client** for Servers and groups. The aut
 
 From this directory, build the Python wheel with `uv build --wheel -o dist` or the npm tarball with `npm pack`. In an external project, install the wheel into a virtual environment with `uv pip install --offline /path/to/dist/*.whl`, or install the tarball with `npm install --offline /path/to/package.tgz`. Run `mcpe-recipe` from the activated environment or `./node_modules/.bin/mcpe-recipe` for npm.
 
-Save a file named `recipe.json` in the author project.
+### Create a client recipe
 
-```json
-{
-  "kind": "client.recipe@1",
-  "namespace": "org.example",
-  "name": "studio",
-  "version": "1.0.0",
-  "urlField": "httpUrl",
-  "credentialField": "token"
-}
-```
+Run the following commands from your external project with the installed CLI on your path. For an npm installation, prefix `mcpe-recipe` with `./node_modules/.bin/`.
 
 ```sh
+mcpe-recipe init client
+mcpe-recipe validate client/recipe.json
 mkdir -p plugins/org.example
-mcpe-recipe pack recipe.json > plugins/org.example/studio.json
+mcpe-recipe pack client/recipe.json > plugins/org.example/studio.json
 ```
+
+Edit `client/recipe.json` to choose your namespace, contribution name, version and output field names. Standalone validation checks the same shipped descriptor as packing. For example, removing the version makes both commands exit unsuccessfully and identify the missing field. `init` also works in the current directory. It preserves existing files and reports a collision if a starter file already exists.
 
 Both tools validate the author input and emit the same UTF-8 manifest bytes. To generate a namespace-specific Python TypedDict or TypeScript interface, run the corresponding installed CLI.
 
@@ -39,7 +34,11 @@ Mount the prepared `plugins/` directory read-only at `<MCPE_DATA_DIR>/plugins/`.
 
 Open **Settings → Plugins**, review the version, SHA-256 digest and grants, then choose **Approve and enable**. The approval persists in SQLite across restarts. Replacing a file changes its digest and suspends the recipe until an admin approves the replacement. **Disable** revokes the approval. Open **Add to client** on a Server or group to copy its rendered recipe.
 
+For a separate skill contribution, use `mcpe-recipe pack-skills manifest.json guide.md` to embed the guide into the declared `skill.pack@1` manifest. Both SDKs accept the same inputs. See the [Shift checklist package](examples/shift-checklist/README.md).
+
 ## Verify the packages
+
+Run `bash backend/sdk/tests/author-cli.sh` to check scaffolding, validation and the native offline fixtures from freshly installed packages.
 
 Run `bash backend/sdk/tests/external.sh` from the checkout with the backend dev environment and frontend dependencies installed. The [uv version pinned in CI](../../.github/workflows/ci.yml) includes a compatible build backend and can build the wheel offline with an empty cache. If your uv resolves the backend through PEP 517, run `uv build --force-pep517 --wheel backend/sdk -o dist` once while online. Use the same writable uv cache and package index for the offline check. Set `UV_CACHE_DIR` for both commands if the default cache is read-only.
 
@@ -49,20 +48,34 @@ The check builds with the caller’s cache, then installs the wheel and npm tarb
 
 A trusted operator can mount a self-contained Python or TypeScript authoring package at `plugins/<namespace>/<package>.json`. Approval uses the same Settings workflow as a static recipe. The digest covers the manifest, author code and worker adapter. Executable workers run with the gateway OS identity. Mount only code trusted at that level. The host gives each preview a temporary working directory, an empty environment and a private stdio channel.
 
-Start with the [example manifest](tests/blueprints/manifest.json) and the [Python](tests/blueprints/plugin.py) or [TypeScript](tests/blueprints/plugin.mts) author. Each blueprint declares an object with named string, integer or boolean fields and a required-field list. Implement `preview(input, read)` and return a title and ordered lists of tools, resources and prompts. Return `{"invalidField":"title"}` to flag a declared field. The TypeScript implementation may be asynchronous.
+Create a blueprint project with the installed wheel or npm tarball. Each produces an editable manifest, a preview handler in the SDK's language, and a shared request/response fixture.
 
 ```sh
-mcpe-recipe pack-blueprint manifest.json plugin.py > plugins/org.example/handbook.json
-# With the npm installation
-./node_modules/.bin/mcpe-recipe pack-blueprint manifest.json plugin.mts > plugins/org.example/handbook.json
+mcpe-recipe init handbook --template blueprint
+mkdir -p plugins/org.example
+mcpe-recipe pack-blueprint handbook/manifest.json handbook/plugin.py > plugins/org.example/handbook.json
+mcpe-recipe test plugins/org.example/handbook.json handbook/fixture.json
 ```
 
-Use `GET /api/blueprints` to discover approved contributions and their schemas. Either installed CLI can call the host, including a blueprint authored in the other language. Set `MCPE_PREVIEW_TOKEN` to the caller's control token when authentication is enabled.
+With the npm installation, use the generated TypeScript handler.
 
 ```sh
-echo '{"input":{"title":"on call"}}' > input.json
-mcpe-recipe preview https://gateway.example/api/blueprints/org.example/studio/preview input.json
+./node_modules/.bin/mcpe-recipe init handbook --template blueprint
+mkdir -p plugins/org.example
+./node_modules/.bin/mcpe-recipe pack-blueprint handbook/manifest.json handbook/plugin.mts > plugins/org.example/handbook.json
+./node_modules/.bin/mcpe-recipe test plugins/org.example/handbook.json handbook/fixture.json
 ```
+
+**Offline fixture.** `test` runs the packed worker with the corresponding Python or Node interpreter. Run it only on trusted author code. Each entry in `fixture.json` contains a JSON-RPC request and the exact expected response. The starter negotiates `blueprint/1`, previews the title “On call” without service handles, and checks the resulting catalog. Edit the fixture alongside your handler, repack and rerun. A mismatched reply identifies the failing method and exits unsuccessfully. This check works without a gateway or credentials.
+
+**Local gateway preview.** Mount the packed file, approve it in **Settings → Plugins**, then send a preview request to the running host. Either installed CLI can preview either language. Set `MCPE_PREVIEW_TOKEN` to the caller's control token when authentication is enabled. `GET /api/blueprints` lists the approved contributions and their input schemas.
+
+```sh
+echo '{"input":{"title":"On call"}}' > input.json
+mcpe-recipe preview http://127.0.0.1:8080/api/blueprints/org.example/handbook/preview input.json
+```
+
+Each blueprint declares an object with named input fields and a required-field list. Implement `preview(input, read)` and return a title and ordered lists of tools, resources and prompts. Return `{"invalidField":"title"}` to flag a declared field. The TypeScript implementation may be asynchronous.
 
 The optional `target` in the preview request selects a visible Server by ID. A package approved for `server.name` can call `read("server.name")` once during dispatch (use `await` in TypeScript). The host checks the current credential, package approval and Server visibility at redemption. The worker receives an opaque handle specific to this preview.
 

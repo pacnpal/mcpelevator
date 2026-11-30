@@ -12,7 +12,13 @@ CONTRACT = json.loads(
 def validate(recipe: dict) -> dict[str, str]:
     fields = CONTRACT["properties"]
     if not isinstance(recipe, dict) or recipe.keys() != fields.keys():
-        raise ValueError("Expected fields: " + ", ".join(fields))
+        if isinstance(recipe, dict):
+            for key in CONTRACT["required"]:
+                if key not in recipe:
+                    raise ValueError(f"{key}: required")
+            unexpected = next(key for key in recipe if key not in fields)
+            raise ValueError(f"{unexpected}: unknown field")
+        raise ValueError("Recipe must be a JSON object")
     for key, rule in fields.items():
         value = recipe[key]
         if not isinstance(value, str) or (
@@ -24,7 +30,7 @@ def validate(recipe: dict) -> dict[str, str]:
         if "pattern" in rule and not re.fullmatch(rule["pattern"], value):
             raise ValueError(f"Invalid {key}")
     if recipe["urlField"] == recipe["credentialField"]:
-        raise ValueError("Output field names must be distinct")
+        raise ValueError("credentialField: must differ from urlField")
     return recipe
 
 

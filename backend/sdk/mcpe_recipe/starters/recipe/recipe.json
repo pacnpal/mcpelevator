@@ -1,0 +1,8 @@
+{
+  "kind": "client.recipe@1",
+  "namespace": "org.example",
+  "name": "studio",
+  "version": "1.0.0",
+  "urlField": "httpUrl",
+  "credentialField": "token"
+}

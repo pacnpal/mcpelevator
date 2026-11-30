@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { runFixture, scaffold } from './author.mjs';
 import { readFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 
 const contract = JSON.parse(readFileSync(new URL('./mcpe_recipe/contract.json', import.meta.url), 'utf8'));
 const fields = Object.keys(contract.properties).sort();
@@ -11,13 +13,24 @@ function validField(name, value) {
   return value.length <= rule.maxLength && value.match(new RegExp(rule.pattern))?.[0] === value;
 }
 
-function pack(path) {
+function readRecipe(path) {
   const recipe = JSON.parse(readFileSync(path, 'utf8'));
-  if (!recipe || Object.keys(recipe).length !== fields.length) throw Error('Unexpected recipe fields');
+  if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) throw Error('Recipe must be a JSON object');
+  for (const key of contract.required) {
+    if (!Object.hasOwn(recipe, key)) throw Error(key + ': required');
+  }
+  for (const key of Object.keys(recipe)) {
+    if (!Object.hasOwn(contract.properties, key)) throw Error(key + ': unknown field');
+  }
   for (const name of fields) {
     if (!validField(name, recipe[name])) throw Error('Invalid ' + name);
   }
-  if (recipe.urlField === recipe.credentialField) throw Error('Output field names must be distinct');
+  if (recipe.urlField === recipe.credentialField) throw Error('credentialField: must differ from urlField');
+  return recipe;
+}
+
+function pack(path) {
+  const recipe = readRecipe(path);
   const contribution = {
     credentialField: recipe.credentialField, id: recipe.name, point: recipe.kind, urlField: recipe.urlField
   };
@@ -47,9 +60,37 @@ function bindings(namespace, descriptor) {
   return [...lines, '}'].join('\n');
 }
 
+const usage = `Usage: mcpe-recipe COMMAND
+  init [DIRECTORY] [--template recipe|blueprint]
+  validate RECIPE.json
+  bindings NAMESPACE [--descriptor FILE]
+  pack RECIPE.json
+  pack-blueprint MANIFEST.json PLUGIN.mts
+  pack-skills MANIFEST.json GUIDE.md
+  test BUNDLE.json FIXTURE.json
+  preview URL PAYLOAD.json`;
+
 try {
   const [command, arg, flag, path] = process.argv.slice(2);
-  if (command === 'bindings' && (!flag || flag === '--descriptor')) {
+  if (command === '--help' || command === '-h') console.log(usage);
+  else if (command === 'init') {
+    const {positionals, values} = parseArgs({
+      args: process.argv.slice(3), allowPositionals: true,
+      options: {template: {type: 'string', default: 'recipe'}}
+    });
+    if (positionals.length > 1 || !['recipe', 'blueprint'].includes(values.template))
+      throw Error('Usage: mcpe-recipe init [DIRECTORY] [--template recipe|blueprint]');
+    scaffold(positionals[0] ?? '.', values.template);
+  }
+  else if (command === 'test' && arg && flag && !path) {
+    runFixture(arg, flag);
+    console.log('Fixture passed');
+  }
+  else if (command === 'validate' && arg && !flag) {
+    readRecipe(arg);
+    console.log('Valid client recipe');
+  }
+  else if (command === 'bindings' && (!flag || flag === '--descriptor')) {
     console.log(bindings(arg, flag ? JSON.parse(readFileSync(path, 'utf8')) : contract));
   }
   else if (command === 'preview' && arg && flag) {
@@ -76,7 +117,7 @@ try {
     console.log(JSON.stringify(document));
   }
   else if (command === 'pack' && arg) console.log(pack(arg));
-  else throw Error('Usage: mcpe-recipe pack FILE | bindings NAMESPACE');
+  else throw Error(usage);
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
