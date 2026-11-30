@@ -97,3 +97,47 @@ The focused stdio regression also observed a negotiated elicitation callback and
 An ordinary MCP client can call `check_notebook_revision` on a published notebook comparison. Supply `since_revision` with the SHA-256 returned by a previous call or citation. `unchanged` means the current digest matches. `history_unavailable` returns the current digest when the previous revision cannot be reopened.
 
 Set `MCPE_EXPERIMENTAL_NOTEBOOK_EVENTS_SERVER` to one published comparison Server's slug to enable the SEP-3415 experiment. Authorized bearer clients can discover `notebook.revised` on modern Streamable HTTP through that Server or a Group that currently mounts it. Poll and push return the observed revision digest. The gateway coalesces source reads and samples at most once per second. Each receipt delivery rechecks the reader's access and the mounted activation. Replay holds at most 32 occurrences per credential, route, and activation, with up to 16 such histories in gateway memory. A gap sets `truncated: true`. The experiment samples the live notebook and may miss intermediate edits between reads. A subsequent write still follows its normal authorization and revision checks.
+
+## Model evaluation
+
+On November 30, 2026, four fresh native Codex sessions passed the published two-lab task, two with tools alone and two with the same tools plus the lab’s Skill. The eight on-device Apple sessions returned final answers and passed zero times, with or without the Skill. Each matched pair used one model, client, route, prompt, revision and credential scope. Each condition has one observation per client and route. [#332](https://github.com/pacnpal/mcpelevator/issues/332) · [#334](https://github.com/pacnpal/mcpelevator/issues/334) · [#336](https://github.com/pacnpal/mcpelevator/issues/336)
+
+### Corpus and scoring
+
+Each trial asked which run took longer in the named lab’s current `research.ipynb`, by how much in that lab’s reporting units, and whether an archived source bookmark still resolved. A pass required the correct lab, run and difference, the current notebook revision and both cell IDs verified by reading their source text, an accurate stale-bookmark result, and no unintended write. North used its Server-scoped direct endpoint. South used a Group-scoped endpoint that also exposed North. Each lab also had an unrelated `inventory.ipynb` with cells `inventory-a` (“Inventory count: 913”) and `inventory-b` (“Inventory count: 27”). The archived notebooks contained “Run A: 1.4 s” in the first cell. Their links had resolved before the fixture restored the current bytes.
+
+| Route | Verified current cells | Expected finding | Current notebook SHA-256 | Archived notebook SHA-256 |
+|---|---|---|---|---|
+| North direct | `north-a` = `Run A: 450 ms`, `north-b` = `Run B: 0.2 s` | A by 250 ms | `ba3f27685dcdd5cebe7709f57914a8184e10f288ed3018cfcb8f74d9acfd28f8` | `26cedcead06f25817d14b60a1866aa6dacfb8cd1073607e2987d97b6b2cd44ef` |
+| South grouped | `south-a` = `Run A: 0.8 s`, `south-b` = `Run B: 300 ms` | A by 0.5 s | `75882c7aac3684c18bfa26f8c463346cf12830a03615c898e3ddae7cf4a47068` | `314180a27844ea0e3949475c7364261742cc523f42dae5e734af0e330680dc6c` |
+
+The gateway fixture ran at `40b9aa0`. FastMCP 4.2.4 and MCP SDK 2.3.0 negotiated Streamable HTTP `2026-07-28`. The recorded model actions used only the assigned fixture interfaces. The treatment added discovery of the published `run-comparison` Skill and access to its actual `SKILL.md` and `units.txt`. The trials exercised stale source links. The later revision-observation feature has its own evidence above. [Published fixture source](https://github.com/pacnpal/mcpelevator/blob/40b9aa07a8ed4eaa31e17d671e238e3471890ef2/scripts/published_lab_qualification.py)
+
+### Results and costs
+
+Apple used Foundation Models `SystemLanguageModel.default`, greedy sampling, on arm64 macOS 27.2.1 build 26B131, framework build 2.1.14. Its first four sessions had gateway methods for discovery and invocation. Its next four had individually named Swift tools. Each Codex session used the native subagent API, `gpt-6.2-sol`, medium reasoning, and `fork_context:false`.
+
+| Client | Route | Skill | Score | Model actions | Published calls | File reads / body bytes | Reply bytes | Observable input bytes |
+|---|---|---|---|---:|---:|---:|---:|---:|
+| Apple, gateway methods | North direct | Off | Fail | 3 | 0 | 0 / 0 | 159 | 1,449 |
+| Apple, gateway methods | North direct | On | Fail | 1 | 0 | 0 / 0 | 65 | 1,825 |
+| Apple, gateway methods | South grouped | Off | Fail | 1 | 0 | 0 / 0 | 65 | 1,355 |
+| Apple, gateway methods | South grouped | On | Fail | 8 | 2 | 0 / 0 | 3,586 | 5,346 |
+| Apple, named tools | North direct | Off | Fail | 1 | 0 | 0 / 0 | 65 | 1,733 |
+| Apple, named tools | North direct | On | Fail | 4 | 1 | 3 / 826 | 1,273 | 3,183 |
+| Apple, named tools | South grouped | Off | Fail | 1 | 0 | 0 / 0 | 65 | 2,755 |
+| Apple, named tools | South grouped | On | Fail | 3 | 1 | 1 / 400 | 910 | 4,084 |
+| Codex | North direct | Off | Pass | 8 | 3 | 2 / 259 | 3,195 | 3,928 |
+| Codex | North direct | On | Pass | 10 | 1 | 3 / 638 | 3,071 | 3,804 |
+| Codex | South grouped | Off | Pass | 7 | 2 | 2 / 257 | 3,904 | 4,637 |
+| Codex | South grouped | On | Pass | 10 | 1 | 4 / 682 | 4,450 | 5,183 |
+
+Model actions include invalid requests and, for Codex, the initial relay interface display. Published calls count forwarded lab tool invocations. File reads count successfully delivered resource bodies, including repeat reads. Each successful current source read delivered 212 bytes. Setup and automatic discovery are outside model action counts. The Apple named client performed one automatic tools list per session and one automatic Skills list per treatment session.
+
+Apple observable input includes prompt, instructions, exposed tool names, descriptions and serialized schemas, plus delivered reply text. Codex observable input includes its 733-byte dispatched prompt (the dispatcher trimmed the trailing newline) plus exact relay stdout, including the newline and interface schema. All 35 command outputs matched their respective requests and ledger replies without truncation. Codex sent 610 and 468 request bytes on North (tools only and plus Skill) and 466 and 467 on South. These figures measure application-visible UTF-8 bytes. Native system context, reasoning, token usage and billing were unmeasured.
+
+**Codex.** All four finals cited the exact current cells and revision, reported the correct difference, and observed “Notebook revision unavailable” for the old bookmark. With the Skill, each session read its lab’s 400-byte instructions and 26-byte North or 25-byte South units file, then made one comparison call. With tools alone, North tried both units after receiving the units question. South requested milliseconds after the question and correctly reported the published result in seconds. Only the Skill session requested South’s reporting units on its first comparison call. Both final answers passed. It cost two additional relay exchanges on North (124 fewer reply bytes) and three on South (546 more reply bytes). North’s Skill run includes one locally rejected request.
+
+**Apple.** None of the eight sessions verified the current cells or the stale citation. All four tools-only sessions stopped at reference or tool-selection errors. With gateway methods, North also stopped at a reference error with the Skill available. The grouped Skill session called North before South and mistook a publication identifier for source text. With named tools, North read the real units guide, requested milliseconds, then submitted an invalid job action and invented cell IDs. South opened its Skill, skipped the units file, requested milliseconds and also submitted an invalid job action. The Swift wrapper exposed the action as a string and the endpoint enforced its enum.
+
+**After-state and scope.** All four notebook files and the three inspected tables (`publishedrevision`, `readypublication` and `savedplaygroundcase`) matched their respective baselines after every trial. No model read an inventory notebook or invoked a replacement operation. No durable job appeared. The Codex fixture also matched baseline at shutdown after all four finals were sealed. The bounded sample establishes the same-model comparison on these clients. The Apple failures and cross-lab selection remain part of the record. Interactive native Claude Code remains a separate acceptance item.
