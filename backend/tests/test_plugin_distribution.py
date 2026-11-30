@@ -17,6 +17,7 @@ from app.plugins.github import COMMUNITY, COMMUNITY_IDS, coordinates
 from conftest import LOOPBACK, create_server
 from test_blueprints import PREVIEW, author
 from test_contributed_tool_policy import bridge_for
+from test_ownership import _setup
 from test_plugin_recovery import isolated
 from test_static_recipes import MANIFEST
 
@@ -340,6 +341,35 @@ def test_stage_rejects_incompatible_contract_and_unlisted_bytes(isolated, github
         github.assets[row.tag] = release, incompatible
         assert stage(client, row).status_code == 422
         assert not client.get(API + "/recovery").json()["managed"]
+
+
+def test_network_and_local_management_require_an_admin(isolated, github):
+    release = github.publish(MANIFEST)
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        admin, member, _ = _setup(client)
+        for method, path, body in [
+            ("GET", "/registries", None),
+            ("GET", "/recovery", None),
+            ("GET", "/registry?registry=" + COMMUNITY, None),
+            ("POST", "/registries", {"url": SECOND}),
+            ("POST", "/registry/refresh", {"url": COMMUNITY}),
+            ("POST", "/github/resolve", {"url": PUBLISHER}),
+            ("POST", "/stage", {"url": PUBLISHER, "tag": release.tag}),
+            (
+                "PUT",
+                "/" + release.id + "/approval",
+                {"digest": release.digest, "grants": release.grants},
+            ),
+            ("DELETE", "/" + release.id + "/managed?revision=1", None),
+            ("DELETE", "/registry?registry=" + SECOND, None),
+        ]:
+            assert (
+                client.request(
+                    method, API + path, headers=member, json=body
+                ).status_code
+                == 403
+            )
+        assert not client.get(API + "/recovery", headers=admin).json()["managed"]
 
 
 def test_public_schemas_reject_unknown_mapping_keys():

@@ -71,6 +71,15 @@ def store_blob(release, data):
         finally:
             if os.path.exists(temp):
                 os.unlink(temp)
+    # Persist the rename and newly created directories before SQLite can reference them.
+    for directory in path.parents:
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if directory == mount().parent.resolve():
+            break
     verify_local(release.model_dump())
 
 

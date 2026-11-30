@@ -215,9 +215,11 @@ def stage(body: Selection, session: Database, principal: Admin):
         source["reviewed_by"] = entry["reviewed_by"]
     with config_write_lock():
         session.expire_all()
-        if (
-            snapshot
-            and (sources(session).get(name) or {}).get("commit") != snapshot["commit"]
-        ):
-            raise HTTPException(409, "Registry changed during download")
+        if snapshot:
+            current = sources(session).get(name) or {}
+            if any(
+                current.get(key) != snapshot[key]
+                for key in ("commit", "owner_id", "repository_id")
+            ):
+                raise HTTPException(409, "Registry changed during download")
         managed.stage(session, principal, release, data, source)
