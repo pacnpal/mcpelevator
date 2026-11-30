@@ -83,7 +83,7 @@
 					<p>Published by {entry.repository} · Reviewed by {entry.reviewed_by}</p>
 					<p>Host API {entry.host_api} · {entry.runtime === 'static' ? 'Static package' : entry.runtime + ' · runs with the gateway OS identity'}</p>
 					{#if entry.status === 'withdrawn'}<p>Withdrawn · {entry.reason} <a class="underline" href={entry.advisory}>Advisory</a></p>
-					{:else}<button class={button} disabled={busy} onclick={() => run(() => stage(entry))}>Stage {entry.tag}</button>{/if}
+					{:else}<button class={button} disabled={busy} onclick={() => run(() => stage(entry))}>Stage {entry.version}</button>{/if}
 				</div>
 			{:else}<p>No matching plugins.</p>{/each}
 		{/if}

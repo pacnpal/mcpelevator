@@ -39,7 +39,8 @@ def reconcile(action, hostname, config, targets, registry, state, approval, cred
             "endpoints": endpoints}
 ```
 
-Build with `mcpe-recipe pack-blueprint manifest.json plugin.py`, or use the npm CLI with a `.mts` file declaring `async function reconcile(params)`. Publish the resulting bytes as the immutable release asset `plugin.mcpe.json` for installation from GitHub, or mount them at `plugins/org.example/ingress.json`. Application-specific dependencies must be bundled with the author code. Source and package size limits from the blueprint SDK apply.
+Publish from a top-level plugin folder. Its YAML declares the controller form and grants under `manifest` and names its worker with `worker: plugin.py` or `worker: plugin.mts`. Give administrators the repository URL. The gateway reads both files and inspects the resulting package before local approval. The SDK can also build this package for a read-only offline mount. [Official Cloudflare example](https://github.com/mcpelevator/official-plugins/tree/main/cloudflare)
+
 
 ## Wire and lifecycle
 

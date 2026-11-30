@@ -39,7 +39,7 @@
 	{/if}
 	{#if candidate && !report.recovery_mode}
 		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
-			<strong>Newer release · {candidate.version ?? candidate.tag}</strong>
+			<strong>Newer version · {candidate.version ?? candidate.tag}</strong>
 			{#if options.length > 1}
 				<label>Available versions <select class="rounded border bg-[var(--color-surface)] p-1"
 					value={optionKey(candidate)} onchange={event => selectedOption = event.currentTarget.value}>
@@ -54,7 +54,7 @@
 	{/if}
 	{#each approvals as release (release.digest)}
 		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
-			<strong>{release.tag} · {item.staged === release.digest ? 'Staged for review' : active?.digest === release.digest ? 'Selected release' : 'Retained for rollback'}</strong>
+			<strong>{release.version} · {item.staged === release.digest ? 'Staged for review' : active?.digest === release.digest ? 'Selected release' : 'Retained for rollback'}</strong>
 			<p>Publisher <a class="underline" href={'https://github.com/' + release.repository}>{release.repository}</a></p>
 			{#each Object.values(release.sources) as source}
 				<p>{source.reviewed_by ? 'Reviewed by ' + source.reviewed_by + ' · ' + source.repository : 'Direct from publisher'}</p>
