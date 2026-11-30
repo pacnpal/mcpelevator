@@ -111,7 +111,8 @@ def test_route_contract_cannot_retarget_or_mount_the_control_plane():
             validated_routes(outcome, {"one": "token"}, registry)
 
 
-async def test_ready_probe_renews_existing_routes_and_drift_closes_them(monkeypatch):
+@pytest.fixture
+def ready_controller(monkeypatch):
     from types import SimpleNamespace
     from app.plugins import controllers
 
@@ -125,6 +126,14 @@ async def test_ready_probe_renews_existing_routes_and_drift_closes_them(monkeypa
     monkeypatch.setattr(controllers, "registry_view", lambda _: {})
     monkeypatch.setattr(controllers, "read", lambda *_: row.copy())
     monkeypatch.setattr(controllers, "store", lambda session, identity, new: row.update(new))
+    return row, item
+
+
+async def test_ready_probe_renews_existing_routes_and_drift_closes_them(ready_controller, monkeypatch):
+    from app.plugins import controllers
+
+    row, _ = ready_controller
+    route, recipe = row["routes"], row["recipes"]
     status = "ready"
 
     async def probe(_, params):
@@ -137,6 +146,33 @@ async def test_ready_probe_renews_existing_routes_and_drift_closes_them(monkeypa
     status = "review"
     await controllers.run("org.example/test", force=True)
     assert row["status"] == "review" and not row["routes"] and not row["recipes"]
+
+
+async def test_retry_resumes_from_checkpoint_and_preserves_issued_output(ready_controller, monkeypatch):
+    from app import sealed
+    from app.plugins import controllers
+
+    row, item = ready_controller
+    row["status"] = "pending"
+    item.package.requests = ["credentials.bind"]
+    checkpoint = {"provisioned": "resource-1"}
+    received = []
+
+    async def sync(_, params):
+        received.append(params["state"])
+        if not params["state"]:
+            return Outcome(status="retry", message="Awaiting confirmation", state=checkpoint,
+                           outputs={"issued": "test-output"})
+        return Outcome(status="ready", message="Confirmed", state=checkpoint)
+
+    monkeypatch.setattr(controllers, "dispatch", sync)
+    await controllers.run("org.example/test", force=True)
+    assert row["status"] == "retry" and row["attempts"] == 1 and row["next"] > 0
+    assert not row["routes"] and not row["recipes"]
+    assert sealed.unseal(row["outputs"]["issued"]) == "test-output"
+    await controllers.run("org.example/test", force=True)
+    assert received == [{}, checkpoint] and row["status"] == "ready"
+    assert sealed.unseal(row["outputs"]["issued"]) == "test-output"
 
 
 def test_privileged_identity_is_bound_to_route_approval_and_active_user(monkeypatch):
