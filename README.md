@@ -846,6 +846,7 @@ Restart with `MCPE_PLUGIN_RECOVERY=false`. The admin who previewed an upgrade ca
 | `MCPE_CATALOG_MIRROR` | `true` | Keep a local copy of each catalog directory, synced in the background, so browsing survives an upstream outage; `false` always asks the upstream live |
 | `MCPE_GLAMA_API_KEY` | _(none)_ | API key for the Glama directory ([create one](https://glama.ai/settings/api-keys)); the catalog only offers Glama when it's set |
 | `MCPE_CONTROL_MCP` | `true` | Provision the built-in mcpelevator MCP server on boot when it's missing; `false` skips that (an existing one stays, turn it off in Settings) |
+| `MCPE_EXPERIMENTAL_WORKBOOK_UPLOADS` | `false` | Enable the [pinned experimental workbook upload profile](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md) on direct loopback `/api/mcp` for named Login tokens and compatible MCP clients. Requires debug tracing off. Released-client compatibility is pending. |
 | `MCPE_PLUGIN_RECOVERY` | `false` | Suspend mounted plugins during boot and serving so an admin can repair approvals and Server bindings. |
 | `MCPE_LIFECYCLE_SUBSCRIBER_URL` | _(none)_ | Opt-in HTTP(S) destination for the instance-wide lifecycle subscriber |
 | `MCPE_LIFECYCLE_SUBSCRIBER_TOKEN` | _(none)_ | Dedicated bearer token for the lifecycle subscriber's endpoint |

@@ -52,6 +52,7 @@ from app.api.schemas import GroupMembers, Role, ServerCreate, ServerUpdate, Sett
 from app.auth import principal as principal_mod
 from app.auth import cf_access, oidc, sign_in
 from app.auth.control_plane import enforcement_enabled, is_env_admin_token
+from app.config import get_settings as bootstrap_settings
 from app.db import get_engine, repo
 from app.groups import registry
 from app.plugins.detached import Definition
@@ -66,6 +67,7 @@ from app.runners.builtin import (
 )
 from app.runners.builtin import is_internal as _internal
 from app.runners.remote import canonical_transport
+from app.workbook_upload import WorkbookUpload
 
 # Request headers that describe the MCP transport, not the caller. Everything
 # else (authorization, host, origin, forwarding headers) is passed through so the
@@ -98,7 +100,14 @@ _DESTRUCTIVE = {"readOnlyHint": False, "destructiveHint": True, "openWorldHint":
 def build(app: FastAPI) -> "_Gate":
     """The gated ``/api/mcp`` ASGI app for ``app``. The inner MCP app (``.inner``) has
     a lifespan the host app must run (see ``main.lifespan``)."""
-    mcp = FastMCP("mcpelevator", instructions=INSTRUCTIONS, version=__version__)
+    settings = bootstrap_settings()
+    workbook = WorkbookUpload() if settings.experimental_workbook_uploads and not settings.debug else None
+    mcp = FastMCP(
+        "mcpelevator", instructions=INSTRUCTIONS, version=__version__,
+        request_state_security=workbook.security if workbook else None,
+    )
+    if workbook:
+        workbook.install(mcp)
 
     async def api(
         method: str, path: str, *, json: Any = None, params: dict | None = None, raw: bool = False
@@ -907,18 +916,24 @@ def build(app: FastAPI) -> "_Gate":
     # host_origin_protection off: the /api allowlist middleware already ran.
     inner = mcp.http_app(path=PATH, stateless_http=True, host_origin_protection=False)
 
-    return _Gate(inner)
+    return _Gate(inner, workbook)
 
 
 class _Gate:
     """``_authorize`` in front of the MCP app. A class, not a function:
     Starlette's ``Route`` treats a plain function endpoint as request -> response."""
 
-    def __init__(self, inner: ASGIApp) -> None:
+    def __init__(self, inner: ASGIApp, workbook: WorkbookUpload | None) -> None:
         self.inner = inner
+        self.workbook = workbook
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        request = Request(scope)
+        request = Request(scope, receive)
+        if self.workbook is not None and request.method == "PUT":
+            # This target accepts only the bound Login token and never resolves an SSO token.
+            response = await self.workbook.receive(request)
+            await response(scope, receive, send)
+            return
         with Session(get_engine()) as session:
             await oidc.warm_access_tokens(session, request)
             try:
