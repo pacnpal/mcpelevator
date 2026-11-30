@@ -21,7 +21,7 @@ def units_form(message, choices=("ms", "s")):
 
 def register_comparison_input(mcp, revision, snapshot, compare, ask_units):
     async def review(ctx, notebook_revision, error):
-        data, _ = snapshot(notebook_revision)
+        data, _ = await snapshot(notebook_revision)
         message = f"{data['lab']} {data['notebook']}: choose units (ms or s)."
         if ctx.request_context.protocol_version in MODERN_PROTOCOL_VERSIONS:
             reply = (ctx.input_responses or {}).get("units")

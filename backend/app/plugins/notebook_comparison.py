@@ -215,7 +215,7 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
         """
         if request_id is not None:
             try:
-                data, _ = snapshot()
+                data, _ = await snapshot()
                 if answer_for is not None and answer_for != f"{revision}.{data['revision']}":
                     raise NotebookUnavailable("Notebook comparison question changed")
                 return await jobs.call(
