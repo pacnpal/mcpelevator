@@ -1,0 +1,150 @@
+"""Offline compatibility and authorization for an independent provider on the installed SDK wire."""
+
+import asyncio
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from app.plugins.blueprints import Installed, Package, Worker
+from app.plugins.controller_contract import GRANTS, Outcome
+from app.plugins.controllers import dispatch, validated_routes
+from app.plugins.worker import IncompatibleHandshake
+from pydantic import ValidationError
+
+SDK = Path(__file__).resolve().parents[1] / "sdk"
+FORM = {
+    "point": "exposure.controller@1",
+    "id": "inventory",
+    "title": "Inventory manager",
+    "fields": [],
+    "modes": {"token": "Scoped token"},
+}
+PACKAGE = {
+    "manifestVersion": 1,
+    "hostApi": "^1.0.0",
+    "id": "org.example",
+    "name": "inventory",
+    "version": "1.0.0",
+    "requests": sorted(GRANTS),
+    "requires": {},
+    "contributes": [FORM],
+}
+RESULT = {"status": "ready", "message": "Verified", "state": {}, "endpoints": []}
+PARAMS = {
+    "action": "sync",
+    "hostname": "published.example.test",
+    "config": {},
+    "credentials": {},
+    "state": {},
+    "registry": {},
+    "targets": {},
+    "approval": "",
+}
+
+
+@pytest.mark.parametrize("runtime", ["python", "typescript"])
+async def test_independent_author_contract(tmp_path, runtime):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(PACKAGE))
+    if runtime == "python":
+        source = tmp_path / "plugin.py"
+        source.write_text("def reconcile(**request):\n    return " + repr(RESULT))
+        cmd = [sys.executable, "-c", "from mcpe_recipe.cli import main; main()"]
+    else:
+        source = tmp_path / "plugin.mts"
+        source.write_text(
+            "function reconcile(request) {return " + json.dumps(RESULT) + ";}"
+        )
+        cmd = [shutil.which("node"), str(SDK / "cli.mjs")]
+    artifact = await asyncio.to_thread(subprocess.check_output,
+        [*cmd, "pack-blueprint", str(manifest), str(source)], cwd=SDK
+    )
+    item = Installed(Package.model_validate_json(artifact), "fixture")
+    result = await dispatch(item, PARAMS)
+    assert result.status == "ready" and result.message == "Verified"
+
+
+async def test_old_worker_rejects_negotiation_before_receiving_bindings():
+    old = Worker(
+        runtime="python",
+        source="""import json, sys
+frame = json.loads(input())
+print(json.dumps({"jsonrpc":"2.0","id":frame["id"],"result":{"version":"blueprint/1"}}), flush=True)
+""",
+    )
+    item = Installed(
+        Package.model_validate({**PACKAGE, "worker": old.model_dump()}), "fixture"
+    )
+    with pytest.raises(IncompatibleHandshake):
+        await dispatch(item, {**PARAMS, "credentials": {"key": "fixture"}})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"requests": ["registry.read"]},
+        {"worker": None},
+        {"contributes": [{**FORM, "point": "exposure.controller@2"}]},
+        {"requests": [*GRANTS, "undeclared.permission"]},
+    ],
+)
+def test_unknown_contract_or_missing_grant_fails_closed(change):
+    with pytest.raises(ValidationError):
+        Package.model_validate(
+            {**PACKAGE, "worker": {"runtime": "python", "source": "pass"}, **change}
+        )
+
+
+def test_route_contract_cannot_retarget_or_mount_the_control_plane():
+    base = {"target": "one", "path": "/secure/s/first/mcp", "auth": "bearer"}
+    registry = {"one": {"path": "/s/first/mcp", "generation": "v1"}}
+    for fields in (
+        {"target": "another"},
+        {"path": "/api/s/first/mcp"},
+        {"path": "/secure/s/other/mcp"},
+    ):
+        outcome = Outcome.model_validate({**RESULT, "endpoints": [{**base, **fields}]})
+        with pytest.raises(ValueError):
+            validated_routes(outcome, {"one": "token"}, registry)
+
+
+def test_privileged_identity_is_bound_to_route_approval_and_active_user(monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    import jwt
+    from app.plugins import endpoint_identity
+    from app.runners.builtin import INTERNAL_HEADER, INTERNAL_SECRET
+    from starlette.requests import Request
+
+    route = {"target":"server-id","path":"/secure/s/builtin/mcp","canonical":"/s/builtin/mcp","generation":"1",
+             "assertion":{"userClaim":"name","identities":{"name":["alice"]}}}
+    identity = "org.example/ingress"
+    row = {"revision":"r1","digest":"package1","verified":time.time(),"boot":endpoint_identity.controllers.BOOT,
+           "routes":{route["path"]:route}}
+    claims = {"exp":time.time()+120,"name":"alice"}
+    proof = endpoint_identity.issue(identity, row, route, claims)
+    assert proof and not endpoint_identity.issue(identity,row,route,{**claims,"name":"anyone"})
+    def req(internal, value):
+        headers = [(endpoint_identity.HEADER.encode(), value.encode())]
+        if internal:
+            headers.append((INTERNAL_HEADER.encode(),INTERNAL_SECRET.encode()))
+        return Request({"type":"http","headers":headers})
+    monkeypatch.setattr(endpoint_identity, "enforcement_enabled", lambda s:True)
+    monkeypatch.setattr(endpoint_identity.controllers, "read", lambda s,p:row)
+    monkeypatch.setattr(endpoint_identity.controllers, "lease_valid", lambda s,p,r:True)
+    monkeypatch.setattr(endpoint_identity.controllers,"registry_view", lambda s:{"server-id":{"generation":"1","path":"/s/builtin/mcp"}})
+    user = SimpleNamespace(control_mcp=True, role="member")
+    monkeypatch.setattr(endpoint_identity.repo,"match_user_by_name", lambda s,n:user if n=="alice" else None)
+    assert endpoint_identity.user(req(False,proof),None) is None
+    assert endpoint_identity.user(req(True,proof),None) is user
+    forged = jwt.encode({"sub":"alice","exp":time.time()+120, "aud":"internal-control-mcp"}, b"fixture-secret-that-is-at-least-32-bytes", algorithm="HS256")
+    assert endpoint_identity.user(req(True,forged),None) is None
+    user.control_mcp = False
+    assert endpoint_identity.user(req(True,proof),None) is None
+    user.control_mcp = True
+    row["routes"] = {}
+    assert endpoint_identity.user(req(True,proof),None) is None

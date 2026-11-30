@@ -17,8 +17,14 @@ def _serve(preview_fn, invoke_fn=None):
             return
         if method == "initialize" and "blueprint/1" in request["params"]["versions"]:
             result = {"version": "blueprint/1"}
-            if "workflow.config@1" in request["params"].get("features", ()):
-                result["features"] = ["workflow.config@1"]
+            supported = {"workflow.config@1"}
+            if callable(globals().get("reconcile")):
+                supported.add("exposure.controller@1")
+            selected = [f for f in request["params"].get("features", ()) if f in supported]
+            if selected:
+                result["features"] = selected
+        elif method == "exposure.reconcile@1":
+            result = globals()["reconcile"](**request["params"])
         elif method == "lookupChange":
             lookup = globals().get("lookup_change")
             result = lookup(**request["params"]) if lookup else None

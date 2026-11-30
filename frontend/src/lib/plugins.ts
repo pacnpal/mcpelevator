@@ -3,6 +3,7 @@ import { request } from './api';
 const plugins = '/settings/plugins';
 
 export interface PluginReview {
+	controller?: boolean;
 	namespace: string;
 	name: string;
 	version: string;

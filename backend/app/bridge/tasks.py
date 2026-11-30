@@ -59,6 +59,8 @@ def credential_scope(ctx):
         return None
     # These are the credentials the outer /s and /g chokepoints recognize.
     credentials = [request.headers.get(k) for k in ("authorization", "cf-access-jwt-assertion")]
+    if binding := request.headers.get("x-mcpe-session-binding"):
+        credentials.append(binding)
     if owner_hash := request.scope.get(OWNER_SCOPE):
         credentials.append(owner_hash)
     if any(credentials):

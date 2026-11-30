@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from app.db import repo
-from app.plugins.mount import manifests
+from app.plugins.controller_contract import Controller, GRANTS
+from app.plugins.mount import MAX_PACKAGE_BYTES, manifests
 from app.plugins.recipes import pin_key
 from fastapi import HTTPException
 from pydantic import (
@@ -243,6 +244,7 @@ class Package(WireModel):
             "server.publish",
             "server.plan",
             "workspace.change",
+            "registry.read", "external.reconcile", "credentials.bind", "endpoints.declare", "principals.match",
             "publication.resources",
         ]
         | InvokeGrant
@@ -256,10 +258,18 @@ class Package(WireModel):
         | SkillPack
         | DashboardCommand
         | DashboardSlot
+        | Controller
     ] = Field(default_factory=list, max_length=32)
 
     @model_validator(mode="after")
     def requires_executable_worker(self):
+        if any(isinstance(entry, Controller) for entry in self.contributes):
+            if (len(self.contributes) != 1 or not self.worker or self.requires or self.contracts
+                    or len(set(self.requests)) != len(self.requests)
+                    or not GRANTS <= set(self.requests) <= GRANTS | {"principals.match", "credentials.bind"}
+                    or (any(f.kind == "secret" for f in self.contributes[0].fields) and
+                        "credentials.bind" not in self.requests)):
+                raise ValueError("Controllers require their own worker package and exact grants")
         if not self.contributes and not self.contracts:
             raise ValueError("Declare a contract or a contribution")
         if self.worker is None and any(
@@ -313,10 +323,10 @@ class Installed:
             "version": p.version,
             **self.pin,
             "enabled": repo.setting_get(session, self.pin_key) == self.pin,
+            **({"controller": True} if any(isinstance(c, Controller) for c in p.contributes) else {}),
         }
 
 
-MAX_PACKAGE_BYTES = 131_072
 
 
 def packages(manifest_type=Package, *, root=None, inventory=False) -> list[Installed]:

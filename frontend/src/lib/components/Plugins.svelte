@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PluginController from './PluginController.svelte';
 	import { onMount } from 'svelte';
 	import { submit } from '#lib/publication.js';
 	import { errorMessage } from '#lib/api.js';
@@ -71,6 +72,7 @@
 			<p>Requested grants · {row.grants.join(', ')}</p>
 			<button class="rounded-lg border border-[var(--color-line)] px-3 py-1.5"
 				disabled={busy} onclick={() => update(() => setApproval(row))}>{row.enabled ? 'Disable' : report?.recovery_mode ? 'Approve for next normal boot' : 'Approve and enable'}</button>
+			{#if row.controller && row.enabled && !report?.recovery_mode}<PluginController id={row.namespace+'/'+row.name} />{/if}
 		</div>
 	{:else}
 		{#if !error}

@@ -1,0 +1,47 @@
+name: Cloudflare plugin
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'integrations/cloudflare/**'
+      - 'backend/app/plugins/**'
+      - 'backend/sdk/**'
+      - '.github/workflows/cloudflare-plugin.yml'
+  push:
+    paths:
+      - 'integrations/cloudflare/**'
+      - 'backend/sdk/**'
+      - '.github/workflows/cloudflare-plugin.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.13.10'
+          python-version: '3.13'
+      - name: Install the author SDK in an empty environment
+        run: |
+          uv build --wheel backend/sdk -o "$RUNNER_TEMP/wheels"
+          uv venv "$RUNNER_TEMP/author"
+          uv pip install --python "$RUNNER_TEMP/author/bin/python" "$RUNNER_TEMP"/wheels/*.whl
+          echo "MCPE_AUTHOR_CLI=$RUNNER_TEMP/author/bin/mcpe-recipe" >> "$GITHUB_ENV"
+      - name: Build and test the standalone package
+        run: make -C integrations/cloudflare build test SDK="$MCPE_AUTHOR_CLI"
+      - name: Qualify installation and authenticated routes
+        working-directory: backend
+        run: |
+          uv sync --frozen --extra dev
+          PYTHONPATH=tests:. uv run pytest -p conftest -q ../integrations/cloudflare/tests/qualify_install.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mcpelevator-cloudflare-plugin
+          path: integrations/cloudflare/dist/
+          if-no-files-found: error

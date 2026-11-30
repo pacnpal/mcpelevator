@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "hostApi": "^1.0.0",
+  "id": "org.mcpelevator",
+  "name": "cloudflare",
+  "version": "0.1.0",
+  "requires": {},
+  "requests": ["registry.read", "external.reconcile", "credentials.bind", "endpoints.declare", "principals.match"],
+  "contributes": [{
+    "id": "tunnel-access",
+    "point": "exposure.controller@1",
+    "title": "Cloudflare Tunnel and Access",
+    "interval": 60,
+    "modes": {"bearer": "Native bearer", "oauth": "Managed OAuth", "both": "Both"},
+    "fields": [
+      {"key":"apiToken","kind":"secret","label":"Cloudflare API token","hint":"Write-only. Scope this token to the selected account and DNS zone."},
+      {"key":"account","kind":"text","label":"Account ID"},
+      {"key":"zone","kind":"text","label":"DNS zone ID"},
+      {"key":"team","kind":"text","label":"Trusted Access team domain","hint":"For example, your-team.cloudflareaccess.com."},
+      {"key":"tunnel","kind":"text","label":"Remotely managed tunnel","hint":"Save the account and credential, then discover tunnels or enter a tunnel UUID."},
+      {"key":"origin","kind":"text","label":"Origin reachable by cloudflared","hint":"For example, http://127.0.0.1:8080 or http://mcpelevator:8080."},
+      {"key":"emails","stage":"policy","kind":"lines","label":"Allowed identity emails","hint":"One exact email per line."},
+      {"key":"redirects","stage":"policy","kind":"lines","label":"Allowed OAuth client redirect URIs","hint":"One exact URI per line. Include the callback used by each client."},
+      {"key":"serviceToken","stage":"policy","kind":"text","label":"Service token ID","hint":"Select a discovered token or enter its UUID. Leave blank to disable Service Auth."},
+      {"key":"newToken","stage":"policy","kind":"text","label":"Provision a service token","hint":"Choose a new token name instead of an existing ID. Change the name to issue a replacement. Save the one-time credentials."},
+      {"key":"revokeToken","stage":"policy","kind":"text","label":"Revoke a previously issued token ID","hint":"Deselect it first. Revocation requires a separate review."},
+      {"key":"singleHeader","stage":"policy","kind":"text","label":"Single service-credential header (optional)","hint":"For example, X-Machine-Credentials. The client sends a JSON object as its value."}
+    ]
+  }]
+}
