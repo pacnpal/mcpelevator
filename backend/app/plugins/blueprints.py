@@ -9,7 +9,14 @@ from app.db import repo
 from app.plugins.mount import manifests
 from app.plugins.recipes import pin_key
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$", max_length=80)]
 Namespace = Annotated[
@@ -33,6 +40,23 @@ class Worker(WireModel):
 
 
 FieldName = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]*$", max_length=80)]
+
+
+ScalarSettings = Annotated[
+    dict[
+        FieldName,
+        Annotated[str, Field(max_length=32768)]
+        | Annotated[int, Field(ge=-(2**53 - 1), le=2**53 - 1)]
+        | bool,
+    ],
+    Field(max_length=64),
+]
+settings_adapter = TypeAdapter(ScalarSettings)
+
+
+class SettingsMap(WireModel):
+    type: Literal["object"]
+    additionalProperties: Literal[True]
 
 
 class Property(WireModel):
@@ -70,6 +94,14 @@ class ObjectFields(WireModel):
                         )
                     prop.items.check(item)
                 continue
+            if isinstance(prop, SettingsMap):
+                try:
+                    settings_adapter.validate_python(value, strict=True)
+                except ValidationError:
+                    raise HTTPException(
+                        422, {"field": key, "code": "expected_scalar_settings"}
+                    ) from None
+                continue
             expected = {"string": str, "integer": int, "boolean": bool}[prop.type]
             if type(value) is not expected:
                 raise HTTPException(
@@ -77,16 +109,41 @@ class ObjectFields(WireModel):
                 )
 
 
+class RowFields(ObjectFields):
+    properties: dict[FieldName, Property | SettingsMap] = Field(max_length=64)
+
+
 class ObjectList(WireModel):
     type: Literal["array"]
-    items: ObjectFields
+    items: RowFields
 
 
 class InputSchema(ObjectFields):
     properties: dict[FieldName, Property | ObjectList] = Field(max_length=64)
 
 
+ContractId = Annotated[
+    str,
+    Field(
+        pattern=r"^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*/[a-z][a-z0-9-]*@[1-9][0-9]*$",
+        max_length=172,
+    ),
+]
+
+
+class Configuration(ObjectFields):
+    additionalProperties: Literal[False] = False
+
+
+class Implementation(WireModel):
+    configuration: Configuration | None = None
+    point: ContractId
+    method: Name
+    id: Name
+
+
 class Blueprint(WireModel):
+    uses: list[ContractId] = Field(default_factory=list, max_length=32)
     notebookProvider: str | None = Field(
         default=None, pattern=r"^[a-z][a-z0-9.-]*/[a-z][a-z0-9-]*$", max_length=161
     )
@@ -151,7 +208,30 @@ class DashboardSlot(WireModel):
     action: CommandButton
 
 
+class OperationInput(ObjectFields):
+    title: str = Field(pattern=r"^[A-Z][a-zA-Z0-9]*$", max_length=80)
+    additionalProperties: Literal[False]
+
+    @model_validator(mode="after")
+    def single_workflow_value(self):
+        if len(self.properties) != 1 or self.required != list(self.properties):
+            raise ValueError("A workflow operation requires one named scalar input")
+        return self
+
+
+class Operation(WireModel):
+    request: OperationInput
+    response: Property
+    errors: list[int] = Field(default_factory=list, max_length=0)
+
+
+class Contract(WireModel):
+    contract: ContractId
+    methods: dict[Name, Operation] = Field(min_length=1, max_length=32)
+
+
 class Package(WireModel):
+    contracts: list[Contract] = Field(default_factory=list, max_length=32)
     manifestVersion: Literal[1]
     hostApi: Literal["^1.0.0"]
     id: Namespace
@@ -170,13 +250,21 @@ class Package(WireModel):
     requires: dict[str, Version] = Field(max_length=16)
     worker: Worker | None = None
     contributes: list[
-        Blueprint | WorkflowStep | SkillPack | DashboardCommand | DashboardSlot
-    ] = Field(min_length=1, max_length=32)
+        Blueprint
+        | WorkflowStep
+        | Implementation
+        | SkillPack
+        | DashboardCommand
+        | DashboardSlot
+    ] = Field(default_factory=list, max_length=32)
 
     @model_validator(mode="after")
     def requires_executable_worker(self):
+        if not self.contributes and not self.contracts:
+            raise ValueError("Declare a contract or a contribution")
         if self.worker is None and any(
-            isinstance(b, (Blueprint, WorkflowStep)) for b in self.contributes
+            isinstance(b, (Blueprint, WorkflowStep, Implementation))
+            for b in self.contributes
         ):
             raise ValueError("Blueprints and workflow steps require a worker")
         return self
@@ -205,6 +293,8 @@ class Installed:
             f"{self.package.id}/{entry.id}"
             for entry in self.package.contributes
             if not isinstance(entry, SkillPack)
+        ] + [
+            descriptor.contract for descriptor in getattr(self.package, "contracts", ())
         ]
 
     @property
@@ -252,9 +342,26 @@ def collisions(entries):
     return {key for key, count in counts.items() if count > 1}
 
 
+def contract_method(provider, implementation, approved):
+    for peer_id, version in provider.package.requires.items():
+        peer = approved.get(peer_id)
+        if peer is None or peer.package.version != version:
+            continue
+        for descriptor in peer.package.contracts:
+            if descriptor.contract == implementation.point:
+                return descriptor.methods.get(implementation.method)
+    return None
+
+
 def validate_activation(candidate, installed, session):
     approved = {item.id: item for item in installed if item.review(session)["enabled"]}
     approved[candidate.id] = candidate
+    if isinstance(candidate.package, Package):
+        for descriptor in candidate.package.contracts:
+            if descriptor.contract.split("/")[0] != candidate.package.id:
+                raise HTTPException(
+                    409, "Contract must belong to the declaring namespace"
+                )
     peer_targets = {
         key
         for peer in approved.values()
@@ -270,6 +377,14 @@ def validate_activation(candidate, installed, session):
         if command.operation not in candidate.package.requests:
             raise HTTPException(409, f"Command requires {command.operation}")
     for entry in candidate.package.contributes:
+        if (
+            isinstance(entry, Implementation)
+            and contract_method(candidate, entry, approved) is None
+        ):
+            raise HTTPException(
+                409,
+                f"Missing declared operation {entry.point} {entry.method} in the required packages",
+            )
         if isinstance(entry, DashboardSlot) and (
             entry.target not in peer_targets or entry.action.command not in commands
         ):
@@ -305,6 +420,10 @@ def validate_activation(candidate, installed, session):
                     )
                 skill_names.add(identity)
     ambiguous = collisions(approved.values())
+    if isinstance(candidate.package, Package):
+        for descriptor in candidate.package.contracts:
+            if descriptor.contract in ambiguous:
+                raise HTTPException(409, f"Duplicate contract: {descriptor.contract}")
     for dep in dependencies(candidate, {item.id: item for item in installed}).values():
         if dep.id not in approved:
             raise HTTPException(409, f"Unapproved dependency: {dep.id}")

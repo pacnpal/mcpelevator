@@ -11,7 +11,9 @@ for (;;) {
   const { id, method, params } = JSON.parse(value);
   if (method === 'shutdown' || method === 'cancel') break;
   if (method === 'initialize' && params.versions.includes('blueprint/1')) {
-    writeFrame({id, result: {version: 'blueprint/1'}});
+    const result = {version: 'blueprint/1'};
+    if (params.features?.includes('workflow.config@1')) result.features = ['workflow.config@1'];
+    writeFrame({id, result});
   } else if (method === 'lookupChange') {
     writeFrame({id, result: typeof lookupChange === 'function' ? await lookupChange(params) : null});
   } else if (method === 'applyChange') {
@@ -19,7 +21,10 @@ for (;;) {
   } else if (method === 'previewChange') {
     writeFrame({id, result: await previewChange(params)});
   } else if (method === 'workflow.invoke') {
-    writeFrame({id, result: await invoke(params.step, params.input)});
+    const result = params.config === undefined
+      ? await invoke(params.step, params.input)
+      : await invoke(params.step, params.input, params.config);
+    writeFrame({id, result});
   } else if (method === 'dispatch') {
     const read = async service => {
       writeFrame({id: 'service', method: 'service.read', params: {handle: params.handles[service]}});
@@ -27,6 +32,9 @@ for (;;) {
     };
     const available = new Set(params.availableSteps ?? []);
     read.hasStep = step => available.has(step);
+    read.implementations = (contract, method) => (params.implementations ?? [])
+      .filter(step => step.contract === contract && step.method === method)
+      .map(step => step.id);
     const result = await preview(params.input, read);
     if (result && Object.keys(result).length === 1 && typeof result.invalidField === 'string') {
       writeFrame({id, error: {code: -32602, message: 'Invalid input', data: {field: result.invalidField}}});

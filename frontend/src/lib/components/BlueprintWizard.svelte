@@ -7,7 +7,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { errorMessage, listServers } from '#lib/api.js';
-	import { label, submit, type AuthoringInput, type Edit, type Blueprint, type Plan, type Row, type Scalar, type Simple } from '#lib/publication.js';
+	import { label, submit, type AuthoringInput, type Edit, type Blueprint, type Plan, type Row, type RowProperty, type Scalar, type Simple } from '#lib/publication.js';
 
 	let { blueprint, initial = {}, edit, workspace = '' }: { workspace?: string; blueprint: Blueprint; initial?: AuthoringInput; edit?: Edit } = $props();
 	let values = $state<AuthoringInput>(untrack(() => {
@@ -41,9 +41,9 @@
 		return Array.isArray(value) ? value : [];
 	}
 
-	function addRow(key: string, properties: Record<string, Simple>) {
+	function addRow(key: string, properties: Record<string, RowProperty>) {
 		const row = Object.fromEntries(Object.entries(properties).map(([name, rule]) =>
-			[name, scalarDefault(rule)]
+			[name, rule.type === 'object' ? {} : scalarDefault(rule)]
 		));
 		values[key] = [...rows(key), row];
 		plan = null;
@@ -125,15 +125,18 @@
 				{#key target + imports}
 					<ProcedureSteps {blueprint} workspace={target} steps={rows(key)} change={next => {values[key] = next; plan = null;}}/>
 				{/key}
-			{:else if key === 'nodes' && blueprint.workflowSteps}
-				<WorkflowGraph nodes={rows(key)} steps={blueprint.workflowSteps} change={next => { values[key] = next; plan = null; }} />
+			{:else if key === 'nodes' && rule.type === 'array' && blueprint.workflowSteps}
+				<WorkflowGraph {field} acceptsConfig={rule.items.properties.config?.type === 'object'}
+					requiresConfig={rule.items.required?.includes('config') ?? false} nodes={rows(key)} steps={blueprint.workflowSteps} change={next => { values[key] = next; plan = null; }} />
 			{:else if rule.type === 'array'}
 				<fieldset class="grid gap-3">
 					<legend class="font-semibold">{label(key)}</legend>
 					{#each rows(key) as row, i (row)}
 						<div class="grid gap-2 rounded-lg border border-[var(--color-line)] p-3">
 							{#each Object.entries(rule.items.properties) as [name, prop] (name)}
-								{@render field(name, prop, row[name], v => { row[name] = v; })}
+								{#if prop.type !== 'object'}
+									{@render field(name, prop, row[name] as Scalar, v => { row[name] = v; })}
+								{/if}
 							{/each}
 							<button onclick={() => { values[key] = rows(key).filter((_, n) => n !== i); plan = null; }}>Remove item</button>
 						</div>
@@ -202,6 +205,7 @@
 					<li>
 						<strong>{node.source || 'Input'} → {node.id}</strong>
 						<code>{node.step}</code> ({node.input} → {node.output})
+						{#if node.config}<code>{JSON.stringify(node.config)}</code>{/if}
 						{#if node.prefix} · Prefix <code>{JSON.stringify(node.prefix)}</code>{/if}
 					</li>
 				{/each}

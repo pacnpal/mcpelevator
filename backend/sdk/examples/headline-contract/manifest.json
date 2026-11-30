@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 1, "hostApi": "^1.0.0", "version": "1.0.0",
+  "id": "org.editors", "name": "headlines", "requires": {}, "requests": [],
+  "contracts": [{
+    "contract": "org.editors/headline@1",
+    "methods": {
+      "caption": {
+        "request": {
+          "title": "Headline", "type": "object", "additionalProperties": false,
+          "properties": {"headline": {"type": "string"}}, "required": ["headline"]
+        },
+        "response": {"type": "string"}, "errors": []
+      }
+    }
+  }],
+  "contributes": []
+}

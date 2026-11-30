@@ -1,15 +1,26 @@
 """Typed workflow steps in a published tool."""
 
 from collections import Counter
+from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from typing import Annotated
 
-from app.plugins.blueprints import Name, WireModel, WorkflowStep, package_pins
+from app.plugins.blueprints import (
+    Configuration,
+    Implementation,
+    Name,
+    ScalarSettings,
+    WireModel,
+    WorkflowStep,
+    contract_method,
+    package_pins,
+)
 from fastapi import HTTPException
 from pydantic import Field
 
 
 class Node(WireModel):
+    config: ScalarSettings | None = Field(default=None, exclude_if=lambda v: v is None)
     id: Name
     source: str = Field(max_length=80)
     step: str = Field(max_length=161)
@@ -30,14 +41,46 @@ def scalar(kind, value):
     return value
 
 
+@dataclass(frozen=True)
+class BoundOperation:
+    point: str
+    method: str
+    field: str
+    input: str
+    output: str
+    configuration: Configuration | None
+    target: None = None
+
+
 def providers(builder, approved, blueprint=None):
-    result = {
-        f"{package.package.id}/{step.id}": (package, step)
-        for dep in builder.package.requires
-        if (package := approved.get(dep)) is not None
-        for step in package.package.contributes
-        if isinstance(step, WorkflowStep) and not step.target
-    }
+    result = {}
+    for dep in builder.package.requires:
+        package = approved.get(dep)
+        if package is None:
+            continue
+        for step in package.package.contributes:
+            key = f"{package.package.id}/{step.id}"
+            if isinstance(step, WorkflowStep) and not step.target:
+                result[key] = (package, step)
+            if (
+                isinstance(step, Implementation)
+                and blueprint
+                and step.point in blueprint.uses
+            ):
+                method = contract_method(package, step, approved)
+                if method is not None:
+                    field = method.request.required[0]
+                    result[key] = (
+                        package,
+                        BoundOperation(
+                            step.point,
+                            step.method,
+                            field,
+                            method.request.properties[field].type,
+                            method.response.type,
+                            step.configuration,
+                        ),
+                    )
     if blueprint and blueprint.notebookProvider:
         target = f"{builder.package.id}/{blueprint.id}"
         for package in approved.values():
@@ -58,23 +101,31 @@ def invocation_granted(key, builder, package, step):
     return "workflow.invoke:" + key in grants
 
 
+def granted_steps(blueprint, builder, approved):
+    choices = []
+    for key, (provider, step) in sorted(
+        providers(builder, approved, blueprint).items()
+    ):
+        if not invocation_granted(key, builder, provider, step):
+            continue
+        choice = {"id": key, "input": step.input, "output": step.output}
+        if isinstance(step, BoundOperation):
+            choice.update(contract=step.point, method=step.method)
+            if step.configuration:
+                choice["configuration"] = step.configuration.model_dump(
+                    exclude_unset=True
+                )
+        choices.append(choice)
+    return choices
+
+
 def editor_metadata(blueprint, builder, approved):
     if blueprint.editor != "workflow":
         return {}
-    return {
-        **(
-            {"notebookProvider": blueprint.notebookProvider}
-            if blueprint.notebookProvider
-            else {}
-        ),
-        "workflowSteps": [
-            {"id": key, "input": step.input, "output": step.output}
-            for key, (package, step) in sorted(
-                providers(builder, approved, blueprint).items()
-            )
-            if invocation_granted(key, builder, package, step)
-        ],
-    }
+    result = {"workflowSteps": granted_steps(blueprint, builder, approved)}
+    if blueprint.notebookProvider:
+        result["notebookProvider"] = blueprint.notebookProvider
+    return result
 
 
 def granted_step(key, builder, steps):
@@ -92,7 +143,13 @@ def resolve_steps(graph, builder, approved, blueprint=None):
         if node.id in seen:
             raise HTTPException(422, f"Duplicate workflow node: {node.id}")
         seen.add(node.id)
-        granted_step(node.step, builder, steps)
+        _, step = granted_step(node.step, builder, steps)
+        if isinstance(step, BoundOperation) and node.prefix:
+            raise HTTPException(422, f"Use the declared configuration for {node.step}")
+        if isinstance(step, BoundOperation) and step.configuration:
+            step.configuration.check(node.config or {})
+        elif node.config:
+            raise HTTPException(422, f"Step has no configuration: {node.step}")
     for node in graph:
         if node.source and node.source not in seen:
             raise HTTPException(422, f"Missing workflow node: {node.source}")

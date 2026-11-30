@@ -206,3 +206,42 @@ function invoke(step, input) {
     async with stock_session(publish(gateway, node())) as client:
         result = await client.call_tool("run_workflow", {"text": " report "})
     assert result.content[0].text == "REPORT"
+
+
+async def test_archived_worker_requires_negotiation_for_reviewed_configuration(
+    gateway, pack, tmp_path
+):
+    from test_author_contracts import DESK, preview_desk, published
+
+    manifest = json.loads((SDK / "examples/headline-style/manifest.json").read_text())
+    owner = tmp_path / "plugins/org.editors"
+    owner.mkdir(parents=True)
+    (owner / "headlines.json").write_bytes(
+        (SDK / "examples/headline-contract/manifest.json").read_bytes()
+    )
+    approval(gateway, "headlines").raise_for_status()
+    pack(
+        "text-formatter",
+        "prior",
+        "typescript",
+        change=lambda prior: prior.update(manifest),
+        author="function invoke(step, input) { return input.headline.trim(); }",
+    )
+    pack("headline-desk", "current", "python")
+    plan = preview_desk(gateway).raise_for_status().json()
+    async with stock_session(published(gateway, plan)) as client:
+        result = await client.call_tool("run_workflow", {"text": " old worker "})
+    assert not result.is_error and result.content[0].text == "old worker"
+
+    row = {
+        "id": "test",
+        "step": "org.news/sentence",
+        "source": "",
+        "prefix": "",
+        "config": {"edition": "Late"},
+    }
+    response = gateway.post(
+        DESK + "/preview", json={"input": {"title": "Late", "nodes": [row]}}
+    )
+    assert response.status_code == 409 and "org.news/sentence" in response.text
+    assert "configuration" in response.text

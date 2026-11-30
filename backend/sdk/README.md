@@ -26,7 +26,9 @@ mcpe-recipe bindings org.example > recipe_types.py
 ./node_modules/.bin/mcpe-recipe bindings org.example > recipe_types.ts
 ```
 
-Both read the bundled offline contract. For a third-party contract, pass `--descriptor path/to/descriptor.json`. This generator supports a JSON Schema object with a type name in `title`, all properties required, and string or string-literal fields. A field named `namespace` specializes to the supplied namespace. The installed tools can generate a contract owned by another project without loading project code.
+Both read the bundled offline contract. For a third-party contract, pass `--descriptor path/to/descriptor.json`. This generator supports a JSON Schema object with a type name in `title`, all properties required, and string, integer, boolean or string-literal fields. A field named `namespace` specializes to the supplied namespace. The installed tools can generate a contract owned by another project without loading project code.
+
+For a declared workflow operation, both CLIs accept `--descriptor FILE --operation namespace/point@major#method` and emit both its named request type and its scalar result alias. The [independent headline projects](examples/headline-contract/README.md) include typed Python and TypeScript providers, configuration and grant-filtered discovery.
 
 Compare a candidate descriptor with an archived baseline from either installed CLI using `mcpe-recipe compat BASELINE CANDIDATE --fixtures FILE`. The [compatibility guide](COMPATIBILITY.md) covers request and response directions, exit codes, prior fixtures and independent SDK qualification.
 

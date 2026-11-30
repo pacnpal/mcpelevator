@@ -18,7 +18,7 @@ from app.plugins import (
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.notebook_comparison import CHART_URI, PROVIDER, TOOL, reviewed_guide
 from app.plugins.publication_skills import skill_snapshot
-from app.plugins.worker import FRAME, dispatch
+from app.plugins.worker import FRAME, dispatch, require_configuration
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
@@ -56,14 +56,18 @@ class EditTarget(WireModel):
     restore: str | None = None
 
 
-def review_workflow(graph, installed, blueprint, approved):
+async def review_workflow(graph, installed, blueprint, approved):
     if graph is None:
         return {}, {}
     steps = workflow.resolve_steps(graph, installed, approved, blueprint)
     reviewed = []
     step_pins = {}
+    checked_configuration = set()
     for node in workflow.ordered_nodes(graph):
         provider, step = steps[node.step]
+        if node.config and provider.id not in checked_configuration:
+            await require_configuration(provider.package.worker, node.step)
+            checked_configuration.add(provider.id)
         if step.target:
             step_pins.update(package_pins(provider, approved))
         reviewed.append({**node.model_dump(), "input": step.input, "output": step.output})
@@ -133,7 +137,7 @@ async def preview(
             graph = publication.Publication.model_validate(
                 old.plan["publication"]
             ).workflow
-            reviewed, _ = review_workflow(graph, installed, blueprint, approved)
+            reviewed, _ = await review_workflow(graph, installed, blueprint, approved)
             edit["approval"] = {**pins, **{key: approved[key].pin for key in old.pins}}
             plan = publication.save_preview(
                 session,
@@ -207,12 +211,7 @@ async def preview(
             handles,
             read_handle,
             blueprint.inputSchema.properties,
-            available_steps=[
-                step["id"]
-                for step in workflow.editor_metadata(blueprint, installed, approved).get(
-                    "workflowSteps", []
-                )
-            ],
+            available_steps=workflow.granted_steps(blueprint, installed, approved),
         )
     except (ValueError, OSError, KeyError, RecursionError):
         raise HTTPException(502, "Authoring worker failed") from None
@@ -238,7 +237,7 @@ async def preview(
         return plan.model_dump(exclude_none=True)
     if "server.publish" not in installed.package.requests:
         raise HTTPException(403, "Publication grant required")
-    reviewed, step_pins = review_workflow(plan.publication.workflow, installed, blueprint, approved)
+    reviewed, step_pins = await review_workflow(plan.publication.workflow, installed, blueprint, approved)
     pins.update(step_pins)
     if comparison:
         if TOOL in plan.tools or CHART_URI in plan.resources or not reviewed.get("workflow"):
