@@ -6,6 +6,28 @@ def preview(inputs, services):
     return {"title": "Notebook Studio", "tools": [], "resources": [], "prompts": []}
 
 
+def read_cells(workspace, document, execution_target, cells):
+    # Both cells and their editor revisions come from one native read transaction.
+    path = Path(workspace) / "notebook.sqlite"
+    if path.resolve() != path:
+        raise ValueError("Invalid native workspace")
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+        rows = db.execute(
+            """SELECT c.id, c.source, c.revision FROM cells c
+               JOIN documents d ON d.id=c.document JOIN kernels k ON k.id=d.kernel
+               WHERE d.id=? AND d.kernel=? AND c.id IN (?, ?)
+                 AND d.opened=1 AND k.connected=1
+                 AND length(CAST(c.source AS BLOB)) <= 65536
+                 AND length(c.revision) BETWEEN 1 AND 256""",
+            (document, execution_target, *cells),
+        )
+        found = {
+            cell: {"id": cell, "source": source, "revision": revision}
+            for cell, source, revision in rows
+        }
+    return [found[cell] for cell in cells if cell in found]
+
+
 def preview_change(workspace, target):
     uri = (Path(workspace) / "notebook.sqlite").as_uri()
     with sqlite3.connect(uri + "?mode=ro", uri=True) as db:

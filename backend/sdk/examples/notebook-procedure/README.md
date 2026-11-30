@@ -64,3 +64,11 @@ Publish and enable the reviewed Procedure. Discover `compare_runs` on its MCP en
 Follow the returned source and CSV links to reopen the issued revision. The source link exposes the selected cell texts. The notebook hash identifies the full live file, and a new native revision makes the old links unavailable. An Apps client can open the tool's chart and change its display units locally.
 
 The comparison step receives JSON text containing the selected `cells` and `requested_units`. It returns JSON text with `units`, two numeric `runs` in cell order, and a numeric `delta`. On preview the gateway sends `{"operation":"describe"}` and expects `{"units":"ms"}` or `{"units":"s"}`. It uses this reviewed unit to generate the published Skill's `units.txt`.
+
+### Compare and edit native Notebook Studio cells
+
+To compare a document in the example provider’s `notebook.sqlite`, include its kernel ID as `execution_target` in the comparison selection. The `notebook` value identifies the native document row, for example `research.ipynb`. Choose two cell IDs within that document. The provider reads both cells and their editor revisions together. The comparison revision is a SHA-256 digest of that selected pair and its document and kernel binding.
+
+Read the JSON source link, then pass one cited cell’s `target` fields and your proposed `text` to the same published Server’s `prepare_replacement` tool. Post the returned edit to its owner review path and inspect the preview’s current text and revision. If the native editor changes the cell after preview, approval returns a conflict. Preview again to review the newer text. A successful approval returns the native revision, and retrying the same operation returns its saved receipt. Repeat the comparison to obtain a source link for the changed pair.
+
+Omitting `execution_target` keeps the existing read-only nbformat file comparison and its full-file SHA-256. Guarded edits in this example qualify the transactional Notebook Studio SQLite adapter.

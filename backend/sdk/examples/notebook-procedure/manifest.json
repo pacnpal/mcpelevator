@@ -9,6 +9,7 @@
     "inputSchema": {"type": "object", "properties": {
       "title": {"type": "string"}, "input_name": {"type": "string"},
       "comparison": {"type": "array", "items": {"type": "object", "properties": {
+        "execution_target": {"type": "string"},
         "notebook": {"type": "string"}, "first_cell": {"type": "string"},
         "second_cell": {"type": "string"}, "step": {"type": "string"}
       }, "required": ["notebook", "first_cell", "second_cell", "step"]}},
