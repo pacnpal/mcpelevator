@@ -35,7 +35,7 @@ def gateway(server=None):
         client.close()
 
 
-def mcp_bridge(monkeypatch, respond, *, tools=None):
+def mcp_bridge(monkeypatch, respond, *, tools=None, list_page=None):
     async def handle(request):
         request_body = json.loads(request.content)
         method = request_body["method"]
@@ -53,9 +53,12 @@ def mcp_bridge(monkeypatch, respond, *, tools=None):
                 "serverInfo": {"name": "fixture", "version": "1"},
             }
         elif method == "tools/list":
-            result = {"tools": tools if tools is not None else [
-                {"name": "exact_name", "inputSchema": {"type": "object"}}
-            ]}
+            if list_page is not None:
+                result = list_page(request_body.get("params") or {})
+            else:
+                result = {"tools": tools if tools is not None else [
+                    {"name": "exact_name", "inputSchema": {"type": "object"}}
+                ]}
         else:
             result = await respond(request_body["params"])
             if isinstance(result, httpx2.Response):

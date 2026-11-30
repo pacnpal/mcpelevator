@@ -24,10 +24,13 @@ from pydantic import (
 from sqlmodel import Session, select
 
 from app.auth import cf_access, policy
-from app.auth.middleware import enforce
+from app.auth.middleware import enforce, resolve
+from app.auth.oauth_store import ServerTokenStorage
 from app.auth.sign_in import BROWSER_HEADERS
 from app.auth.principal import Principal, current_principal, refresh
+from app.bridge.discovery import complete_tools, incomplete_listing
 from app.bridge.host import UPSTREAM_META_KEY
+from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.db.playground_case import SavedPlaygroundCase
@@ -39,7 +42,8 @@ from app.plugins.publication_cases import RehearsalEvidence
 from app.registry.settings import default_auth_provider
 from app.registry.service import config_write_lock
 from app.runners.builtin import ORIGINAL_HOST_HEADER
-from app.util import hash_token, slugify
+from app.util import slugify
+from app.verification import contracts
 
 router = APIRouter(prefix="/servers/{server_id}/playground/cases")
 Caller = Annotated[Principal, Depends(current_principal)]
@@ -300,6 +304,152 @@ def get_case(server_id: str, case_id: UUID, caller: Caller) -> CaseView:
         return _view(_case(session, _visible(session, server_id, caller), case_id))
 
 
+async def _discover_tools(
+    request: Request, server: Server, token: str | None, activation, timeout: float,
+) -> list[types.Tool] | None:
+    supervisor = request.app.state.supervisor
+    try:
+        async with asyncio.timeout(timeout):
+            headers = await _direct_headers(request, server, token)
+            supervisor.request_started(server.id)
+            try:
+                async with _BridgeWire().client(_bridge_url(activation[0]), timeout, headers) as client:
+                    return await complete_tools(client, cache_mode="bypass")
+            finally:
+                supervisor.request_finished(server.id)
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="tool discovery timed out") from exc
+    except MCPError as exc:
+        if incomplete_listing(exc):
+            return None
+        raise HTTPException(status_code=502, detail="tool discovery failed") from exc
+    except (httpx2.HTTPError, OSError, RuntimeError, ValidationError) as exc:
+        raise HTTPException(status_code=502, detail="tool discovery failed") from exc
+
+
+def _current_discovery(request: Request, current: Server, server: Server, activation) -> None:
+    if (
+        current.owner_generation != server.owner_generation
+        or _target_snapshot(current) != _target_snapshot(server)
+        or _running_unit(request, current) != activation
+    ):
+        raise HTTPException(status_code=409, detail="Server changed during discovery")
+
+
+def _contract_provenance(server: Server, activation, observed_at: float) -> contracts.Provenance:
+    return contracts.Provenance(
+        route=_route(server), observed_at=observed_at, config_revision=server.config_hash,
+        activation_started_at=getattr(activation[0].startup_status, "activation_started_at", None),
+    )
+
+
+async def _contract_scope(request: Request, server: Server, caller: Principal, token: str | None) -> str:
+    with Session(get_engine()) as session:
+        current = refresh(session, caller)
+        provider = resolve(server, default_auth_provider(session)).name
+    if current is None:
+        raise HTTPException(status_code=401, detail="control-plane auth required")
+    upstream_token = await ServerTokenStorage(server.id).get_tokens() if server.oauth else None
+    protected = provider != "none" or server.runner == BUILTIN_RUNNER
+    return contracts.scope_fingerprint(get_settings().data_dir, {
+        "caller": [current.user_id, current.role, current.token_id, current.session_id,
+                   current.identity, current.name if current.user_id is None else None],
+        "audience": request.headers.get("host"),
+        "provider": provider,
+        "direct_credential": (token or request.headers.get("authorization")) if protected else None,
+        "access_assertion": request.headers.get(cf_access.HEADER) if protected else None,
+        "upstream": [server.runner, server.command, server.args, server.env, server.oauth,
+                     upstream_token.access_token if upstream_token is not None else None],
+    })
+
+
+async def _observe_contracts(
+    request: Request, server: Server, caller: Principal, token: str | None, activation, timeout: float,
+) -> tuple[list[types.Tool] | None, contracts.Provenance, str]:
+    observed = _contract_provenance(server, activation, time.time())
+    scope = await _contract_scope(request, server, caller, token)
+    tools = await _discover_tools(request, server, token, activation, timeout)
+    await _direct_headers(request, server, token)
+    if scope != await _contract_scope(request, server, caller, token):
+        raise HTTPException(status_code=409, detail="Discovery caller changed")
+    return tools, observed, scope
+
+
+def _group_mounts(session: Session, request: Request, server: Server, caller: Principal) -> list[str] | None:
+    # Group topology is admin-visible. Use live mounts, which already apply
+    # direct exposure and the group hub's auth downgrade protection.
+    current = refresh(session, caller)
+    if current is None or not current.is_admin:
+        return None
+    hub = request.app.state.groups
+    mounted = []
+    for name, members in group_registry.read(session).items():
+        configured = (
+            server.runner != BUILTIN_RUNNER if members == group_registry.WILDCARD else server.id in members
+        )
+        if not configured:
+            continue
+        if hub.app_for(name) is None:
+            return None  # A failed or not-yet-built group cannot prove absence.
+        if hub.mounted_members(name).get(server.slug) == server.id:
+            mounted.append(name)
+    return sorted(mounted)
+
+
+@router.post("/contract-check")
+async def check_contracts(
+    server_id: str, request: Request, caller: Caller, direct_token: VerificationToken = None,
+) -> dict[str, dict[str, contracts.CaseComparison]]:
+    with Session(get_engine()) as session:
+        server = _visible(session, server_id, caller)
+    activation = _running_unit(request, server)
+    tools, observed, scope = await _observe_contracts(request, server, caller, direct_token, activation, 15)
+    with Session(get_engine()) as session:
+        current = _visible(session, server_id, caller)
+        _current_discovery(request, current, server, activation)
+        groups = _group_mounts(session, request, current, caller)
+        rows = session.exec(select(SavedPlaygroundCase).where(
+            SavedPlaygroundCase.server_id == server_id, SavedPlaygroundCase.owner_id == server.owner_id,
+        )).all()
+    cases = {}
+    by_upstream = {_upstream_name(tool): tool for tool in tools or ()}
+    listed_names = {tool.name for tool in tools or ()}
+    overrides = server.tool_overrides or {}
+    now = time.time()
+    for row in rows:
+        baseline = row.contract_snapshot
+        if tools is None:
+            cases[row.id] = contracts.CaseComparison(
+                status="unknown", upstream_name=row.upstream_name, reason="incomplete_discovery",
+            )
+            continue
+        if baseline is None:
+            cases[row.id] = contracts.CaseComparison(
+                status="unknown", upstream_name=row.upstream_name, reason="no_baseline",
+            )
+            continue
+        if row.route != observed.route or not contracts.is_fresh(baseline["provenance"], now):
+            cases[row.id] = contracts.CaseComparison(
+                status="unknown", upstream_name=row.upstream_name,
+                reason="route_changed" if row.route != observed.route else "expired_baseline",
+            )
+            continue
+        if baseline["scope"] != scope:
+            cases[row.id] = contracts.CaseComparison(
+                status="unknown", upstream_name=row.upstream_name, reason="caller_changed",
+            )
+            continue
+        tool = by_upstream.get(row.upstream_name)
+        effective = contracts.snapshot(tool, row.upstream_name, listed_names, overrides, server.slug, groups)
+        comparison = contracts.compare(
+            baseline["contract"], effective, row.upstream_name, row.definition["tool_name"],
+        )
+        comparison.baseline = contracts.Provenance.model_validate(baseline["provenance"])
+        comparison.current = observed.model_copy(update={"contract_revision": contracts.revision(effective)})
+        cases[row.id] = comparison
+    return {"cases": cases}
+
+
 @router.put("/{case_id}")
 async def save_case(
     server_id: str, case_id: UUID, payload: CaseInput, request: Request, caller: Caller,
@@ -308,21 +458,13 @@ async def save_case(
     with Session(get_engine()) as session:
         server = _visible(session, server_id, caller)
     activation = _running_unit(request, server)
-    supervisor = request.app.state.supervisor
-    try:
-        async with asyncio.timeout(payload.timeout_s):
-            headers = await _direct_headers(request, server, direct_token)
-            supervisor.request_started(server_id)
-            try:
-                async with _BridgeWire().client(_bridge_url(activation[0]), payload.timeout_s, headers) as client:
-                    tools = await client.list_tools()
-            finally:
-                supervisor.request_finished(server_id)
-    except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail="tool discovery timed out") from exc
-    except (MCPError, httpx2.HTTPError, OSError, RuntimeError, ValidationError) as exc:
-        raise HTTPException(status_code=502, detail="tool discovery failed") from exc
+    tools, observed, scope = await _observe_contracts(
+        request, server, caller, direct_token, activation, payload.timeout_s,
+    )
+    if tools is None:
+        raise HTTPException(status_code=502, detail="tool discovery was incomplete")
     with Session(get_engine()) as session:
+        groups = _group_mounts(session, request, server, caller)
         previous = session.get(SavedPlaygroundCase, (server_id, str(case_id)))
         upstream_name = (
             previous.upstream_name
@@ -333,29 +475,35 @@ async def save_case(
     tool = _choose_tool(tools, server, payload.tool_name, upstream_name)
     if tool is None:
         raise HTTPException(status_code=404, detail="tool is not exposed")
-    contract = tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-    revision = hash_token(json.dumps(contract, sort_keys=True, separators=(",", ":")))
+    contract = contracts.snapshot(
+        tool, _upstream_name(tool), {item.name for item in tools}, server.tool_overrides or {},
+        server.slug, groups,
+    )
+    observed.contract_revision = contracts.revision(contract)
+
     def persist() -> CaseView:
         with config_write_lock(), Session(get_engine()) as session:
             current = _visible(session, server_id, caller)
-            if (
-                _target_snapshot(current) != _target_snapshot(server)
-                or _running_unit(request, current) != activation
-            ):
-                raise HTTPException(status_code=409, detail="Server changed during discovery")
+            _current_discovery(request, current, server, activation)
             existing = session.get(SavedPlaygroundCase, (server_id, str(case_id)))
             if existing is not None and existing.owner_id == server.owner_id and existing.pending_run_id:
                 raise HTTPException(status_code=409, detail="reconcile the prior run before editing")
             definition = payload.model_dump(mode="json")
             if (
                 existing is not None and existing.owner_id == server.owner_id
+                and existing.contract_snapshot is not None
+                and contracts.is_fresh(existing.contract_snapshot["provenance"], time.time())
                 and existing.route == _route(server) and json.dumps(existing.definition, sort_keys=True) == json.dumps(definition, sort_keys=True)
             ):
                 return _view(existing)
             row = session.merge(SavedPlaygroundCase(
                 server_id=server_id, id=str(case_id), owner_id=server.owner_id,
                 route=_route(server), upstream_name=_upstream_name(tool),
-                contract_revision=revision, definition=definition,
+                contract_revision=observed.contract_revision,
+                contract_snapshot={
+                    "contract": contract, "provenance": observed.model_dump(mode="json"), "scope": scope,
+                },
+                definition=definition,
             ))
             result = _view(row)
             session.commit()

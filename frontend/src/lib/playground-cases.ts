@@ -33,6 +33,25 @@ export type CaseResult = {
 	} | null;
 };
 
+type ContractProvenance = {
+	route: string;
+	observed_at: number;
+	config_revision: string;
+	activation_started_at: string | null;
+	contract_revision: string;
+};
+
+export type CaseContractComparison = {
+	status: 'unchanged' | 'rerun' | 'unknown';
+	reason: 'no_baseline' | 'expired_baseline' | 'route_changed' | 'caller_changed' |
+		'incomplete_discovery' | 'group_exposure_unavailable' | null;
+	upstream_name: string;
+	saved_name_available: boolean | null;
+	baseline: ContractProvenance | null;
+	current: ContractProvenance | null;
+	changes: { field: string; source: 'tools/list' | 'tool_overrides' | 'group_hub'; before: unknown; after: unknown }[];
+};
+
 function casePath(serverId: string, caseId?: string): string {
 	const path = `/servers/${encodeURIComponent(serverId)}/playground/cases`;
 	return caseId ? `${path}/${encodeURIComponent(caseId)}` : path;
@@ -44,6 +63,15 @@ function verificationHeader(token: string): Record<string, string> {
 
 export function listCases(serverId: string): Promise<SavedCase[]> {
 	return request(casePath(serverId));
+}
+
+export function checkCaseContracts(serverId: string, token: string): Promise<{
+	cases: Record<string, CaseContractComparison>;
+}> {
+	return request(`${casePath(serverId)}/contract-check`, {
+		method: 'POST',
+		headers: verificationHeader(token)
+	});
 }
 
 export function saveCase(serverId: string, id: string, input: CaseInput, token: string): Promise<SavedCase> {

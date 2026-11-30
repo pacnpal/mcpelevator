@@ -107,6 +107,7 @@ from mcp.types import (
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
+from app.bridge.discovery import complete_tools
 from app.bridge.skills import DirectSkills, SkillDiscovery, negotiate_direct
 
 
@@ -1144,7 +1145,9 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
         return capabilities is None or getattr(capabilities, primitive) is not None
 
     async def list_tools(self, *args, **kwargs):
-        return await super().list_tools(*args, **kwargs) if self._advertises("tools") else []
+        # FastMCP's convenience method returns the pages collected so far on a
+        # cursor loop. Never turn that partial upstream catalog into a final page.
+        return await complete_tools(self, *args, **kwargs) if self._advertises("tools") else []
 
     async def list_resources(self, *args, **kwargs):
         return await super().list_resources(*args, **kwargs) if self._advertises("resources") else []
