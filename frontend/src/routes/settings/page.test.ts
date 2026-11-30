@@ -18,7 +18,8 @@ it('shows the Plugins panel when an admin opens Runtime', async () => {
 			idle_timeout_s: 0, usage_retention_days: 30
 		},
 		'/api/tokens': [], '/api/servers': [], '/api/groups': [], '/api/users': [],
-		'/api/settings/plugins': []
+		'/api/settings/plugins': [],
+		'/api/settings/plugins/recovery': { recovery_mode: false, staged_upgrades: [], packages: [] }
 	};
 	vi.stubGlobal('fetch', async (url: string) =>
 		url in responses ? Response.json(responses[url]) : new Response(null, { status: 404 })
@@ -45,7 +46,7 @@ it('shows the Plugins panel when an admin opens Runtime', async () => {
 		});
 		runtime.click();
 		await vi.waitFor(() => expect(runtime.getAttribute('aria-current')).toBe('page'));
-		await vi.waitFor(() => expect(target.textContent).toContain('No static client recipes installed.'));
+		await vi.waitFor(() => expect(target.textContent).toContain('No plugin packages mounted.'));
 	} finally {
 		await unmount(component);
 		target.remove();
