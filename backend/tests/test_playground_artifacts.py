@@ -27,7 +27,7 @@ def _member(client, admin, name):
 
 
 def _wire_bridge(monkeypatch, upstream):
-    async def call_at_bridge_boundary(url, name, arguments, timeout):
+    async def call_at_bridge_boundary(url, name, arguments, timeout, *, server, headers=None):
         async with Client(upstream) as bridge:
             return await bridge.call_tool(name, arguments, timeout=timeout)
 
