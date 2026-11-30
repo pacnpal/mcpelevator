@@ -12,7 +12,9 @@
 	let source = $state('');
 	let sources = $state<{ repository: string }[]>([]);
 	let snapshot = $state<{ repository: string; synced_at: string | null; commit?: string; entries: Release[] }>();
-	let versions = $state<string[]>([]);
+	type Choice = { tag: string; digest: string | null; id?: string; summary?: string; path?: string };
+	let versions = $state<Choice[]>([]);
+	let chosen = $derived(versions.find(v => v.tag === tag));
 	let tag = $state('');
 	const button = 'rounded border border-[var(--color-line)] px-3 py-1.5 disabled:opacity-50';
 	const field = 'rounded border border-[var(--color-line)] bg-[var(--color-surface)] px-2 py-1.5';
@@ -46,7 +48,7 @@
 	async function stage(release?: Release) {
 		await pluginPost('/stage', release ? {
 			registry: source, id: release.id, url: release.repository, tag: release.tag, digest: release.digest
-		} : { url, tag });
+		} : { url, tag, id: chosen?.id, digest: chosen?.digest });
 		await staged();
 		message = 'Verified bytes are ready for local review.';
 	}
@@ -93,19 +95,21 @@
 				await staged();
 				snapshot = await request(pluginPath + '/registry?registry=' + encodeURIComponent(source));
 			} else {
-				versions = await pluginPost('/github/resolve', {url}); tag = versions[0] ?? '';
-				if (!tag) message = 'No compatible immutable release found. For older releases, enter the exact release URL.';
+				versions = await pluginPost('/github/discover', {url}); tag = versions.find(v => v.digest)?.tag ?? versions[0]?.tag ?? '';
+				if (!tag) message = 'No plugin manifests or installable releases found.';
 			}
 		}); }}>
 			<label>{mode === 'direct' ? 'Publisher repository or release URL' : 'GitHub registry repository'}
 				<input class={field} required disabled={busy} bind:value={url} oninput={() => { versions = []; tag = ''; }} placeholder="owner/repository" />
 			</label>
-			<button class={button} disabled={busy}>{mode === 'direct' ? 'Find versions' : 'Add registry source'}</button>
+			<button class={button} disabled={busy}>{mode === 'direct' ? 'Find plugins' : 'Add registry source'}</button>
 		</form>
 		{#if mode === 'direct' && versions.length}
 			<p>Direct from publisher · {url}</p>
-			<label>Release <select class={field} bind:value={tag}>{#each versions as version}<option>{version}</option>{/each}</select></label>
-			<button class={button} disabled={busy} onclick={() => run(() => stage())}>Stage for review</button>
+			<label>Plugin and version <select class={field} bind:value={tag}>{#each versions as version}<option value={version.tag}>{version.tag}{version.digest ? '' : ' (unpublished)'}</option>{/each}</select></label>
+			{#if chosen?.id}<p>{chosen.id} · {chosen.summary}</p>{/if}
+			{#if chosen && !chosen.digest}<p>The publisher has not attached a verified package to an immutable release for this version.</p>{/if}
+			<button class={button} disabled={busy || !chosen?.digest} onclick={() => run(() => stage())}>Stage for review</button>
 		{/if}
 	{/if}
 	{#if busy}<p role="status">Contacting GitHub…</p>{/if}

@@ -37,6 +37,7 @@ class Releases:
         self.commit = "a" * 40
         self.corrupt = False
         self.downloads = 0
+        self.manifests = {}
 
     def publish(self, doc, *, scoped=False):
         data = json.dumps(doc).encode()
@@ -77,6 +78,12 @@ class Releases:
             "tag_name": tag,
             "assets": [asset],
         }
+        if scoped:
+            namespace, name = info.id.split("/")
+            self.manifests["extensions/" + name + "/info.yml"] = json.dumps(
+                dict(namespace=namespace, name=name, version=info.version, summary="Fixture",
+                     license="MIT", support="https://example.com", manifest={})
+            ).encode()
         self.assets[tag] = release, data
         self.index.append(listing.model_dump())
         return listing
@@ -102,13 +109,24 @@ class Releases:
             }
         elif suffix == "branches/main":
             obj = {"commit": {"sha": self.commit}}
+        elif suffix.startswith("git/trees/"):
+            obj = {"truncated": False, "tree": [
+                {"path": p, "mode": "100644", "type": "blob", "size": len(d),
+                 "sha": hashlib.sha1(d).hexdigest()} for p, d in self.manifests.items()
+            ]}
+        elif suffix.startswith("git/blobs/"):
+            return httpx.Response(200, content=next(d for d in self.manifests.values()
+                                                    if suffix.endswith(hashlib.sha1(d).hexdigest())))
         elif suffix == "contents/v1/index.json":
             assert request.url.params["ref"] == self.commit
             obj = {"schema_version": 1, "entries": self.index}
         elif suffix.startswith("git/ref/tags/"):
             obj = {"object": {"type": "commit", "sha": "b" * 40}}
         elif suffix.startswith("releases/tags/"):
-            obj = self.assets[suffix.split("/")[-1]][0]
+            tag = suffix.split("/")[-1]
+            if tag not in self.assets:
+                return httpx.Response(404)
+            obj = self.assets[tag][0]
         elif suffix.startswith("releases/assets/"):
             self.downloads += 1
             assert request.headers["accept"] == "application/octet-stream"
@@ -526,6 +544,20 @@ def test_shared_repository_scopes_versions_and_updates_by_plugin(isolated, githu
     studio = recipe("studio", "1.0.0")
     console = recipe("studio-view", "1.0.0")
     with TestClient(create_app(), headers=LOOPBACK) as client:
+        github.manifests["docs/sample/options.yml"] = b"sample: true"
+        github.manifests["too/deep/example/extra.yml"] = b"manifest: {}"
+        github.manifests["root.yml"] = b"manifest: {}"
+        found = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
+        assert [(r["id"], r["digest"]) for r in found] == [
+            (studio.id, studio.digest), (console.id, console.digest)]
+        # Discover source-only plugins too, without offering to stage their bytes.
+        extra = "extensions/next/my-release.yml"
+        github.manifests[extra] = github.manifests["extensions/studio/info.yml"].replace(b'"studio"', b'"next"')
+        found = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
+        assert next(row for row in found if row["path"] == extra)["digest"] is None
+        github.manifests["extra/copy/info.yml"] = github.manifests.pop(extra).replace(b'"next"', b'"studio"')
+        assert client.post(API + "/github/discover", json={"url": PUBLISHER}).status_code == 422
+        del github.manifests["extra/copy/info.yml"]
         for row in (studio, console):
             url = f"https://github.com/{PUBLISHER}/releases/tag/{row.tag}"
             assert client.post(API + "/github/resolve", json={"url": url}).json() == [

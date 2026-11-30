@@ -191,6 +191,12 @@ def remove_registry(registry: str, session: Database, principal: Admin):
         save(session, principal, {SOURCES: current})
 
 
+@router.post("/github/discover")
+def discover_publisher(body: Location, principal: Admin):
+    with upstream() as github:
+        return github.discover(body.url)
+
+
 @router.post("/github/resolve")
 def versions(body: Location, principal: Admin):
     with upstream() as github:
@@ -253,7 +259,12 @@ def check_updates(session: Database, principal: Admin):
         try:
             with upstream() as github:
                 repo_info = github.repository(name)
-                candidates = github.release_options(name)
+                if any("-v" in row["tag"] for row in rows):
+                    candidates = [item for item in github.discover(name) if item["digest"]]
+                else:
+                    candidates = []
+                if any("-v" not in row["tag"] for row in rows):
+                    candidates.extend(github.release_options(name))
         except HTTPException as exc:
             errors[name] = exc.detail
             continue
@@ -267,7 +278,8 @@ def check_updates(session: Database, principal: Admin):
             results[row["id"]]["options"].extend(
                 {**candidate, "repository": name, "source": None, "reviewed_by": None}
                 for candidate in candidates
-                if (
+                if candidate.get("id", row["id"]) == row["id"]
+                and (
                     candidate["tag"].rpartition("-v")[0] == row["id"].split("/")[1]
                     or ("-v" not in row["tag"] and "-v" not in candidate["tag"])
                 )

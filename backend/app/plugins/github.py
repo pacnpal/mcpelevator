@@ -7,6 +7,8 @@ from time import monotonic
 from urllib.parse import quote
 
 import httpx
+import yaml
+from sdk.mcpe_recipe.publisher import descriptor, manifest_path
 from app.plugins.distribution import ASSET, Index, Release, inspect_package
 from app.plugins.mount import MAX_PACKAGE_BYTES
 from fastapi import HTTPException
@@ -43,6 +45,7 @@ class GitHub:
         accept="application/vnd.github+json",
         asset=False,
         etag=None,
+        missing_ok=False,
     ):
         headers = {"Accept": accept, "Accept-Encoding": "identity"}
         if etag:
@@ -53,6 +56,8 @@ class GitHub:
             with self.client.stream(
                 "GET", url, headers=headers, follow_redirects=False
             ) as res:
+                if res.status_code == 404 and missing_ok:
+                    return None, None
                 if res.status_code == 304 and etag:
                     return None, etag
                 if res.is_redirect and asset:
@@ -94,6 +99,81 @@ class GitHub:
         if repo["private"] or repo["full_name"].lower() != name:
             raise ValueError("Repository moved or is not public")
         return repo
+
+    def manifests(self, repository, ref="HEAD"):
+        """Discover metadata from one Git tree. Read blobs by SHA at that snapshot."""
+        tree = self.json(f"/repos/{repository}/git/trees/{ref}?recursive=1")
+        if tree["truncated"]:
+            raise ValueError("GitHub returned an incomplete repository tree")
+        files = [
+            item
+            for item in tree["tree"]
+            if item["type"] == "blob"
+            and item["mode"] in {"100644", "100755"}
+            and manifest_path(item["path"])
+        ]
+        if len(files) > 64 or sum(item["size"] for item in files) > INDEX_LIMIT:
+            raise ValueError("Repository exceeds the YAML discovery limit")
+        found = {}
+        for item in files:
+            sha = item["sha"]
+            if item["size"] > 131072 or not re.fullmatch(r"[0-9a-f]{40}", sha):
+                raise ValueError("Invalid or oversized YAML blob")
+            data, _ = self.read(
+                f"/repos/{repository}/git/blobs/{sha}",
+                accept="application/vnd.github.raw+json",
+                limit=131072,
+            )
+            try:
+                doc = descriptor(data)
+            except (yaml.YAMLError, RecursionError, ValueError) as exc:
+                raise ValueError(f"Invalid YAML at {item['path']}") from exc
+            if doc is None:
+                continue
+            name = doc["name"]
+            if name in found:
+                raise ValueError(f"Duplicate plugin name {name}")
+            found[name] = {
+                k: doc[k]
+                for k in (
+                    "namespace",
+                    "name",
+                    "version",
+                    "summary",
+                    "license",
+                    "support",
+                )
+            }
+            found[name]["path"] = item["path"]
+        return found
+
+    def discover(self, url):
+        name, tag = coordinates(url)
+        if tag:
+            return self.release_options(url)
+        self.repository(name)
+        result = []
+        for pkg, doc in sorted(self.manifests(name).items()):
+            tag = f"{pkg}-v{doc['version']}"
+            data, _ = self.read(f"/repos/{name}/releases/tags/{tag}", missing_ok=True)
+            release = json.loads(data) if data else None
+            asset = (
+                self.package_asset(release)
+                if release
+                and not release["draft"]
+                and release.get("immutable") is True
+                and release["tag_name"] == tag
+                else None
+            )
+            result.append(
+                {
+                    **doc,
+                    "id": f"{doc['namespace']}/{pkg}",
+                    "tag": tag,
+                    "digest": asset["digest"][7:] if asset else None,
+                }
+            )
+        return result
 
     def release_options(self, url):
         name, tag = coordinates(url)

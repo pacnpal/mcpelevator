@@ -835,13 +835,15 @@ Open **Settings → Plugins** as an administrator.
 | Entry point | How to use it |
 |---|---|
 | Browse registries | Choose the community registry, search for a package, compare its publisher and registry reviewer, and stage an exact version. |
-| Install from GitHub | Paste a public publisher repository or release URL, choose a tag and stage it. The gateway labels this acquisition **Direct from publisher**. |
+| Install from GitHub | Paste a public publisher repository, choose **Find plugins**, then select a plugin and version. An exact release URL also works. The gateway labels this acquisition **Direct from publisher**. |
 | Add registry | Enter a public GitHub repository that publishes a v1 index. The gateway verifies the repository identity on refresh. |
 | Offline mount | Place the SDK-packed file at `<data_dir>/plugins/<namespace>/<name>.json` and review it in Settings. |
 
 Staging verifies the immutable release, asset ID, SHA-256 and SDK package. Review its dependencies, grants, runtime and affected Servers before choosing **Approve and enable**. Executable workers run with the gateway OS identity. Staging an update keeps the selected revision running. Changing the selection commits its digest and grants together. Existing publications and bound tool policies retain their original pins. Use the Server upgrade preview for a publication or explicitly review a replacement tool-policy binding.
 
 Choose **Check for updates** to check selected plugins against their original registries and direct publishers. Choose a release, click **Review update**, compare the grants and affected Servers, then click **Approve update**. Direct checks read GitHub release metadata and verify the plugin ID and bytes when you stage the chosen version. Refreshing a registry also shows withdrawal advisories. A failed refresh leaves the last successful snapshot and sync time visible. To roll back, choose **Approve rollback** on a retained local release. The gateway rechecks the bytes, grants and dependencies. Disable revokes the saved approval. Removal requires resolving bound Servers and enabled dependents first. Removing a registry leaves local approvals and release provenance available.
+
+The gateway and registry discover `*.yml` and `*.yaml` in second-level directories of a public repository. For example, `plugins/studio/plugin.yml` and `clients/workbench/info.yml` can both declare version `1.0.0`. Their releases are `studio-v1.0.0` and `workbench-v1.0.0`. A manifest can appear in discovery before its immutable release is available. Authors submit the repository URL for registry review.
 
 Authors can start with the [publisher template](https://github.com/pacnpal/mcpelevator-plugin-template), keep source and issues in their own repositories, and publish the packed file as `plugin.mcpe.json` on an immutable GitHub Release. A direct install works as soon as the publisher releases it. Each community listing needs a separate review. [Community directory](https://pacnpal.github.io/mcpelevator-plugins/) · [Submission and ownership guide](https://github.com/pacnpal/mcpelevator-plugins/blob/main/CONTRIBUTING.md) · [Pilot release](https://github.com/pacnpal/mcpelevator-plugin-client-recipe/releases/tag/v0.1.0)
 
