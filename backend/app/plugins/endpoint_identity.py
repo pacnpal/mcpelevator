@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlmodel import Session
 from starlette.requests import Request
 
-HEADER = "x-mcpe-endpoint-identity"
+HEADER = "x-mcpe-endpoint-assertion"
 SCOPE = "mcpe.managed_endpoint"
 _KEY = secrets.token_bytes(32)
 

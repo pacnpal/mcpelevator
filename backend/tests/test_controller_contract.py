@@ -148,3 +148,27 @@ def test_privileged_identity_is_bound_to_route_approval_and_active_user(monkeypa
     user.control_mcp = True
     row["routes"] = {}
     assert endpoint_identity.user(req(True,proof),None) is None
+
+
+@pytest.mark.parametrize("suffix", ["", "/outputs/machine"])
+async def test_debug_never_collects_controller_secrets(suffix, caplog):
+    from app import debug
+
+    secret = b"opaque-value-without-any-recognizable-token-format"
+    async def receive():
+        return {"type":"http.request", "body":b'{"credentials":{"arbitrary":"'+secret+b'"}}'}
+    async def app(scope, receive, send):
+        assert secret in (await receive())["body"]
+        await send({"type":"http.response.start", "status":200, "headers":[]})
+        await send({"type":"http.response.body", "body":b'{"value":"'+secret+b'"}'})
+    sent = []
+    async def send(message):
+        sent.append(message)
+    scope = {"type":"http", "method":"POST", "path":"/api/settings/plugins/org.example/demo/controller"+suffix,
+             "query_string":b"", "headers":[]}
+    before = list(debug.TRACES)
+    with caplog.at_level("DEBUG", logger="app.debug"):
+        await debug.TraceMiddleware(app)(scope,receive,send)
+    assert secret in sent[-1]["body"]
+    assert list(debug.TRACES) == before
+    assert secret.decode() not in caplog.text
