@@ -27,6 +27,7 @@
 	async function browse() {
 		snapshot = await request(pluginPath + '/registry?registry=' + encodeURIComponent(source));
 		snapshot = await pluginPost('/registry/refresh', { url: source });
+		await staged();
 	}
 
 	function open(value: typeof mode) {
@@ -89,6 +90,7 @@
 			if (mode === 'add') {
 				const added = await pluginPost<{repository: string}>('/registries', {url});
 				mode = 'browse'; sources = await request(pluginPath + '/registries'); source = added.repository;
+				await staged();
 				snapshot = await request(pluginPath + '/registry?registry=' + encodeURIComponent(source));
 			} else {
 				versions = await pluginPost('/github/resolve', {url}); tag = versions[0] ?? '';

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { request } from '#lib/api.js';
-	import { disablePackage, pluginPath, type Managed, type PluginReview, type RecoveryReport } from '#lib/plugins.js';
+	import { disablePackage, pluginPath, pluginPost, type Managed, type PluginReview, type RecoveryReport } from '#lib/plugins.js';
 
 	let { item, report, rows, busy, update }: { item: Managed; report: RecoveryReport; rows: PluginReview[];
 		busy: boolean; update: (action: () => Promise<void>) => Promise<void> } = $props();
@@ -14,16 +14,27 @@
 
 <article class="space-y-2 border-t border-[var(--color-line)] pt-3 text-sm">
 	<h3 class="font-medium">{item.id}</h3>
+	{#if item.mount_conflict}<p role="alert">The operator mount also contains this ID. Resolve the conflict before approving a release.</p>{/if}
 	{#if active}
 		<p>Selected {active.version} · {current?.enabled ? 'Approved' : 'Disabled or unavailable'}</p>
 		{#if current?.enabled}<button class={button} disabled={busy} onclick={() => update(() => disablePackage(item.id))}>Disable</button>{/if}
 	{/if}
+	{#each item.updates ?? [] as notice}
+		<p>Update available · {notice.release.tag} · {notice.source}
+			<button class={button} disabled={busy || report.recovery_mode} onclick={() => update(() => pluginPost('/stage', {
+				registry: notice.source, url: notice.release.repository, id: item.id, tag: notice.release.tag, digest: notice.release.digest
+			}))}>Stage update</button>
+		</p>
+	{/each}
 	{#each approvals as release (release.digest)}
 		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
 			<strong>{release.tag} · {item.staged === release.digest ? 'Staged for review' : active?.digest === release.digest ? 'Selected release' : 'Retained for rollback'}</strong>
 			<p>Publisher <a class="underline" href={'https://github.com/' + release.repository + '/releases/tag/' + release.tag}>{release.repository}</a></p>
 			{#each Object.values(release.sources) as source}
 				<p>{source.reviewed_by ? 'Reviewed by ' + source.reviewed_by + ' · ' + source.repository : 'Direct from publisher'}</p>
+			{/each}
+			{#each Object.entries(release.also_listed ?? {}) as [registry, reviewer]}
+				<p>Also listed by {registry} · Reviewed by {reviewer}</p>
 			{/each}
 			<p class="break-all">SHA-256 <code>{release.digest}</code></p>
 			<p>{release.contributions.join(', ')} · Host API {release.host_api}</p>
@@ -42,7 +53,7 @@
 			{#if report.withdrawals?.[release.digest]}
 				<p>Withdrawn · {report.withdrawals[release.digest].reason} <a class="underline" href={report.withdrawals[release.digest].advisory}>Advisory</a></p>
 			{:else if active?.digest !== release.digest || !current?.enabled}
-				<button class={button} disabled={busy} onclick={() => update(() => request(pluginPath + '/' + item.id + '/approval', {
+				<button class={button} disabled={busy || item.mount_conflict} onclick={() => update(() => request(pluginPath + '/' + item.id + '/approval', {
 					method: 'PUT', headers: {'content-type':'application/json'},
 					body: JSON.stringify({ digest: release.digest, grants: release.grants, revision: item.revision })
 				}))}>{release.approved_before && active?.digest !== release.digest ? 'Approve rollback' : report.recovery_mode ? 'Approve for next normal boot' : 'Approve and enable'}</button>

@@ -17,11 +17,9 @@ def blob_path(root, identity, digest):
 
 
 def selected_path(root, identity, digest):
-    mounted = root / (identity + ".json")
     if digest is None:
-        return mounted
-    if mounted.exists() or mounted.is_symlink():
-        return None  # A new mount must never inherit the managed package's approval.
+        return root / (identity + ".json")
+    # A mount added later cannot replace the selected, digest-verified release.
     return blob_path(root, identity, digest)
 
 

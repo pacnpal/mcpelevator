@@ -40,6 +40,33 @@ def sources(session):
     return repo.setting_get(session, SOURCES, {COMMUNITY: None})
 
 
+def release_notices(session, items):
+    """Join cached listings to installed provenance. A notice never changes a selection."""
+    by_id = {item["id"]: item for item in items}
+    for source, snapshot in sources(session).items():
+        for entry in (snapshot or {}).get("entries", []):
+            item = by_id.get(entry["id"])
+            if not item or entry["status"] != "listed":
+                continue
+            release = item["releases"].get(entry["digest"])
+            if release and all(release[k] == entry[k] for k in Release.model_fields):
+                if source not in release["sources"]:
+                    release.setdefault("also_listed", {})[source] = entry["reviewed_by"]
+                continue
+            active = item["releases"].get(item["selected"])
+            if not active or (active["owner_id"], active["repository_id"]) != (
+                entry["owner_id"],
+                entry["repository_id"],
+            ):
+                continue
+            if tuple(map(int, entry["version"].split("."))) > tuple(
+                map(int, active["version"].split("."))
+            ):
+                item.setdefault("updates", []).append(
+                    {"source": source, "release": entry}
+                )
+
+
 @contextmanager
 def upstream():
     if get_settings().plugin_recovery or not get_settings().plugin_discovery:

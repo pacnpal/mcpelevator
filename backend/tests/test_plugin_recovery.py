@@ -42,6 +42,8 @@ def test_recovery_boot_reports_mode_and_keeps_existing_definition_editable(
             assert report.status_code == 200, report.text
             assert report.json() == {
                 "recovery_mode": True,
+                "managed": [],
+                "withdrawals": {},
                 "packages": [],
                 "staged_upgrades": [],
             }

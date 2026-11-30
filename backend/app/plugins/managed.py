@@ -3,6 +3,7 @@
 import os
 import tempfile
 
+from app.auth.principal import admin_now
 from app.config import get_settings
 from app.db import repo
 from app.plugins.distribution import inspect_package
@@ -28,9 +29,13 @@ def mount():
     return get_settings().data_dir / "plugins"
 
 
-def collision(identity):
+def mount_conflict(identity):
     path = mount() / (identity + ".json")
-    if path.exists() or path.is_symlink():
+    return path.exists() or path.is_symlink()
+
+
+def collision(identity):
+    if mount_conflict(identity):
         raise HTTPException(409, f"Operator mount already supplies {identity}")
 
 
@@ -96,6 +101,8 @@ def stage(session, principal, release, data, source):
             raise HTTPException(
                 409, "Different release already recorded for this version"
             )
+    if not admin_now(session, principal):
+        raise HTTPException(403, "Admin role required")
     store_blob(release, data)
     row = item["releases"].setdefault(
         release.digest,
@@ -123,7 +130,7 @@ def approve(session, principal, identity, pin, item, peers):
     check_withdrawal(session, pin.digest)
     try:
         bundle = verify_local(row)
-    except (OSError, ValueError, RecursionError):
+    except (OSError, TypeError, ValueError, RecursionError):
         raise HTTPException(
             409, "Verified local bytes are missing or changed. Stage the release again."
         ) from None

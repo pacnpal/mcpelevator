@@ -1,0 +1,372 @@
+"""Exercise release acquisition at the HTTP boundary using immutable GitHub fixtures."""
+
+import hashlib
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
+
+from app.config import get_settings
+from app.main import create_app
+from app.plugins import registry_routes
+from app.plugins.distribution import Index, Listing, PublisherClaim, inspect_package
+from app.plugins.github import COMMUNITY, COMMUNITY_IDS, coordinates
+from conftest import LOOPBACK, create_server
+from test_blueprints import PREVIEW, author
+from test_contributed_tool_policy import bridge_for
+from test_plugin_recovery import isolated
+from test_static_recipes import MANIFEST
+
+__all__ = ["isolated"]
+
+API = "/api/settings/plugins"
+PUBLISHER = "sample/packages"
+SECOND = "example/directory"
+
+
+class Releases:
+    def __init__(self):
+        self.assets = {}
+        self.index = []
+        self.owner_id = 12
+        self.registry_id = 43
+        self.online = True
+        self.commit = "a" * 40
+        self.corrupt = False
+
+    def publish(self, doc):
+        data = json.dumps(doc).encode()
+        tag = "v" + doc["version"]
+        _, info = inspect_package(data)
+        asset_id = 100 + len(self.assets)
+        listing = Listing(
+            **info.model_dump(),
+            repository=PUBLISHER,
+            owner_id=self.owner_id,
+            repository_id=22,
+            commit="b" * 40,
+            tag=tag,
+            release_id=asset_id + 100,
+            asset_name="plugin.mcpe.json",
+            asset_id=asset_id,
+            size=len(data),
+            digest=hashlib.sha256(data).hexdigest(),
+            summary="Publisher fixture",
+            license="MIT",
+            support="https://github.com/sample/packages/issues",
+            reviewed_by="registry maintainers",
+            status="listed",
+        )
+        asset = {
+            "id": asset_id,
+            "size": len(data),
+            "name": "plugin.mcpe.json",
+            "state": "uploaded",
+            "digest": "sha256:" + listing.digest,
+        }
+        release = {
+            "id": listing.release_id,
+            "immutable": True,
+            "draft": False,
+            "tag_name": tag,
+            "assets": [asset],
+        }
+        self.assets[tag] = release, data
+        self.index.append(listing.model_dump())
+        return listing
+
+    def respond(self, request):
+        assert request.url.host == "api.github.com"
+        if not self.online:
+            raise httpx.ConnectError("offline")
+        _, _, owner, repo, *rest = request.url.path.split("/")
+        name, suffix = owner + "/" + repo, "/".join(rest)
+        if not suffix:
+            owner_id, repo_id = (
+                (self.owner_id, 22) if name == PUBLISHER else (30, self.registry_id)
+            )
+            if name == COMMUNITY:
+                owner_id, repo_id = COMMUNITY_IDS
+            obj = {
+                "owner": {"id": owner_id},
+                "id": repo_id,
+                "private": False,
+                "full_name": name,
+                "default_branch": "main",
+            }
+        elif suffix == "branches/main":
+            obj = {"commit": {"sha": self.commit}}
+        elif suffix == "contents/v1/index.json":
+            assert request.url.params["ref"] == self.commit
+            obj = {"schema_version": 1, "entries": self.index}
+        elif suffix.startswith("git/ref/tags/"):
+            obj = {"object": {"type": "commit", "sha": "b" * 40}}
+        elif suffix.startswith("releases/tags/"):
+            obj = self.assets[suffix.split("/")[-1]][0]
+        elif suffix.startswith("releases/assets/"):
+            assert request.headers["accept"] == "application/octet-stream"
+            data = next(
+                data
+                for release, data in self.assets.values()
+                if release["assets"][0]["id"] == int(rest[-1])
+            )
+            return httpx.Response(
+                200, content=b"x" + data[1:] if self.corrupt else data
+            )
+        else:
+            assert suffix == "releases"
+            obj = [release for release, _ in self.assets.values()]
+        return httpx.Response(200, json=obj)
+
+
+@pytest.fixture
+def github(monkeypatch):
+    upstream = Releases()
+    transport = httpx.MockTransport(upstream.respond)
+    monkeypatch.setattr(
+        registry_routes,
+        "httpx",
+        SimpleNamespace(
+            Client=lambda **_: httpx.Client(transport=transport),
+            HTTPError=httpx.HTTPError,
+        ),
+    )
+    return upstream
+
+
+def stage(client, release, source=None):
+    body = {"url": PUBLISHER, "tag": release.tag}
+    if source:
+        body.update(registry=source, id=release.id, digest=release.digest)
+    return client.post(API + "/stage", json=body)
+
+
+def state(client):
+    return client.get(API + "/recovery").raise_for_status().json()["managed"][0]
+
+
+def approve(client, release, **overrides):
+    pin = dict(
+        digest=release.digest, grants=release.grants, revision=state(client)["revision"]
+    )
+    return client.put(f"{API}/{release.id}/approval", json={**pin, **overrides})
+
+
+@pytest.mark.parametrize("source", [COMMUNITY, SECOND, None])
+def test_same_exact_bytes_require_local_approval_from_any_source(
+    isolated, github, source
+):
+    release = github.publish(MANIFEST)
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        if source == SECOND:
+            client.post(API + "/registries", json={"url": SECOND}).raise_for_status()
+        stage(client, release, source).raise_for_status()
+        item = state(client)
+        assert item["selected"] is None and item["staged"] == release.digest
+        origin = item["releases"][release.digest]["sources"][source or "direct"]
+        assert origin["reviewed_by"] == ("registry maintainers" if source else None)
+        sid = create_server(client, name="Client target")["id"]
+        path = f"{API}/recipes?target={sid}"
+        assert client.get(path).json() == []
+        assert approve(client, release, grants=[]).status_code == 409
+        approve(client, release).raise_for_status()
+        assert client.get(path).json()[0]["id"] == release.id
+        if source:
+            stage(client, release).raise_for_status()
+            assert set(state(client)["releases"][release.digest]["sources"]) == {
+                source,
+                "direct",
+            }
+        client.delete(f"{API}/{release.id}/approval").raise_for_status()
+        assert client.get(path).json() == []
+        client.delete(
+            f"{API}/{release.id}/managed",
+            params={"revision": state(client)["revision"]},
+        ).raise_for_status()
+        assert not client.get(API + "/recovery").json()["managed"]
+
+
+def test_upgrade_stays_staged_and_rollback_rechecks_local_bytes(isolated, github):
+    doc = {
+        "id": "org.example",
+        "name": "handbook",
+        "manifestVersion": 1,
+        "hostApi": "^1.0.0",
+        "version": "1.0.0",
+        "requests": ["server.name"],
+        "requires": {},
+        "worker": {"runtime": "python", "source": author()},
+        "contributes": [
+            {
+                "point": "server.blueprint@1",
+                "id": "studio",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"title": {"type": "string"}},
+                    "required": ["title"],
+                },
+            }
+        ],
+    }
+    v1 = github.publish(doc)
+    v2 = github.publish(
+        {**doc, "version": "2.0.0", "requests": ["server.name", "server.publish"]}
+    )
+    v3 = github.publish(
+        {**doc, "version": "3.0.0", "requires": {"lab/missing": "1.0.0"}}
+    )
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        stage(client, v1).raise_for_status()
+        approve(client, v1).raise_for_status()
+        client.post(PREVIEW, json={"input": {"title": "Sandbox"}}).raise_for_status()
+        old_revision = state(client)["revision"]
+        stage(client, v2).raise_for_status()
+        assert client.get(API).json()[0]["digest"] == v1.digest
+        assert approve(client, v2, revision=old_revision).status_code == 409
+        assert approve(client, v2, grants=v1.grants).status_code == 409
+        github.corrupt = True
+        assert stage(client, v2).status_code == 422
+        github.corrupt = False
+        github.owner_id += 1
+        assert stage(client, v2).status_code == 409
+        github.owner_id -= 1
+        assert state(client)["selected"] == v1.digest
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        assert state(client)["selected"] == v1.digest
+        assert state(client)["releases"][v2.digest]["runtime"] == "python"
+        approve(client, v2).raise_for_status()
+        stage(client, v3).raise_for_status()
+        assert approve(client, v3).status_code == 409
+        github.online = False
+        approve(client, v1).raise_for_status()
+        assert client.get(API).json()[0]["digest"] == v1.digest
+        path = isolated / "plugin-revisions" / v2.digest / (v2.id + ".json")
+        path.write_bytes(b"{}")
+        assert approve(client, v2).status_code == 409
+        assert state(client)["selected"] == v1.digest
+        mounted = isolated / "plugins" / (v1.id + ".json")
+        mounted.parent.mkdir(parents=True)
+        mounted.write_bytes(github.assets[v1.tag][1])
+        assert approve(client, v1).status_code == 409
+        assert state(client)["mount_conflict"]
+        assert client.get(API).json()[0]["digest"] == v1.digest
+
+
+def test_withdrawal_and_offline_boot_preserve_required_policy(
+    isolated, github, monkeypatch
+):
+    row = github.publish(
+        {
+            "id": "org.example",
+            "name": "workspace",
+            "manifestVersion": 1,
+            "hostApi": "^1.0.0",
+            "version": "1.0.0",
+            "requests": [],
+            "requires": {},
+            "contributes": [
+                {"id": "review", "point": "tool.policy@1", "deny": ["write"]}
+            ],
+        }
+    )
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        client.post(API + "/registries", json={"url": SECOND}).raise_for_status()
+        stage(client, row, SECOND).raise_for_status()
+        approve(client, row).raise_for_status()
+        server = create_server(client, name="Policy-bound")
+        target = "/api/servers/" + server["id"]
+        client.put(
+            target + "/tool-policies", json={"policies": ["org.example/review"]}
+        ).raise_for_status()
+        with bridge_for(target, []) as bridge:
+            assert set(
+                bridge.get("/rest/openapi.json").raise_for_status().json()["paths"]
+            ) == {"/rest/ping"}
+        github.registry_id += 1
+        assert (
+            client.post(API + "/registry/refresh", json={"url": SECOND}).status_code
+            == 422
+        )
+        github.registry_id -= 1
+        github.index[0].update(
+            status="withdrawn",
+            reason="Advisory",
+            advisory="https://example.org/advisory",
+        )
+        github.commit = "c" * 40
+        client.post(API + "/registry/refresh", json={"url": SECOND}).raise_for_status()
+        github.online = False
+        assert stage(client, row, SECOND).status_code == 502
+        assert (
+            client.get(API + "/registry", params={"registry": SECOND}).json()[
+                "entries"
+            ][0]["status"]
+            == "withdrawn"
+        )
+        client.delete(API + "/registry", params={"registry": SECOND}).raise_for_status()
+        assert approve(client, row).status_code == 409
+    monkeypatch.setattr(get_settings(), "plugin_recovery", True)
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        report = client.get(API + "/recovery").json()
+        assert report["managed"][0]["selected"] == row.digest
+        assert report["withdrawals"][row.digest]["reason"] == "Advisory"
+        assert report["packages"][0]["servers"][0]["id"] == server["id"]
+        assert (
+            client.delete(
+                f"{API}/{row.id}/managed",
+                params={"revision": state(client)["revision"]},
+            ).status_code
+            == 409
+        )
+        with bridge_for(target, []) as bridge:
+            assert bridge.get("/rest/openapi.json").status_code == 503
+        assert stage(client, row).status_code == 409
+
+
+def test_stage_rejects_incompatible_contract_and_unlisted_bytes(isolated, github):
+    row = github.publish(MANIFEST)
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        github.index[0]["grants"] = []
+        assert stage(client, row, COMMUNITY).status_code == 409
+        release, _ = github.assets[row.tag]
+        incompatible = json.dumps({**MANIFEST, "hostApi": "^99.0.0"}).encode()
+        release["assets"][0].update(
+            size=len(incompatible),
+            digest="sha256:" + hashlib.sha256(incompatible).hexdigest(),
+        )
+        github.assets[row.tag] = release, incompatible
+        assert stage(client, row).status_code == 422
+        assert not client.get(API + "/recovery").json()["managed"]
+
+
+def test_public_schemas_reject_unknown_mapping_keys():
+    publisher = Draft202012Validator(PublisherClaim.model_json_schema())
+    assert not publisher.is_valid(
+        {
+            "namespace": "io.github.example",
+            "owner_id": 100,
+            "packages": {"../escape": "wrong"},
+        }
+    )
+    row = Releases().publish(MANIFEST).model_dump()
+    row["dependencies"] = {"unqualified": "1.0.0"}
+    assert not Draft202012Validator(Listing.model_json_schema()).is_valid(row)
+    assert not Draft202012Validator(Index.model_json_schema()).is_valid(
+        {"schema_version": 1, "entries": [row]}
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://example.org/a/b",
+        "https://github.com/org/..",
+        "https://github.com/org/repo/releases/latest",
+    ],
+)
+def test_public_coordinates_only(value):
+    with pytest.raises(ValueError):
+        coordinates(value)

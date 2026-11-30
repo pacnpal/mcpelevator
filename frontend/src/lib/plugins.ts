@@ -31,9 +31,9 @@ export interface Release {
 }
 
 export interface Managed {
-	id: string; selected: string | null; staged: string | null; revision: number; dependents: string[];
+	id: string; mount_conflict: boolean; updates?: { source: string; release: Release }[]; selected: string | null; staged: string | null; revision: number; dependents: string[];
 	releases: Record<string, Omit<Release, 'summary' | 'reviewed_by' | 'status'> & {
-		approved_before: boolean; sources: Record<string, { repository: string; reviewed_by: string | null }>;
+		also_listed?: Record<string, string>; approved_before: boolean; sources: Record<string, { repository: string; reviewed_by: string | null }>;
 	}>;
 }
 

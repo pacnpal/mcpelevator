@@ -41,10 +41,13 @@ def recovery(
             **item,
             "id": identity,
             "selected": selected.get(identity),
+            "mount_conflict": managed.mount_conflict(identity),
             "dependents": managed.dependents(session, identity, peers),
         }
         for identity, item in managed.state(session).items()
     ]
+    if report["managed"]:
+        registry_routes.release_notices(session, report["managed"])
     report["withdrawals"] = repo.setting_get(session, managed.WITHDRAWN, {})
     return report
 
