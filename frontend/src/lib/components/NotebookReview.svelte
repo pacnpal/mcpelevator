@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { errorMessage, request } from '#lib/api.js';
+	import NativeHandoff from './NativeHandoff.svelte';
 
 	type Review = {
 		status: string;
@@ -9,6 +10,7 @@
 		before: string;
 		replacement: string;
 		expected_revision: string;
+		native_locator?: string;
 		expires_at: number;
 	};
 
@@ -53,6 +55,9 @@
 				<div><dt>Expected revision</dt><dd>{review.expected_revision}</dd></div>
 				<div><dt>Review expires</dt><dd>{new Date(review.expires_at * 1000).toLocaleString()}</dd></div>
 			</dl>
+			{#key path}
+				<NativeHandoff path={`${path}/diagnostics`} initial={{ native_locator: review.native_locator }} />
+			{/key}
 			<div class="grid min-w-0 gap-3 sm:grid-cols-2">
 				<div><h3>Before</h3><pre>{review.before}</pre></div>
 				<div><h3>Proposed replacement</h3><pre>{review.replacement}</pre></div>

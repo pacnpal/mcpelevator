@@ -79,9 +79,19 @@ export interface InspectCell {
   target: { document: string; execution_target: string; cell: string };
 }
 
-export type CellInspection =
+export interface NativeTargetStatus {
+  application?: 'connected' | 'disconnected' | 'unknown';
+  document?: 'open' | 'closed' | 'unknown';
+  execution_target?: 'available' | 'unavailable' | 'unknown';
+}
+
+export type CellInspection = {
+  native_locator?: string | null;
+  native_target?: NativeTargetStatus | null;
+} & (
   | { status: 'unavailable' }
-  | { before: string; precondition: 'atomic' | 'unsupported'; expected_revision?: string | null };
+  | { before: string; precondition: 'atomic' | 'unsupported'; expected_revision?: string | null }
+);
 
 export interface LookupCellChange {
   workspace: string;

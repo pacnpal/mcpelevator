@@ -8,7 +8,7 @@ from app.plugins import changes, publication, workflow
 from app.plugins.blueprints import WireModel, approved_packages, catalog
 from app.plugins.notebook_comparison import Comparison
 from app.plugins.worker import dispatch
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field, field_validator
 
 router = APIRouter()
@@ -126,16 +126,7 @@ def review_tool(run, server_id, revision, input_name):
     return prepare
 
 
-@router.post("/procedures/{server_id}/{revision_id}/review")
-async def request_review(
-    server_id: str,
-    revision_id: str,
-    body: changes.Edit,
-    session: changes.Database,
-    principal: changes.Caller,
-    response: Response,
-):
-    response.headers["Cache-Control"] = "no-store"
+def review_binding(server_id, revision_id, session, principal):
     server = policy.require_visible_server(
         principal, repo.get_server(session, server_id)
     )
@@ -154,6 +145,31 @@ async def request_review(
     if source.owner_generation != target["generation"]:
         raise HTTPException(409, "Notebook workspace ownership changed")
     provider = revision.plan["procedure"]["workspace"]["provider"]
-    return await changes.preview(
-        *provider.split("/"), source.id, body, session, principal
-    )
+    return provider, source.id
+
+
+@router.post("/procedures/{server_id}/{revision_id}/review")
+async def request_review(
+    server_id: str,
+    revision_id: str,
+    body: changes.Edit,
+    session: changes.Database,
+    principal: changes.Caller,
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    provider, source_id = review_binding(server_id, revision_id, session, principal)
+    return await changes.preview(*provider.split("/"), source_id, body, session, principal)
+
+
+@router.post("/procedures/{server_id}/{revision_id}/inspect")
+async def inspect_procedure_target(
+    server_id: str, revision_id: str, body: changes.Target,
+    session: changes.Database, principal: changes.Caller, request: Request, response: Response,
+):
+    provider, source_id = review_binding(server_id, revision_id, session, principal)
+    report = await changes.inspect(*provider.split("/"), source_id, body, session, principal, request, response)
+    caller = changes.inspection_caller(session, principal)
+    if review_binding(server_id, revision_id, session, caller) != (provider, source_id):
+        raise HTTPException(409, "Notebook workspace binding changed")
+    return report

@@ -32,6 +32,33 @@ A provider that can inspect a cell but lacks an atomic revision guard should ret
 
 A retry of an acknowledged operation returns the saved result. After `reconciliation_required`, retry the same operation ID to request its recorded native outcome. Notebook Studio journals the outcome in the cell edit transaction, so a later human edit cannot change the recovered revision. If the adapter lacks a recorded outcome, inspect the bound cell in the native workspace. A fresh preview allows the owner to review any further edit. The example returns its native revision. Providers with native undo support may include a change-specific `undo_receipt` in their applied result.
 
+## Native handoff
+
+Choose **Check native handoff** for a selected cell in Notebook Playground, on a
+published procedure result, or on a saved edit review. The read-only check reuses
+direct connection diagnostics and calls the approved provider's preview for the exact
+target. To call it before a review exists, POST the three target IDs to `/inspect`
+under the workspace changes prefix above. A published procedure exposes the same
+check at `/api/blueprints/procedures/{server_id}/{revision_id}/inspect`, scoped to its
+current revision and bound workspace. Inspection returns observations and leaves the
+edit untouched.
+
+Return a stable `native_locator` in the successful preview to enable later inspection
+from the saved review. Preview and inspection can include the same locator and
+`native_target` when the cell is unavailable. Report each field independently:
+
+- `application`: `connected`, `disconnected`, or `unknown`.
+- `document`: `open`, `closed`, or `unknown`.
+- `execution_target`: `available`, `unavailable`, or `unknown`.
+
+Omitted fields are unknown, as are observations when inspection fails or returns a
+different locator. Use a durable, non-secret locator for the exact object. The review
+offers a selectable and copyable locator, and an open link for HTTPS locators. The
+sample's `notebook-studio:` locator is a synthetic copy fallback. The fixture uses the
+editor's `desktop.connected` state. Older sample databases without that field report
+application status as unknown. The application observation is independent of the
+document and kernel observations.
+
 ## Worker methods
 
 A packed Python author exports `preview_change(workspace, target)` and `apply_change(workspace, operation_id, target, before, replacement, expected_revision, precondition)`. TypeScript exports the equivalent top-level functions `previewChange(params)` and `applyChange(params)` with the SDK's `InspectCell`, `CellInspection`, `ApplyCell` and `CellEditResult` types. An optional Python `lookup_change(workspace, operation_id)` or TypeScript `lookupChange(params: LookupCellChange)` returns the recorded `CellEditResult` or null when unknown. Lookup is read-only. The worker receives host-selected workspace scope and explicit instance IDs. The provider must check the cell, revision, document availability, execution target and atomic capability together at the native write.

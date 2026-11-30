@@ -8,6 +8,7 @@
 		blueprint: Blueprint; workspace: string; steps: Row[]; change: (next: Row[]) => void;
 	} = $props();
 
+	const changesPath = $derived(`/blueprints/${blueprint.notebookProvider}/servers/${encodeURIComponent(workspace)}/changes`);
 	const choices = $derived(blueprint.workflowSteps ?? []);
 	let chosen = $state('');
 	let text = $state('');
@@ -57,20 +58,21 @@
 	{#if error}<p role="alert">{error}</p>{/if}
 	{#if result !== null}
 		<output class="whitespace-pre-wrap break-words">{result}</output>
-		{#if typeof result === 'string'}
+	{/if}
+	{#if blueprint.notebookProvider && workspace}
 		<details>
-			<summary>Rehearse notebook edit</summary>
+			<summary>Inspect or rehearse a notebook edit</summary>
 			<div class="my-2 grid gap-2 sm:grid-cols-3">
 				<label>Document<input class="w-full rounded border p-2" name="document" bind:value={binding.document}/></label>
 				<label>Execution target<input class="w-full rounded border p-2" name="execution_target" bind:value={binding.execution_target}/></label>
 				<label>Cell<input class="w-full rounded border p-2" name="cell" bind:value={binding.cell}/></label>
 			</div>
-			{#key JSON.stringify(binding)}
-				<CellReviewRequest label="Preview trial edit" edit={{...binding, replacement: result}}
-					path={`/blueprints/${blueprint.notebookProvider}/servers/${encodeURIComponent(workspace)}/changes/preview`}/>
+			{#key JSON.stringify([changesPath, binding, result])}
+				<CellReviewRequest label="Preview trial edit"
+					edit={{...binding, replacement: typeof result === 'string' ? result : undefined}}
+					path={`${changesPath}/preview`} inspectPath={`${changesPath}/inspect`}/>
 			{/key}
 		</details>
-		{/if}
 	{/if}
 	{#each trials as trial, i}
 		<label>

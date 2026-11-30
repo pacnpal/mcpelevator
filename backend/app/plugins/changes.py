@@ -4,14 +4,16 @@ import secrets
 import time
 from typing import Annotated, Literal
 
+from app.api.servers import _live_state
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.config import get_settings
 from app.db import get_session, repo
+from app.diagnostics import diagnose
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.publication import caller_key
 from app.plugins.worker import capacity, invoke
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field, RootModel
 from sqlalchemy import JSON, Column, text
 from sqlmodel import Field as DBField
@@ -35,13 +37,24 @@ class Edit(Target):
     replacement: Source
 
 
-class Inspection(WireModel):
+class NativeTargetStatus(WireModel):
+    application: Literal["connected", "disconnected", "unknown"] = "unknown"
+    document: Literal["open", "closed", "unknown"] = "unknown"
+    execution_target: Literal["available", "unavailable", "unknown"] = "unknown"
+
+
+class NativeInspection(WireModel):
+    native_locator: Annotated[str, Field(min_length=1, max_length=2048)] | None = None
+    native_target: NativeTargetStatus | None = None
+
+
+class Inspection(NativeInspection):
     before: Source
     expected_revision: Identifier | None = None
     precondition: Literal["atomic", "unsupported"]
 
 
-class Unavailable(WireModel):
+class Unavailable(NativeInspection):
     status: Literal["unavailable"]
 
 
@@ -112,6 +125,62 @@ async def call(installed, method, params, model, *, before_write=None):
         raise HTTPException(502, "Workspace provider unavailable") from None
 
 
+async def inspect_target(installed, directory, target):
+    with capacity(installed.id):
+        inspection = await call(
+            installed,
+            "previewChange",
+            {"workspace": str(directory), "target": target},
+            RootModel[Inspection | Unavailable],
+        )
+    return inspection.root
+
+
+async def target_diagnostics(request, session, principal, server_id, installed, directory, target):
+    server = policy.require_visible_server(principal, repo.get_server(session, server_id))
+    state, *_ = _live_state(server, request.app.state.supervisor, session)
+    session.close()
+    report = await diagnose(request, server, principal, state)
+    observation = NativeInspection()
+    if target is not None:
+        try:
+            observation = await inspect_target(installed, directory, target)
+        except HTTPException:
+            pass
+    return report, observation
+
+
+def inspection_caller(session, principal):
+    caller = refresh(session, principal)
+    if caller is None:
+        raise HTTPException(401, "Credential expired")
+    return caller
+
+
+def native_fields(observation):
+    return {
+        "native_locator": observation.native_locator,
+        "native_target": (observation.native_target or NativeTargetStatus()).model_dump(),
+    }
+
+
+@router.post("/inspect")
+async def inspect(
+    namespace: str, name: str, server_id: str, body: Target,
+    session: Database, principal: Caller, request: Request, response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    installed, directory, stamp = binding(session, principal, namespace, name, server_id)
+    report, observation = await target_diagnostics(
+        request, session, principal, server_id, installed, directory, body.model_dump()
+    )
+    caller = inspection_caller(session, principal)
+    _, _, current_stamp = binding(session, caller, namespace, name, server_id)
+    if current_stamp != stamp:
+        raise HTTPException(409, "Workspace binding changed")
+    return {**report, **native_fields(observation)}
+
+
 @router.post("/preview")
 async def preview(
     namespace: str,
@@ -125,30 +194,23 @@ async def preview(
         session, principal, namespace, name, server_id
     )
     target = body.model_dump(exclude={"replacement"})
-    with capacity(installed.id):
-        snapshot = await call(
-            installed,
-            "previewChange",
-            {
-                "workspace": str(directory),
-                "target": target,
-            },
-            RootModel[Inspection | Unavailable],
-        )
+    inspection = await inspect_target(installed, directory, target)
     principal = authorize_write(session, principal)
     _, _, current_stamp = binding(session, principal, namespace, name, server_id)
     if current_stamp != stamp:
         raise HTTPException(409, "Workspace binding changed")
-    inspection = snapshot.root
+    native = inspection.model_dump(include={"native_locator", "native_target"}, exclude_none=True)
     if isinstance(inspection, Unavailable):
-        return {"status": "unavailable", "target": target}
+        return {"status": "unavailable", "target": target, **native}
     plan = {
         "target": target,
-        **inspection.model_dump(),
+        **inspection.model_dump(exclude={"native_locator", "native_target"}),
         "replacement": body.replacement,
     }
+    if inspection.native_locator is not None:
+        plan["native_locator"] = inspection.native_locator
     if inspection.precondition != "atomic" or inspection.expected_revision is None:
-        return {"status": "draft", **plan}
+        return {"status": "draft", **plan, **native}
     operation = WorkspaceChange(
         id=secrets.token_urlsafe(24),
         caller=caller_key(principal),
@@ -166,6 +228,7 @@ async def preview(
         "review_url": f"/?review={operation.id}",
         "expires_at": operation.expires_at,
         **plan,
+        **native,
     }
 
 
@@ -202,6 +265,28 @@ def review(operation_id: str, session: Database, principal: Caller, response: Re
         **operation.plan,
         **(operation.receipt or {"status": "pending"}),
     }
+
+
+@reviews.post("/{operation_id}/diagnostics")
+async def review_diagnostics(
+    operation_id: str, session: Database, principal: Caller, request: Request, response: Response
+):
+    response.headers["Cache-Control"] = "no-store"
+    operation, installed, directory = owned_review(session, principal, operation_id)
+    if expired(operation):
+        raise HTTPException(410, "Review expired")
+    locator = operation.plan.get("native_locator")
+    report, observation = await target_diagnostics(
+        request, session, principal, operation.server_id, installed, directory,
+        operation.plan["target"] if locator else None,
+    )
+    caller = inspection_caller(session, principal)
+    reviewed, _, _ = owned_review(session, caller, operation_id)
+    if expired(reviewed):
+        raise HTTPException(410, "Review expired")
+    if observation.native_locator != locator:
+        observation = NativeInspection()
+    return {**report, **native_fields(observation)}
 
 
 @reviews.post("/{operation_id}/decline")
@@ -267,7 +352,7 @@ async def apply(
         params = {
             "workspace": str(directory),
             "operation_id": operation_id,
-            **operation.plan,
+            **{key: value for key, value in operation.plan.items() if key != "native_locator"},
         }
         with capacity(installed.id):
             # Another gateway can decide or revoke access during the worker handshake.
