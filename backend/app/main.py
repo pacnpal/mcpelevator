@@ -365,6 +365,8 @@ def create_app() -> FastAPI:
     # with the caller's credentials, so it gates and authorizes exactly like /api.
     app.state.control_mcp = control_mcp.build(app)
     app.add_route(control_mcp.PATH, app.state.control_mcp, methods=["GET", "POST", "DELETE"])
+    if workbook := app.state.control_mcp.workbook:
+        app.add_route(workbook.upload_path, app.state.control_mcp, methods=["PUT"])
     # Group endpoints (/g/<name>/mcp) BEFORE the proxy catch-all and the SPA mount:
     # registration order wins. The hub is constructed here (state for the dispatcher)
     # but only starts serving groups once the lifespan wires it to the supervisor.
