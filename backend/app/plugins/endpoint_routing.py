@@ -58,8 +58,10 @@ def verify_assertion(headers, profile):
         for key, permitted in profile["identities"].items():
             value = claims.get(key)
             if isinstance(value, str) and value in permitted:
+                subject = claims.get(profile.get("userClaim"))
                 return claims, controllers.signature(
-                    [profile["issuer"], profile["audience"], key, value]
+                    [profile["issuer"], profile["audience"], key, value,
+                     subject if isinstance(subject, str) else None]
                 )
         raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError, OverflowError):
@@ -206,7 +208,9 @@ class EndpointRouting:
                 "path": canonical,
                 "raw_path": canonical.encode(),
                 "headers": [
-                    (k, v) for k, v in scope["headers"] if k.lower() in allowed
+                    (k, v) for k, v in scope["headers"]
+                    if k.lower() in allowed or (k.lower().startswith(b"mcp-param-") and
+                        k.lower() != (route.get("assertion") or {}).get("header", "").encode())
                 ],
             }
             if proof:
