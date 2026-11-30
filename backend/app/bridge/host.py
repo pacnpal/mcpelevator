@@ -2340,6 +2340,12 @@ def build_proxy(spec: dict) -> FastMCP:
     )
     if isinstance(transport, StreamableHttpTransport) and not spec.get("forward_authorization"):
         proxy.add_extension(TaskRelay(_CURRENT_TURN.get))
+    if revision := spec.get("publication_revision"):
+        from app.bridge.published_jobs import ComparisonScope, PublicationReviews, PublishedTasks
+
+        proxy.add_middleware(ComparisonScope(proxy, revision))
+        proxy.add_extension(PublishedTasks(_CURRENT_TURN.get))
+        proxy.add_middleware(PublicationReviews(proxy, "compare_runs" in (spec.get("disabled_tools") or ())))
     # Skills and ordinary requests must attach to the kept-alive stdio child with
     # the same connection options, including those applied by the proxy factory.
     proxy.add_extension(DirectSkills(proxy.client_factory))

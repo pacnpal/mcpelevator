@@ -60,6 +60,8 @@ def bridge_payload(spec, name: str, *, mcp_http: bool, rest_openapi: bool) -> di
             payload["secret_env_keys"] = secret_keys
     if spec.forward_authorization:
         payload["forward_authorization"] = True
+    if spec.publication_revision:
+        payload["publication_revision"] = spec.publication_revision
     if spec.instructions:
         payload["instructions"] = spec.instructions
     # Same rule: present only for a server launched from a source checkout, whose child

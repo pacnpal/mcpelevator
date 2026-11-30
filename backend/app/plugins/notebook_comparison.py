@@ -12,6 +12,8 @@ from typing import Annotated, Literal, get_args
 
 from app.db.models import Server
 from app.plugins.blueprints import WireModel, approved_packages
+from app.plugins.comparison_input import register_comparison_input
+from app.plugins.comparison_jobs import MARKER, Action, ComparisonJobs, RequestId
 from fastapi import HTTPException
 from fastmcp import Context
 from fastmcp.exceptions import ResourceError, ToolError
@@ -196,13 +198,37 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
         workspace()
         return result
 
-    @mcp.tool(name=TOOL, meta={"ui": {"resourceUri": CHART_URI}})
+    jobs = ComparisonJobs(root, server_id, revision)
+
+    @mcp.tool(name=TOOL, meta={"ui": {"resourceUri": CHART_URI}, MARKER: True})
     async def compare_runs(
         ctx: Context,
         units: Units | None = None,
+        request_id: RequestId | None = None,
+        job_action: Action = "start",
         answer_for: Annotated[str, Field(max_length=100)] | None = None,
     ) -> ToolResult:
-        """Compare the two notebook runs. Omit units to receive the lab's units question."""
+        """Compare the selected runs. Omit units for the lab's question.
+
+        Supply a unique request_id to open a 24-hour job. Reuse it with job_action
+        status, answer (with units), decline, or cancel under the same authorization.
+        """
+        if request_id is not None:
+            try:
+                data, _ = await snapshot()
+                if answer_for is not None and answer_for != f"{revision}.{data['revision']}":
+                    raise NotebookUnavailable("Notebook comparison question changed")
+                return await jobs.call(
+                    request_id, job_action, data, units,
+                    lambda: synchronous(ctx, units, f"{revision}.{data['revision']}"),
+                )
+            except NotebookUnavailable as exc:
+                raise ToolError(str(exc)) from None
+        if job_action != "start":
+            raise ToolError("A comparison request_id is required")
+        return await synchronous(ctx, units, answer_for)
+
+    async def synchronous(ctx, units, answer_for):
         try:
             data, sources = await snapshot()
             answer_key = f"{revision}.{data['revision']}"
@@ -254,6 +280,8 @@ def register_comparison(mcp, database, mount, server_id, revision, pins, target,
                 **data, "publication_revision": revision, "requested_units": units
             },
         )
+
+    register_comparison_input(mcp, revision, resource_snapshot, synchronous, ask_units)
 
     @mcp.resource(source_uri, mime_type="application/json")
     async def source_cells(notebook_revision: str) -> str:

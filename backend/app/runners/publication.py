@@ -22,6 +22,7 @@ def build(server: Server) -> ProcessSpec:
             str(get_settings().data_dir.resolve() / "plugins"),
         ],
         minimal_env=True,
+        publication_revision=f"{server.id}/{server.owner_generation}/{server.command}",
         disabled_tools=list(server.disabled_tools or []),
         tool_overrides=dict(server.tool_overrides or {}),
     )
