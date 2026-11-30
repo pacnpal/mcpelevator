@@ -261,8 +261,10 @@ def check_updates(session: Database, principal: Admin):
             with upstream() as github:
                 repo_info = github.repository(name)
                 candidates = github.discover(name)
-                if any(row.get("tag", "").startswith("v") for row in rows):
-                    candidates.extend(github.release_options(name))
+                legacy_ids = {row["id"] for row in rows if row.get("tag") == "v" + row["version"]}
+                if legacy_ids:
+                    # release_options already validates tag syntax. A scoped tag contains "-v".
+                    candidates.extend(option for option in github.release_options(name) if "-v" not in option["tag"])
         except HTTPException as exc:
             errors[name] = exc.detail
             continue
@@ -276,7 +278,7 @@ def check_updates(session: Database, principal: Admin):
             results[row["id"]]["options"].extend(
                 {**candidate, "repository": name, "source": None, "reviewed_by": None}
                 for candidate in candidates
-                if (candidate.get("id") == row["id"] or row.get("tag", "").startswith("v") and candidate.get("tag", "").startswith("v"))
+                if (candidate.get("id") == row["id"] or row["id"] in legacy_ids and "id" not in candidate)
                 and version_key(candidate.get("tag") or candidate["version"]) > version_key(row["version"])
                 and candidate["digest"] not in withdrawn
             )

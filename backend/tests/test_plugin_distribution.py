@@ -415,6 +415,9 @@ def test_check_for_updates_then_review_the_selected_version(isolated, github, so
         )
         newest = github.publish({**MANIFEST, "version": "2.10.0"})
         github.publish({**MANIFEST, "version": "2.9.0"})
+        # A scoped tag whose plugin name starts with v belongs to a different plugin.
+        metadata, data = github.assets[newest.tag]
+        github.assets["vault-v9.0.0"] = {**metadata, "tag_name":"vault-v9.0.0"}, data
         github.commit = "c" * 40
         before = github.downloads
         checked = client.post(API + "/updates").raise_for_status().json()
