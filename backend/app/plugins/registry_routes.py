@@ -1,5 +1,6 @@
 """Administrator-initiated network access. Boot and local recovery never fetch a registry."""
 
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated
@@ -34,37 +35,59 @@ class Selection(Location):
     registry: Input | None = None
     id: Identity | None = None
     digest: Digest | None = None
+    update_from: Digest | None = None
 
 
 def sources(session):
     return repo.setting_get(session, SOURCES, {COMMUNITY: None})
 
 
+def version_key(tag):
+    return tuple(map(int, tag.removeprefix("v").split(".")))
+
+
+def same_origin(first, second):
+    return (first["owner_id"], first["repository_id"]) == (
+        second["owner_id"],
+        second["repository_id"],
+    )
+
+
 def release_notices(session, items):
     """Join cached listings to installed provenance. A notice never changes a selection."""
     by_id = {item["id"]: item for item in items}
+    withdrawn = repo.setting_get(session, managed.WITHDRAWN, {})
     for source, snapshot in sources(session).items():
         for entry in (snapshot or {}).get("entries", []):
             item = by_id.get(entry["id"])
-            if not item or entry["status"] != "listed":
+            if not item or entry["status"] != "listed" or entry["digest"] in withdrawn:
                 continue
             release = item["releases"].get(entry["digest"])
-            if release and all(release[k] == entry[k] for k in Release.model_fields):
-                if source not in release["sources"]:
-                    release.setdefault("also_listed", {})[source] = entry["reviewed_by"]
-                continue
+            if (
+                release
+                and source not in release["sources"]
+                and all(release[k] == entry[k] for k in Release.model_fields)
+            ):
+                release.setdefault("also_listed", {})[source] = entry["reviewed_by"]
             active = item["releases"].get(item["selected"])
-            if not active or (active["owner_id"], active["repository_id"]) != (
-                entry["owner_id"],
-                entry["repository_id"],
-            ):
+            if not active or not same_origin(active, entry):
                 continue
-            if tuple(map(int, entry["version"].split("."))) > tuple(
-                map(int, active["version"].split("."))
-            ):
+            origin = active["sources"].get(source)
+            if not origin or not same_origin(origin, snapshot):
+                continue
+            if version_key(entry["tag"]) > version_key(active["tag"]):
                 item.setdefault("updates", []).append(
-                    {"source": source, "release": entry}
+                    {
+                        "source": source,
+                        "repository": entry["repository"],
+                        "tag": entry["tag"],
+                        "digest": entry["digest"],
+                        "reviewed_by": entry["reviewed_by"],
+                    }
                 )
+    for item in items:
+        if "updates" in item:
+            item["updates"].sort(key=lambda opt: version_key(opt["tag"]), reverse=True)
 
 
 @contextmanager
@@ -171,7 +194,87 @@ def remove_registry(registry: str, session: Database, principal: Admin):
 @router.post("/github/resolve")
 def versions(body: Location, principal: Admin):
     with upstream() as github:
-        return github.versions(body.url)
+        return [option["tag"] for option in github.release_options(body.url)]
+
+
+@router.post("/updates")
+def check_updates(session: Database, principal: Admin):
+    """Check each selected origin once. Download package bytes only after version selection."""
+    if get_settings().plugin_recovery or not get_settings().plugin_discovery:
+        raise HTTPException(409, "Network plugin discovery is disabled")
+    selected = repo.setting_get(session, managed.ACTIVE, {})
+    packages = managed.state(session)
+    items = [
+        {"id": key, "selected": digest, "releases": packages[key]["releases"]}
+        for key, digest in selected.items()
+    ]
+    active = [item["releases"][item["selected"]] for item in items]
+    configured = sources(session)
+    errors = {}
+    refreshed = {}
+    publishers = defaultdict(list)
+    for row in active:
+        if "direct" in row["sources"]:
+            publishers[row["repository"]].append(row)
+    for name in sorted(
+        {name for row in active for name in row["sources"] if name != "direct"}
+    ):
+        if name not in configured:
+            errors[name] = (
+                "This registry was removed. Add it to check its listings again."
+            )
+            continue
+        try:
+            refreshed[name] = refresh(session, principal, name)
+        except HTTPException as exc:
+            if exc.status_code in (401, 403):
+                raise
+            errors[name] = exc.detail
+
+    release_notices(session, items)
+    results = {}
+    for item, row in zip(items, active, strict=True):
+        for name, origin in row["sources"].items():
+            if name in refreshed and not same_origin(refreshed[name], origin):
+                errors[f"{row['id']} · {name}"] = (
+                    "Registry identity differs from the installed origin"
+                )
+        results[row["id"]] = {
+            "selected": row["digest"],
+            "options": [
+                option
+                for option in item.get("updates", [])
+                if option["source"] in refreshed
+            ],
+        }
+
+    withdrawn = repo.setting_get(session, managed.WITHDRAWN, {})
+    for name, rows in publishers.items():
+        try:
+            with upstream() as github:
+                repo_info = github.repository(name)
+                candidates = github.release_options(name)
+        except HTTPException as exc:
+            errors[name] = exc.detail
+            continue
+        for row in rows:
+            if (repo_info["owner"]["id"], repo_info["id"]) != (
+                row["owner_id"],
+                row["repository_id"],
+            ):
+                errors[row["id"]] = "Publisher or repository identity changed"
+                continue
+            results[row["id"]]["options"].extend(
+                {**candidate, "repository": name, "source": None, "reviewed_by": None}
+                for candidate in candidates
+                if version_key(candidate["tag"]) > version_key(row["tag"])
+                and candidate["digest"] not in withdrawn
+            )
+    for result in results.values():
+        result["options"].sort(
+            key=lambda option: version_key(option["tag"]), reverse=True
+        )
+    return {"packages": results, "errors": errors}
 
 
 @router.post("/stage", status_code=204)
@@ -202,6 +305,12 @@ def stage(body: Selection, session: Database, principal: Admin):
         if entry and repository != entry["repository"].lower():
             raise ValueError("Listing publisher mismatch")
         release, data = github.release(repository, body.tag)
+    if (body.id is not None and body.id != release.id) or (
+        body.digest is not None and body.digest != release.digest
+    ):
+        raise HTTPException(
+            409, "This release does not match the selected plugin ID and digest"
+        )
     source = {"repository": "direct", "reviewed_by": None}
     if entry:
         if release.model_dump() != {k: entry[k] for k in Release.model_fields}:
@@ -222,4 +331,20 @@ def stage(body: Selection, session: Database, principal: Admin):
                 for key in ("commit", "owner_id", "repository_id")
             ):
                 raise HTTPException(409, "Registry changed during download")
+        if body.update_from:
+            current_digest = repo.setting_get(session, managed.ACTIVE, {}).get(
+                release.id
+            )
+            if current_digest != body.update_from:
+                raise HTTPException(
+                    409, "Installed version changed. Check for updates again."
+                )
+            active = managed.state(session)[release.id]["releases"][current_digest]
+            origin = active["sources"].get(source["repository"])
+            if origin is None or (snapshot and not same_origin(origin, snapshot)):
+                raise HTTPException(
+                    409, "Update source differs from the installed origin"
+                )
+            if version_key(release.tag) <= version_key(active["tag"]):
+                raise HTTPException(409, "Select a newer release for this update")
         managed.stage(session, principal, release, data, source)

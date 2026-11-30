@@ -6,15 +6,14 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from jsonschema import Draft202012Validator
-
 from app.config import get_settings
 from app.main import create_app
 from app.plugins import registry_routes
 from app.plugins.distribution import Index, Listing, PublisherClaim, inspect_package
 from app.plugins.github import COMMUNITY, COMMUNITY_IDS, coordinates
 from conftest import LOOPBACK, create_server
+from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from test_blueprints import PREVIEW, author
 from test_contributed_tool_policy import bridge_for
 from test_ownership import _setup
@@ -37,6 +36,7 @@ class Releases:
         self.online = True
         self.commit = "a" * 40
         self.corrupt = False
+        self.downloads = 0
 
     def publish(self, doc):
         data = json.dumps(doc).encode()
@@ -108,6 +108,7 @@ class Releases:
         elif suffix.startswith("releases/tags/"):
             obj = self.assets[suffix.split("/")[-1]][0]
         elif suffix.startswith("releases/assets/"):
+            self.downloads += 1
             assert request.headers["accept"] == "application/octet-stream"
             data = next(
                 data
@@ -150,9 +151,11 @@ def state(client):
 
 
 def approve(client, release, **overrides):
-    pin = dict(
-        digest=release.digest, grants=release.grants, revision=state(client)["revision"]
-    )
+    pin = {
+        "digest": release.digest,
+        "grants": release.grants,
+        "revision": state(client)["revision"],
+    }
     return client.put(f"{API}/{release.id}/approval", json={**pin, **overrides})
 
 
@@ -353,6 +356,7 @@ def test_network_and_local_management_require_an_admin(isolated, github):
             ("GET", "/registry?registry=" + COMMUNITY, None),
             ("POST", "/registries", {"url": SECOND}),
             ("POST", "/registry/refresh", {"url": COMMUNITY}),
+            ("POST", "/updates", {}),
             ("POST", "/github/resolve", {"url": PUBLISHER}),
             ("POST", "/stage", {"url": PUBLISHER, "tag": release.tag}),
             (
@@ -370,6 +374,78 @@ def test_network_and_local_management_require_an_admin(isolated, github):
                 == 403
             )
         assert not client.get(API + "/recovery", headers=admin).json()["managed"]
+
+
+@pytest.mark.parametrize("source", [None, COMMUNITY, SECOND])
+def test_check_for_updates_then_review_the_selected_version(isolated, github, source):
+    current = github.publish(MANIFEST)
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        if source == SECOND:
+            client.post(API + "/registries", json={"url": SECOND}).raise_for_status()
+        stage(client, current, source).raise_for_status()
+        approve(client, current).raise_for_status()
+        assert (
+            client.post(API + "/updates").json()["packages"][current.id]["options"]
+            == []
+        )
+        newest = github.publish({**MANIFEST, "version": "2.10.0"})
+        github.publish({**MANIFEST, "version": "2.9.0"})
+        github.commit = "c" * 40
+        before = github.downloads
+        checked = client.post(API + "/updates").raise_for_status().json()
+        assert checked["errors"] == {}
+        options = checked["packages"][current.id]["options"]
+        assert [option["tag"] for option in options] == ["v2.10.0", "v2.9.0"]
+        assert options[0]["source"] == source
+        assert github.downloads == before
+        candidate = {
+            "id": current.id,
+            "registry": source,
+            "url": PUBLISHER,
+            "tag": newest.tag,
+            "digest": newest.digest,
+            "update_from": current.digest,
+        }
+        assert (
+            client.post(
+                API + "/stage", json={**candidate, "update_from": "f" * 64}
+            ).status_code
+            == 409
+        )
+        assert state(client)["staged"] is None
+        client.post(API + "/stage", json=candidate).raise_for_status()
+        assert state(client)["selected"] == current.digest
+        approve(client, newest).raise_for_status()
+        assert state(client)["selected"] == newest.digest
+        assert (
+            client.post(API + "/updates").json()["packages"][current.id]["options"]
+            == []
+        )
+
+
+def test_direct_update_refuses_a_different_plugin_in_the_same_publisher_repo(
+    isolated, github
+):
+    current = github.publish(MANIFEST)
+    other = github.publish({**MANIFEST, "id": "org.other", "version": "9.0.0"})
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        stage(client, current).raise_for_status()
+        approve(client, current).raise_for_status()
+        candidate = {
+            "url": PUBLISHER,
+            "id": current.id,
+            "update_from": current.digest,
+            "digest": other.digest,
+            "tag": other.tag,
+        }
+        assert client.post(API + "/stage", json=candidate).status_code == 409
+        assert len(client.get(API + "/recovery").json()["managed"]) == 1
+        github.owner_id += 1
+        check = client.post(API + "/updates").json()
+        assert check["errors"] and not check["packages"][current.id]["options"]
+        github.online = False
+        check = client.post(API + "/updates").json()
+        assert check["errors"] and state(client)["selected"] == current.digest
 
 
 def test_public_schemas_reject_unknown_mapping_keys():

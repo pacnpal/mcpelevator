@@ -1,14 +1,31 @@
 <script lang="ts">
 	import { request } from '#lib/api.js';
-	import { disablePackage, pluginPath, pluginPost, type Managed, type PluginReview, type RecoveryReport } from '#lib/plugins.js';
+	import { disablePackage, pluginPath, pluginPost, type Managed, type PluginReview, type RecoveryReport, type UpdateOption, type UpdateCheck } from '#lib/plugins.js';
 
-	let { item, report, rows, busy, update }: { item: Managed; report: RecoveryReport; rows: PluginReview[];
-		busy: boolean; update: (action: () => Promise<void>) => Promise<void> } = $props();
+	let { item, report, rows, busy, update, checkedUpdates }: { item: Managed; report: RecoveryReport; rows: PluginReview[];
+		checkedUpdates?: UpdateCheck['packages'][string]; busy: boolean; update: (action: () => Promise<void>) => Promise<void> } = $props();
 	let active = $derived(item.selected ? item.releases[item.selected] : undefined);
 	let current = $derived(rows.find(r => r.namespace + '/' + r.name === item.id));
 	let bindings = $derived(report.packages.find(p => p.id === item.id)?.servers ?? []);
 	let approvals = $derived(Object.values(item.releases).filter(r => r.approved_before || r.digest === item.staged));
 	let removing = $state(false);
+	let selectedOption = $state('');
+	const optionKey = (option: UpdateOption) => (option.source ?? 'direct') + '/' + option.digest;
+	let options = $derived((checkedUpdates && checkedUpdates.selected === item.selected ? checkedUpdates.options : item.updates ?? [])
+		.filter(option => option.digest !== item.staged && !report.withdrawals?.[option.digest])
+		.sort((a, b) => b.tag.localeCompare(a.tag, 'en', { numeric: true })));
+	let candidate = $derived(options.find(option => optionKey(option) === selectedOption) ?? options[0]);
+
+	function approvalLabel(tag: string) {
+		if (report.recovery_mode) return 'Approve for next normal boot';
+		if (!active || !current?.enabled || active.tag === tag) return 'Approve and enable';
+		return tag.localeCompare(active.tag, 'en', { numeric: true }) < 0 ? 'Approve rollback' : 'Approve update';
+	}
+
+	function reviewUpdate(option: UpdateOption) {
+		return update(() => pluginPost('/stage', { registry: option.source, url: option.repository,
+			id: item.id, tag: option.tag, digest: option.digest, update_from: item.selected }));
+	}
 	const button = 'rounded border border-[var(--color-line)] px-3 py-1.5 disabled:opacity-50';
 </script>
 
@@ -19,13 +36,21 @@
 		<p>Selected {active.version} · {current?.enabled ? 'Approved' : 'Disabled or unavailable'}</p>
 		{#if current?.enabled}<button class={button} disabled={busy} onclick={() => update(() => disablePackage(item.id))}>Disable</button>{/if}
 	{/if}
-	{#each item.updates ?? [] as notice}
-		<p>Update available · {notice.release.tag} · {notice.source}
-			<button class={button} disabled={busy || report.recovery_mode} onclick={() => update(() => pluginPost('/stage', {
-				registry: notice.source, url: notice.release.repository, id: item.id, tag: notice.release.tag, digest: notice.release.digest
-			}))}>Stage update</button>
-		</p>
-	{/each}
+	{#if candidate && !report.recovery_mode}
+		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
+			<strong>Newer release · {candidate.tag}</strong>
+			{#if options.length > 1}
+				<label>Available versions <select class="rounded border bg-[var(--color-surface)] p-1"
+					value={optionKey(candidate)} onchange={event => selectedOption = event.currentTarget.value}>
+					{#each options as option (optionKey(option))}
+						<option value={optionKey(option)}>{option.tag} · {option.source ?? 'Direct from publisher'}</option>
+					{/each}
+				</select></label>
+			{/if}
+			<p>{candidate.source ? candidate.source + ' · Reviewed by ' + candidate.reviewed_by : 'Direct from publisher · ' + candidate.repository}</p>
+			<button class={button} disabled={busy || item.mount_conflict} onclick={() => reviewUpdate(candidate)}>Review update</button>
+		</div>
+	{/if}
 	{#each approvals as release (release.digest)}
 		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
 			<strong>{release.tag} · {item.staged === release.digest ? 'Staged for review' : active?.digest === release.digest ? 'Selected release' : 'Retained for rollback'}</strong>
@@ -56,7 +81,7 @@
 				<button class={button} disabled={busy || item.mount_conflict} onclick={() => update(() => request(pluginPath + '/' + item.id + '/approval', {
 					method: 'PUT', headers: {'content-type':'application/json'},
 					body: JSON.stringify({ digest: release.digest, grants: release.grants, revision: item.revision })
-				}))}>{release.approved_before && active?.digest !== release.digest ? 'Approve rollback' : report.recovery_mode ? 'Approve for next normal boot' : 'Approve and enable'}</button>
+				}))}>{approvalLabel(release.tag)}</button>
 			{/if}
 		</div>
 	{/each}

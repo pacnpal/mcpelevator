@@ -94,20 +94,44 @@ class GitHub:
             raise ValueError("Repository moved or is not public")
         return repo
 
-    def versions(self, url):
+    def release_options(self, url):
         name, tag = coordinates(url)
         if tag:
             releases = [self.json(f"/repos/{name}/releases/tags/{tag}")]
         else:
             releases = self.json(f"/repos/{name}/releases?per_page=100")
-        return [
-            r["tag_name"]
-            for r in releases
-            if not r["draft"]
-            and r.get("immutable") is True
-            and re.fullmatch(VERSION, r["tag_name"], re.ASCII)
-            and any(a["name"] == ASSET for a in r["assets"])
+        options = []
+        for release in releases:
+            if (
+                release["draft"]
+                or release.get("immutable") is not True
+                or not re.fullmatch(VERSION, release["tag_name"], re.ASCII)
+            ):
+                continue
+            asset = self.package_asset(release)
+            if asset:
+                options.append(
+                    {
+                        "tag": release["tag_name"],
+                        "digest": asset["digest"].removeprefix("sha256:"),
+                    }
+                )
+        return options
+
+    @staticmethod
+    def package_asset(release):
+        assets = [
+            a
+            for a in release["assets"]
+            if a["name"] == ASSET and a["state"] == "uploaded"
         ]
+        if len(assets) == 1:
+            asset = assets[0]
+            if 0 < asset["size"] <= MAX_PACKAGE_BYTES and re.fullmatch(
+                r"sha256:[0-9a-f]{64}", asset.get("digest") or ""
+            ):
+                return asset
+        return None
 
     def release(self, repository, tag):
         if not re.fullmatch(VERSION, tag, re.ASCII):
@@ -121,19 +145,11 @@ class GitHub:
             or release["tag_name"] != tag
         ):
             raise ValueError("Select a published immutable release")
-        assets = [
-            a
-            for a in release["assets"]
-            if a["name"] == ASSET and a["state"] == "uploaded"
-        ]
-        if len(assets) != 1:
-            raise ValueError("Expected one uploaded plugin.mcpe.json")
-        asset = assets[0]
-        if not (
-            0 < asset["size"] <= MAX_PACKAGE_BYTES
-            and re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "")
-        ):
-            raise ValueError("Missing release SHA-256 or unsupported asset size")
+        asset = self.package_asset(release)
+        if not asset:
+            raise ValueError(
+                "Expected one bounded plugin.mcpe.json asset with a SHA-256 digest"
+            )
         obj = self.json(f"{path}/git/ref/tags/{tag}")["object"]
         for _ in range(5):
             if not re.fullmatch(r"[0-9a-f]{40}", obj["sha"]):

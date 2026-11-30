@@ -30,8 +30,17 @@ export interface Release {
 	summary: string; reviewed_by: string; status: string; reason?: string; advisory?: string;
 }
 
+export interface UpdateOption {
+	source: string | null; repository: string; tag: string; digest: string; reviewed_by: string | null;
+}
+
+export interface UpdateCheck {
+	packages: Record<string, { selected: string; options: UpdateOption[] }>;
+	errors: Record<string, string>;
+}
+
 export interface Managed {
-	id: string; mount_conflict: boolean; updates?: { source: string; release: Release }[]; selected: string | null; staged: string | null; revision: number; dependents: string[];
+	id: string; mount_conflict: boolean; updates?: UpdateOption[]; selected: string | null; staged: string | null; revision: number; dependents: string[];
 	releases: Record<string, Omit<Release, 'summary' | 'reviewed_by' | 'status'> & {
 		also_listed?: Record<string, string>; approved_before: boolean; sources: Record<string, { repository: string; reviewed_by: string | null }>;
 	}>;

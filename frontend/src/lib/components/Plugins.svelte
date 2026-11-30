@@ -4,12 +4,26 @@
 	import { onMount } from 'svelte';
 	import { submit } from '#lib/publication.js';
 	import { errorMessage } from '#lib/api.js';
-	import { disablePackage, inventory, recoveryReport, setApproval, type PluginReview, type RecoveryReport } from '#lib/plugins.js';
+	import { disablePackage, inventory, pluginPost, recoveryReport, setApproval, type UpdateCheck, type PluginReview, type RecoveryReport } from '#lib/plugins.js';
 
 	let rows = $state<PluginReview[]>([]);
 	let report = $state<RecoveryReport>();
 	let busy = $state(true);
 	let error = $state('');
+	let checking = $state(false);
+	let checked = $state<UpdateCheck>();
+	let updateMessage = $state('');
+
+	async function checkUpdates() {
+		checking = true;
+		await update(async () => { checked = await pluginPost<UpdateCheck>('/updates', {}); });
+		if (!error && checked) {
+			const count = Object.values(checked.packages).filter(result => result.options.length).length;
+			updateMessage = count ? `${count} plugin${count === 1 ? ' has' : 's have'} a newer release.` :
+				Object.keys(checked.errors).length ? 'Some update sources could not be checked.' : 'No newer releases found.';
+		}
+		checking = false;
+	}
 
 	async function load() {
 		try {
@@ -23,6 +37,7 @@
 
 	async function update(action: () => Promise<void>) {
 		busy = true;
+		updateMessage = '';
 		error = '';
 		try {
 			await action();
@@ -36,7 +51,17 @@
 </script>
 
 <section class="space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
-	<h2 class="font-semibold">Plugins</h2>
+	<div class="flex flex-wrap items-center justify-between gap-2">
+		<h2 class="font-semibold">Plugins</h2>
+		{#if !report?.recovery_mode && report?.managed?.some(item => item.selected)}
+			<button class="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm" disabled={busy}
+				onclick={checkUpdates}>{checking ? 'Checking for updates…' : 'Check for updates'}</button>
+		{/if}
+	</div>
+	{#if updateMessage}<p class="text-sm" role="status">{updateMessage}</p>{/if}
+	{#each Object.entries(checked?.errors ?? {}) as [source, message]}
+		<p class="text-sm" role="alert">{source} · {message}</p>
+	{/each}
 	{#if error}<p role="alert" class="text-sm">{error}</p>{/if}
 	{#if report?.recovery_mode}
 		<p class="text-sm"><strong>Plugin recovery mode.</strong> Mounted plugins are suspended. Restart with MCPE_PLUGIN_RECOVERY=false to resume approved versions.</p>
@@ -86,7 +111,7 @@
 	{/each}
 	{#if report}
 		{#each report.managed ?? [] as item (item.id)}
-			<ManagedPlugin {item} {report} {rows} {busy} {update} />
+			<ManagedPlugin {item} {report} {rows} {busy} {update} checkedUpdates={checked?.packages[item.id]} />
 		{/each}
 	{/if}
 	{#if !report?.recovery_mode}<PluginSources staged={load} />{/if}
