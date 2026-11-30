@@ -6,7 +6,15 @@ from typing import Annotated
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_engine, get_session, repo
-from app.plugins import changes, detached, procedures, publication, rehearsal, workflow
+from app.plugins import (
+    changes,
+    dashboard,
+    detached,
+    procedures,
+    publication,
+    rehearsal,
+    workflow,
+)
 from app.plugins.blueprints import WireModel, approved_packages, catalog, package_pins
 from app.plugins.notebook_comparison import CHART_URI, PROVIDER, TOOL, reviewed_guide
 from app.plugins.publication_skills import skill_snapshot
@@ -17,6 +25,7 @@ from pydantic import ValidationError
 from sqlmodel import Session
 
 router = APIRouter(prefix="/blueprints")
+router.include_router(dashboard.router)
 router.include_router(rehearsal.router)
 router.include_router(publication.router)
 router.include_router(procedures.router)

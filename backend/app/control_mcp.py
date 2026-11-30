@@ -272,6 +272,20 @@ def build(app: FastAPI) -> "_Gate":
         """List approved Server blueprints and their input schemas."""
         return await api("GET", "/api/blueprints")
 
+    @mcp.tool(annotations=_READ)
+    async def list_server_dashboard_slots(server_id: str) -> Any:
+        """List approved Server detail controls with their command IDs and current bindings."""
+        return await api("GET", f"/api/blueprints/servers/{_seg(server_id)}/dashboard")
+
+    @mcp.tool(annotations=_READ)
+    async def invoke_server_dashboard_command(server_id: str, command: str, binding: str, query: str) -> Any:
+        """Filter the Server's published resource URIs using a listed command and binding."""
+        namespace, sep, name = command.partition("/")
+        if not sep or not namespace or not name or "/" in name:
+            raise ToolError("Expected a qualified dashboard command ID")
+        path = f"/api/blueprints/servers/{_seg(server_id)}/dashboard/commands/{_seg(namespace)}/{_seg(name)}"
+        return await api("POST", path, json={"binding": binding, "arguments": {"query": query}})
+
     @mcp.tool(annotations=_ADD)
     async def preview_blueprint(
         namespace: str, name: str, input: dict, target: str | None = None,
