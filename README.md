@@ -943,8 +943,9 @@ Ordinary values aren't scrubbed. Tool arguments and results, prompts and file co
 > can't send a bearer; and **Path B** (Claude **Code** / **locally-configured**
 > Desktop) — a public HTTPS tunnel plus mcpelevator's built-in **bearer** auth; and
 > **Path C** (claude.ai **web/mobile**) — mcpelevator's `oauth` provider backed by
-> your own authorization server.; optionally accept OAuth JWTs and local `mcpe_...`
-> bearer tokens on the same endpoint through one Cloudflare Tunnel.
+> your own authorization server.
+> To use one Cloudflare Tunnel and hostname for interactive OAuth and token-based
+> clients, see [Managed OAuth and service tokens on the same URL](docs/claude-web-exposure.md#managed-oauth-and-service-tokens-on-the-same-url).
 > The guide has the exact `cloudflared`/Access steps, `curl` checks, and the
 > connector caveats to test before relying on web/mobile.
 

@@ -361,6 +361,100 @@ add the connector URL.
 > OAuth on the portal, and give clients the **portal URL** (`https://<sub>.<domain>/mcp`),
 > not the origin path. **Test with a throwaway server before relying on it.**
 
+### Managed OAuth and service tokens on the same URL
+
+You can keep one Cloudflare Tunnel, one Access application, and the exact same
+MCP URL (`https://mcp.example.com/s/<slug>/mcp`) for human and machine clients.
+Use Managed OAuth for interactive clients, and a Cloudflare **Service Token** for
+clients that can send custom HTTP headers. Both authenticate at Access, before
+the request is forwarded to mcpelevator. No mcpelevator code change is required
+for ordinary MCP servers configured as in Path A, Step 4 (`none` behind the
+verified Access gate).
+
+1. Complete Path A, including Managed OAuth and an identity-based Allow policy.
+2. In Cloudflare Zero Trust → Access controls → Service credentials → Service
+   Tokens, create a token for the automation client. Give it an expiry and save
+   the generated Client ID and Client Secret securely.
+3. Edit the **same** self-hosted Access application. Keep its OAuth settings and
+   existing Allow policy, and add a **Service Auth** policy granting access to
+   that specific service token. Do not create an unauthenticated bypass policy.
+4. In the MCP client's HTTP configuration, use the **same URL** as the OAuth
+   connector and configure both of these headers on every request:
+
+   | Header | Value |
+   |---|---|
+   | `CF-Access-Client-Id` | The Cloudflare service token's Client ID |
+   | `CF-Access-Client-Secret` | The Cloudflare service token's Client Secret |
+
+   For example, to check the machine credential reaches the origin:
+
+   ```bash
+   curl -i https://mcp.example.com/s/notes/mcp \
+     -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+     -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET"
+   ```
+
+   Verify that requests with missing or invalid credentials are rejected by Access,
+   that an OAuth client can sign in and list tools, and that the configured
+   machine client can initialize and list tools with the service-token headers.
+   A plain GET may return an MCP transport error after reaching the origin;
+   a successful MCP session is the real end-to-end check.
+
+The service token authenticates the **client → Cloudflare → mcpelevator** hop.
+Mcpelevator's connection to a remote upstream is separate: it uses the server's
+configured upstream headers or OAuth grant as described in the README. If the
+upstream itself requires Cloudflare Service Auth, configure its own service-token
+headers in the remote server's upstream header settings. Clients must send their
+incoming service credentials to Access on every request, not just during MCP
+initialization.
+
+**Credential limits:** a Cloudflare service token is a machine credential, not
+an mcpelevator `mcpe_...` token, and it does not identify a signed-in user. When
+Access alone authenticates an ordinary server (`none`), its Access application
+policy determines which machines can reach it; mcpelevator's local token scopes
+do not apply. If the origin requires a `bearer` token or control-plane credential,
+passing Access does not remove that requirement. In particular, the built-in
+`mcpelevator` server still needs a valid control credential or an approved
+Cloudflare user identity as described in Step 4.
+
+A client that only supports a native `Authorization: Bearer mcpe_...` token
+cannot authenticate to this Access application with that token alone. The two
+Cloudflare service headers leave the Authorization header available for its
+normal purpose. Cloudflare also documents a single-header service-token format,
+but that format is a Cloudflare credential rather than an mcpelevator bearer;
+prefer the two standard headers in a mixed Managed OAuth application. See
+[Cloudflare Service Tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
+and [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/).
+
+### Native mcpelevator bearer tokens on the same hostname
+
+If a client must use only a local `mcpe_...` bearer token, you can still share the
+Tunnel and public hostname by separating endpoint paths. Cloudflare Access can
+protect specific [application paths](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/).
+For example:
+
+| Public URL | Authentication |
+|---|---|
+| `https://mcp.example.com/s/notes-oauth/mcp` | Cloudflare Managed OAuth |
+| `https://mcp.example.com/s/notes-token/mcp` | mcpelevator `bearer` |
+
+Scope the self-hosted Access application's public hostname and Path to the
+OAuth server's routes (`/s/notes-oauth` and `/s/notes-oauth/*`), with Managed OAuth
+and an Allow policy. Keep the token server explicitly set to `bearer` and mint a
+scoped token for it. Set the default provider to `bearer`, and do not leave any
+other public route or group unauthenticated. Verify all routes to the OAuth
+server are gated by Access before changing that server to `none` (including REST
+routes if enabled). Do not include an OAuth-only server in a group that is not
+subject to the same Access policy. The tunnel continues to forward to the same loopback origin,
+and the sensitive control plane continues to require control credentials. An
+existing hostname-wide Access app also covers the token endpoint, so its policy
+boundary must be adjusted with care before using this layout.
+
+If both URLs are for the same remote upstream, they can be separate mcpelevator
+server registrations pointing at that upstream. OAuth and native bearer tokens on
+the **same exact MCP URL** without Cloudflare Service Auth require Path C, where
+mcpelevator itself validates both credential types.
+
 ## Path C — bring your own authorization server (the `oauth` provider)
 
 If you already run an OIDC-capable identity provider (Authentik, Keycloak, Auth0,
@@ -405,53 +499,6 @@ Setup:
 4. Set a server's auth to `oauth` (or `default_auth_provider` to `oauth`), then add
    the connector in Claude with the `/s/<slug>/mcp` URL. Claude discovers your AS
    and drives the sign-in.
-
-### One Cloudflare Tunnel for OAuth clients and local bearer tokens
-
-You can use the same public hostname, tunnel, and `/s/<slug>/mcp` endpoint for both
-interactive OAuth clients and automation that sends an mcpelevator token. The
-OAuth provider normally accepts only JWT access tokens from the authorization
-server. Turn on **Also accept local bearer tokens** in Settings → OAuth provider
-to also accept locally minted `mcpe_...` tokens on servers using `oauth` auth.
-The endpoint distinguishes the credentials by prefix: `mcpe_...` goes through the
-normal local-token validation and scope checks; any other bearer token must pass
-the configured JWT issuer, signature, audience, and optional identity checks.
-
-1. Use the **Shared baseline** and **Path C** setup above. For a Cloudflare Tunnel,
-   use the hostname and ingress from **Path A, Step 2**, forwarding to
-   `http://127.0.0.1:8080`. Set `MCPE_PUBLIC_BASE_URL` to that hostname, add it to
-   `allowed_hosts`, and keep the origin port loopback-only.
-2. Do **not** put a Cloudflare Access application in front of this hostname if
-   clients need to send mcpelevator bearer tokens directly. Access would require
-   its own identity/OAuth flow before requests reach mcpelevator, and it does not
-   pass an Access login as an `mcpe_...` token. A Cloudflare Tunnel alone provides
-   transport and a public HTTPS URL; mcpelevator's OAuth/JWT and local-token checks
-   authenticate the MCP endpoint. Keep control-plane auth enabled and use a
-   `control` token for `/api`.
-3. Configure the external authorization server, set the target server's auth to
-   `oauth`, and enable **Also accept local bearer tokens** under Settings → OAuth
-   provider. This is an instance-wide opt-in for local tokens on every
-   OAuth-protected server; each token's normal scope still applies.
-4. Add the same URL to each client. OAuth-capable clients use the authorization
-   server discovered from mcpelevator's protected-resource metadata and receive a
-   JWT. Scripts and clients that support custom headers send a local token:
-
-   ```bash
-   curl -i -H 'Authorization: Bearer mcpe_<token>' \\
-     https://mcp.example.com/s/<slug>/mcp
-   ```
-
-   Mint the local token in Settings → Tokens with scope `all` or the target
-   server's id. The token is shown once; store it as a secret. Do not use a
-   `control` token for the MCP endpoint.
-
-Both credential types reach the same endpoint through the same tunnel; they are
-not exchanged for one another. OAuth clients continue to use the external
-authorization server, while bearer clients must possess a valid, correctly scoped
-local token. A local token that is invalid or scoped to another server is rejected
-with the normal bearer error and is never tried as a JWT. This option applies to
-`/s/` endpoints using `oauth`; group membership still follows the group's configured
-provider and its normal member-exclusion rules.
 
 Caveats:
 
