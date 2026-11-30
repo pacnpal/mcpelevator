@@ -139,6 +139,18 @@ def validated_routes(outcome, targets, registry):
     return routes
 
 
+def visible_strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        yield from value.keys()
+        for child in value.values():
+            yield from visible_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from visible_strings(child)
+
+
 async def dispatch(item, params):
     with capacity(item.id):
         return await invoke(
@@ -230,11 +242,9 @@ async def run(identity, *, action="sync", approval="", force=False):
             e.assertion and e.assertion.userClaim for e in outcome.endpoints
         ):
             raise ValueError("Missing principal mapping grant")
-        visible = json.dumps([outcome.message, outcome.recipes, outcome.choices, outcome.preview])
-        if any(
-            s and s in visible
-            for s in [*params["credentials"].values(), *outcome.outputs.values()]
-        ):
+        visible = [outcome.message, outcome.review, outcome.recipes, outcome.choices, outcome.preview]
+        secrets = {s for s in (*params["credentials"].values(), *outcome.outputs.values()) if s}
+        if secrets and any(s in text for text in visible_strings(visible) for s in secrets):
             raise ValueError("Sensitive output")
         if params["action"] in {"discover", "preview"} and (
             outcome.outputs or outcome.state != params["state"]
@@ -267,8 +277,9 @@ async def run(identity, *, action="sync", approval="", force=False):
                 },
             )
             if outcome.status == "ready" and action == "sync":
-                row.update(routes=routes, verified=time.time(), expires=time.time()+contribution.interval+10,
-                           pin=item.pin, recipes=outcome.recipes)
+                row.update(verified=time.time(), expires=time.time()+contribution.interval+10, pin=item.pin)
+                if not probe:
+                    row.update(routes=routes, recipes=outcome.recipes)
     except controller_oauth.ReconnectRequired:
         row.update(status="blocked", message="Reconnect account OAuth to resume synchronization.",
                    oauthGrant=None, routes={}, recipes={}, review="", next=time.time() + contribution.interval)

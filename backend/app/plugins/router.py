@@ -16,6 +16,7 @@ from app.registry.settings import default_auth_provider
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/settings/plugins")
 
@@ -68,7 +69,7 @@ async def approve(
     session: Annotated[Session, Depends(get_session)],
     principal: Annotated[Principal, Depends(require_admin)],
 ):
-    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+    def commit_approval():
         with service.config_write_lock():
             session.expire_all()
             peers = installed(session)
@@ -87,6 +88,9 @@ async def approve(
             check_approval(bundle, peers, pin, session)
             save(session, principal, {key: bundle.pin})
 
+    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+        return await run_in_threadpool(commit_approval)
+
 
 @router.delete("/{namespace}/{name}/approval", status_code=204)
 async def disable(
@@ -96,10 +100,13 @@ async def disable(
     session: Annotated[Session, Depends(get_session)],
     principal: Annotated[Principal, Depends(require_admin)],
 ):
-    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+    def commit_disable():
         with service.config_write_lock():
             session.expire_all()
             managed.disable(session, principal, f"{namespace}/{name}")
+
+    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+        await run_in_threadpool(commit_disable)
 
 
 @router.delete("/{namespace}/{name}/managed", status_code=204)
@@ -111,7 +118,7 @@ async def remove(
     session: registry_routes.Database,
     principal: registry_routes.Admin,
 ):
-    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+    def commit_removal():
         with service.config_write_lock():
             session.expire_all()
             identity = f"{namespace}/{name}"
@@ -120,6 +127,9 @@ async def remove(
                 (row["servers"] for row in report["packages"] if row["id"] == identity), []
             )
             managed.remove(session, principal, identity, revision, bindings)
+
+    async with request.app.state.controllers.lock(f"{namespace}/{name}"):
+        await run_in_threadpool(commit_removal)
 
 
 @router.get("/recipes")

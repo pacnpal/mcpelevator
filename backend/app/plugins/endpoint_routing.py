@@ -12,6 +12,7 @@ from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER
 from app.groups import registry
 from app.plugins import controllers, endpoint_identity
+from app.plugins.endpoint_identity import SCOPE
 from app.runners.builtin import is_internal
 from fastapi import HTTPException
 from sqlmodel import Session
@@ -19,7 +20,6 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-SCOPE = "mcpe.managed_endpoint"
 _FORWARD = {
     b"host",
     b"origin",
@@ -68,7 +68,7 @@ def verify_assertion(headers, profile):
         ) from None
 
 
-def enforce_target(request, server, session):
+async def enforce_target(request, server, session):
     """Rebind authorization to the exact row resolved by the actual dispatcher."""
     route = request.scope[SCOPE]
     if server.id.startswith("group:"):
@@ -96,7 +96,9 @@ def enforce_target(request, server, session):
             )
         # The normal control-plane gate independently verifies its own recognized
         # identity and role before the request can enter a privileged bridge.
-        caller = credential_principal(request, session)
+        from app.auth import oidc
+        await oidc.warm_access_tokens(session, request)
+        caller = credential_principal(request, session, provider_jwt=True)
         if caller is None or (server.id.startswith("group:") and not caller.is_admin):
             raise HTTPException(403, "Individual control-plane authorization required")
     elif route["auth"] == "bearer":
