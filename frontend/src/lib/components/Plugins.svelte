@@ -71,6 +71,10 @@
 			<h3 class="font-medium">{row.namespace}/{row.name} · {row.version}</h3>
 			<p class="break-all">SHA-256 <code>{row.digest}</code></p>
 			<p>Supplied by operator mount</p>
+			{#if report?.withdrawals?.[row.digest]}
+				{@const warning = report.withdrawals[row.digest]}
+				<p role="alert">Withdrawn by {warning.source} · {warning.reason} <a class="underline" href={warning.advisory}>Advisory</a></p>
+			{/if}
 			<p>Requested grants · {row.grants.join(', ')}</p>
 			<button class="rounded-lg border border-[var(--color-line)] px-3 py-1.5"
 				disabled={busy} onclick={() => update(() => setApproval(row))}>{row.enabled ? 'Disable' : report?.recovery_mode ? 'Approve for next normal boot' : 'Approve and enable'}</button>
