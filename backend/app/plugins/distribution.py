@@ -18,6 +18,7 @@ from app.plugins.mount import MAX_PACKAGE_BYTES, STATIC_LIMIT
 from app.plugins.recipes import parse_recipe
 from app.plugins.tool_policy import PolicyPackage
 from pydantic import Field, model_validator
+from sdk.mcpe_recipe.publisher import MANIFEST_PATH_PATTERN
 
 Coordinates = Annotated[
     str, Field(pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$", max_length=141)
@@ -100,7 +101,7 @@ class RepositoryPackage(PackageInfo):
     repository: Coordinates
     owner_id: Number
     repository_id: Number
-    path: Annotated[str, Field(max_length=1024, pattern=r"^[^./][^/]*/[^./][^/]*\.(?:yml|yaml)$")]
+    path: Annotated[str, Field(max_length=1024, pattern=MANIFEST_PATH_PATTERN)]
     size: int = Field(gt=0, le=MAX_PACKAGE_BYTES)
     digest: Digest
 

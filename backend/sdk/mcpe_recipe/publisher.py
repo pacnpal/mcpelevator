@@ -15,6 +15,7 @@ from .package_check import check_package
 NAME = re.compile(r"[a-z][a-z0-9-]{0,79}")
 NAMESPACE = re.compile(r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+MANIFEST_PATH_PATTERN = r"^[^./][^/]*/[^./][^/]*\.[yY][aA]?[mM][lL]$"
 FIELDS = {
     "name",
     "namespace",
@@ -49,12 +50,7 @@ class ManifestLoader(yaml.SafeLoader):
 
 
 def manifest_path(path):
-    parts = path.split("/")
-    return (
-        len(parts) == 2
-        and all(p and not p.startswith(".") for p in parts)
-        and parts[-1].lower().endswith((".yml", ".yaml"))
-    )
+    return re.fullmatch(MANIFEST_PATH_PATTERN, path) is not None
 
 
 def descriptor(data):

@@ -546,6 +546,7 @@ def test_yaml_repository_discovery_staging_updates_and_registry_review(isolated,
 
     publish("studio", "1.0.0")
     publish("console", "1.0.0")
+    github.manifests["console/Plugin.YaML"] = github.manifests.pop("console/plugin.yml")
     github.manifests["docs/options.yml"] = b"example: true"
     github.manifests["deep/folder/ignored.yml"] = b"name: ignored"
     with TestClient(create_app(), headers=LOOPBACK) as client:
