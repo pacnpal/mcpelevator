@@ -1,4 +1,6 @@
-import { mount, unmount } from 'svelte';
+import { mount, tick, unmount } from 'svelte';
+import { fromStore, writable } from 'svelte/store';
+import NotebookReview from '#lib/components/NotebookReview.svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import Dashboard from './+page.svelte';
 
@@ -14,10 +16,10 @@ const review = {
 let dispose: () => Promise<void>;
 afterEach(async () => { await dispose?.(); vi.unstubAllGlobals(); });
 
-function open(decision?: (url: string) => Response, status = review.status) {
+function open(decision?: (url: string) => Response, status = review.status, native_locator?: string) {
 	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
 		if (init.method === 'POST' && decision) return decision(url);
-		if (url === '/api/blueprints/changes/review-42') return Response.json({ ...review, status });
+		if (url === '/api/blueprints/changes/review-42') return Response.json({ ...review, status, native_locator });
 		if (url === '/api/servers') return Response.json([]);
 		if (url === '/api/auth/status') return Response.json({});
 		return new Response(null, { status: 404 });
@@ -94,4 +96,67 @@ it('reopens an uncertain edit for an explicit receipt check', async () => {
 	check.click();
 	await vi.waitFor(() => expect(target.textContent).toContain('conflict'));
 	expect(post).toHaveBeenCalledExactlyOnceWith('/api/blueprints/org/notebook/servers/lab-a/changes/review-42/apply');
+});
+
+it('shows the healthy bridge and independent native status with a copyable bound locator', async () => {
+	const locator = 'notebook-studio://workspace/lab-a/0/north/summary';
+	const clipboard = vi.fn().mockResolvedValue(undefined);
+	vi.stubGlobal('navigator', { clipboard: { writeText: clipboard } });
+	const post = vi.fn(() => Response.json({
+		stages: [{ stage: 'bridge', status: 'pass', evidence: 'Bridge returned an HTTP response.' }],
+		native_target: { application: 'disconnected', document: 'closed', execution_target: 'unknown' }
+	}));
+	const target = open(post, 'pending', locator);
+	await vi.waitFor(() => expect(target.textContent).toContain(locator));
+	target.querySelector<HTMLButtonElement>('button[aria-label="Copy native locator URL"]')!.click();
+	await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith(locator));
+	const check = [...target.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Check native handoff')!;
+	check.click();
+	await vi.waitFor(() => expect(target.textContent).toContain('Application disconnected'));
+	for (const text of ['Bridge online', 'Document closed', 'Execution target unknown']) {
+		expect(target.textContent).toContain(text);
+	}
+	expect(post).toHaveBeenCalledExactlyOnceWith('/api/blueprints/changes/review-42/diagnostics');
+});
+
+it('discards a late native status response after switching operations', async () => {
+	const operation = writable('review-42');
+	const current = fromStore(operation);
+	let finishOld!: (response: Response) => void;
+	let oldSignal: AbortSignal | null | undefined;
+	const late = new Promise<Response>(resolve => { finishOld = resolve; });
+	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+		if (url.endsWith('/review-42/diagnostics')) {
+			oldSignal = init.signal;
+			return late;
+		}
+		if (url.endsWith('/review-42') || url.endsWith('/review-43')) {
+			const document = url.endsWith('/review-42') ? 'north' : 'south';
+			return Response.json({
+				...review, target: {...review.target, document},
+				native_locator: `notebook-studio://workspace/lab-a/0/${document}/summary`
+			});
+		}
+		return new Response(null, { status: 404 });
+	});
+	const target = document.createElement('div');
+	const component = mount(NotebookReview, { target, props: { get operationId() { return current.current; } } });
+	dispose = () => unmount(component);
+	const button = () => [...target.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Check native handoff');
+	await vi.waitFor(() => expect(button()).toBeDefined());
+	button()!.click();
+	await vi.waitFor(() => expect(oldSignal).toBeDefined());
+	operation.set('review-43');
+	await vi.waitFor(() => expect(target.textContent).toContain('/south/summary'));
+	expect(oldSignal?.aborted).toBe(true);
+	finishOld(Response.json({
+		stages: [{ stage: 'bridge', status: 'pass' }],
+		native_locator: 'notebook-studio://workspace/lab-a/0/north/summary',
+		native_target: { application: 'disconnected', document: 'closed', execution_target: 'unavailable' }
+	}));
+	await late;
+	await tick();
+	expect(target.textContent).toContain('/south/summary');
+	expect(target.textContent).not.toContain('/north/summary');
+	expect(target.textContent).not.toContain('Application disconnected');
 });

@@ -23,8 +23,8 @@ BEGIN
     SELECT RAISE(ABORT, 'A cell edit requires a fresh revision');
 END;
 
-CREATE TABLE desktop (focused TEXT);
-INSERT INTO desktop VALUES ('north');
+CREATE TABLE desktop (focused TEXT, connected INTEGER NOT NULL CHECK (connected IN (0,1)));
+INSERT INTO desktop VALUES ('north', 1);
 INSERT INTO kernels VALUES ('kernel-1', 1);
 INSERT INTO documents VALUES ('north', 'kernel-1', 1, 1), ('south', 'kernel-1', 1, 1);
 INSERT INTO cells VALUES ('north', 'summary', 'rev-7', 'sum(samples)'),

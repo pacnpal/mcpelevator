@@ -562,3 +562,68 @@ def test_worker_startup_failure_leaves_edit_retryable(gateway, workspace, tmp_pa
     offline.unlink()
     assert failure.status_code == 502, failure.text
     assert apply_change(gateway, route, plan).json()["status"] == "applied"
+
+
+def test_review_distinguishes_native_status_and_refuses_disconnected_edit(gateway, workspace):
+    route, editor = workspace
+    plan = preview_change(gateway, route)
+    review = f"/api/blueprints/changes/{plan['operation_id']}"
+    locator = gateway.get(review).json()["native_locator"]
+    assert locator.endswith("/north/summary")
+
+    def check():
+        response = gateway.post(review + "/diagnostics")
+        assert response.status_code == 200, response.text
+        return response.json()["native_target"]
+
+    assert check() == {
+        "application": "connected", "document": "open", "execution_target": "available",
+    }
+    with editor:
+        editor.execute("UPDATE desktop SET connected=0, focused='south'")
+    assert check() == {
+        "application": "disconnected", "document": "open", "execution_target": "available",
+    }
+    with editor:
+        editor.execute("UPDATE desktop SET connected=1")
+        editor.execute("UPDATE documents SET opened=0 WHERE id='north'")
+        editor.execute("UPDATE kernels SET connected=0")
+    assert check() == {
+        "application": "connected", "document": "closed", "execution_target": "unavailable",
+    }
+    database = Path(editor.execute("PRAGMA database_list").fetchone()[2])
+    offline = database.with_suffix(".offline")
+    database.rename(offline)
+    assert check() == {
+        "application": "unknown", "document": "unknown", "execution_target": "unknown",
+    }
+    assert gateway.get(review).json()["native_locator"] == locator
+    assert gateway.get(review).json()["status"] == "pending"
+    offline.rename(database)
+    with editor:
+        editor.execute("UPDATE desktop SET connected=0")
+        editor.execute("UPDATE documents SET opened=1")
+        editor.execute("UPDATE kernels SET connected=1")
+    assert apply_change(gateway, route, plan).json() == {"status": "conflict"}
+
+
+def test_disconnected_target_can_be_inspected_without_an_edit(gateway, workspace):
+    route, editor = workspace
+    with editor:
+        editor.execute("UPDATE desktop SET connected=0")
+    target = {name: EDIT[name] for name in ("document", "execution_target", "cell")}
+    response = gateway.post(route + "/inspect", json=target)
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["native_target"] == {
+        "application": "disconnected", "document": "open", "execution_target": "available",
+    }
+    assert report["native_locator"].endswith("/north/summary")
+    assert not {"operation_id", "review_url", "before", "replacement"} & report.keys()
+    unavailable = preview_change(gateway, route)
+    assert unavailable == {
+        "status": "unavailable",
+        "target": target,
+        "native_locator": report["native_locator"],
+        "native_target": report["native_target"],
+    }

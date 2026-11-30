@@ -78,6 +78,12 @@ is reachable from your LAN on first boot — the admin token is printed once to 
 container log for you to log in with. Full walkthrough (install, first login, updating,
 troubleshooting): [docs/unraid.md](docs/unraid.md).
 
+### Native application companions
+
+Run the companion in the workstation's interactive session alongside the native app.
+Keep mcpelevator in Docker or on Unraid and connect it to the integration's supported
+MCP server. See [companion placement and handoff checks](docs/unraid.md#native-application-companions).
+
 ## Quickstart (local dev)
 
 ```bash

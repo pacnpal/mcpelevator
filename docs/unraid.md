@@ -120,6 +120,30 @@ After 60 seconds of uninterrupted running the budget resets. Stop cancels startu
 enabled server that ends in Failed or Unhealthy can be retried from the UI without
 changing its configuration, or with `POST /api/servers/{id}/retry`.
 
+## Native application companions
+
+For Docker and Unraid, run the companion where the native application runs, typically
+in the signed-in workstation session with access to the open document and its execution
+target. Run mcpelevator on the gateway host. If the integration serves MCP over HTTP
+from the workstation, add it as a **Remote** Server using the workstation address
+reachable from the container. If the integration uses a separate MCP server and
+companion, follow its documented transport and point the MCP server at the companion.
+Container loopback refers to the container's own network namespace. Unraid host
+networking gives the container the Unraid host's network, so loopback there still only
+reaches the Unraid host. Use the integration's supported authentication and keep its
+workstation endpoint on a trusted network.
+
+In Notebook Playground, open **Inspect or rehearse a notebook edit** and enter the
+document, execution target, and cell. **Check native handoff** checks the direct bridge
+and asks the approved adapter about that object. The same action is available on a
+published procedure's cell result and on a saved edit review. Inspection requires no
+proposed replacement. Application, document, and execution
+target are reported independently. A bridge can answer while the workstation app is
+disconnected. Unknown means there was no conclusive observation for that row. Copy the
+native locator to use it on the workstation when the current device cannot open it.
+Restart and wake are Server lifecycle actions. A saved review keeps its original target
+and requires a separate approval to apply.
+
 ## Docker runner (opt-in, root-equivalent)
 
 mcpelevator can also run MCP servers packaged as **Docker images** (e.g.

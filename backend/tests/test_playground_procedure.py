@@ -213,6 +213,19 @@ def test_colleague_rebinds_the_template_and_reviews_only_their_own_cell(
             "UPDATE cells SET source='Bea original', revision='bea-1' WHERE document='north'"
         )
     review = f"/api/blueprints/procedures/{server['id']}/{server['revision']}/review"
+    inspect = review.removesuffix("/review") + "/inspect"
+    selection = {key: value for key, value in EDIT.items() if key != "replacement"}
+    with sqlite3.connect(path) as native:
+        native.execute("UPDATE desktop SET connected=0")
+    assert gateway.post(inspect, headers=ada, json=selection).status_code == 404
+    outdated = inspect.replace(f"/{server['revision']}/", "/outdated/")
+    assert gateway.post(outdated, headers=bea, json=selection).status_code == 409
+    observed = gateway.post(inspect, headers=bea, json=selection).raise_for_status().json()
+    assert observed["server_id"] == second
+    assert observed["native_target"]["application"] == "disconnected"
+    assert "operation_id" not in observed
+    with sqlite3.connect(path) as native:
+        native.execute("UPDATE desktop SET connected=1")
     assert gateway.post(review, headers=ada, json=EDIT).status_code == 404
     response = gateway.post(review, headers=bea, json=EDIT)
     assert response.status_code == 200, response.text
