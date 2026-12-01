@@ -20,7 +20,10 @@
 		bucketSeconds,
 		mode = 'bars',
 		height = 'h-24',
-		axis = true
+		axis = true,
+		callsOnly = false,
+		timeZone,
+		onsetBuckets = []
 	}: {
 		series: UsagePoint[];
 		/** 3600 = hourly buckets, 86400 = daily. Decides how ticks are labelled. */
@@ -30,6 +33,11 @@
 		height?: string;
 		/** Axes and grid off for a sparkline-sized chart. */
 		axis?: boolean;
+		callsOnly?: boolean;
+		/** Hourly ticks and tooltips are local unless the surrounding view explicitly uses UTC. */
+		timeZone?: 'UTC';
+		/** Starts of the displayed buckets containing recorded unhealthy transitions. */
+		onsetBuckets?: string[];
 	} = $props();
 
 	const hourly = $derived(bucketSeconds < 86400);
@@ -50,15 +58,21 @@
 			value: (d: { other: number }) => d.other,
 			color: 'color-mix(in oklab, var(--color-ink-dim) 45%, transparent)'
 		}
-	]);
+	].filter((entry) => !callsOnly || entry.key === 'calls'));
 
-	const tick = $derived((value: Date | string | number) => tickLabel(value, hourly));
+	const annotations = $derived(onsetBuckets.map((bucket) => ({
+		type: 'line' as const,
+		x: new Date(bucket),
+		props: { line: { class: 'onset-marker stroke-state-unhealthy', strokeWidth: 2, dashArray: [3, 2] } }
+	})));
+
+	const tick = $derived((value: Date | string | number) => tickLabel(value, hourly, timeZone));
 
 	// The tooltip header names the bucket the reader is hovering. Its default is a
 	// bare date, which says nothing useful about WHICH hour on an hourly window.
 	// Daily buckets are labelled in UTC for the same reason the axis ticks are:
 	// they span a UTC day, so a local rendering would name the wrong one west of
-	// UTC. Hourly buckets stay local — that's the reader's own timeline.
+	// UTC. Hourly buckets follow the surrounding view's timezone.
 	const bucketLabel = $derived((value: Date | string | number) => {
 		const at = value instanceof Date ? value : new Date(value);
 		if (Number.isNaN(at.getTime())) return String(value);
@@ -67,7 +81,8 @@
 					month: 'short',
 					day: 'numeric',
 					hour: 'numeric',
-					minute: '2-digit'
+					minute: '2-digit',
+					...(timeZone ? { timeZone, timeZoneName: 'short', hourCycle: 'h23' } as const : {})
 				})
 			: at.toLocaleDateString(undefined, {
 					month: 'short',
@@ -101,6 +116,7 @@
 		/>
 	{:else}
 		<BarChart
+			{annotations}
 			{data}
 			x="bucket"
 			series={chartSeries}

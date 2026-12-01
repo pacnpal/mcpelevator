@@ -71,6 +71,8 @@ export interface ServerSummary {
 	auth: AuthProvider;
 	/** Whether this enabled server accepts unauthenticated requests in Expose mode. */
 	no_auth_when_exposed?: boolean;
+	/** Current direct request policy, including the built-in control-plane gate. */
+	accepts_unauthenticated_requests?: boolean;
 	last_error: string | null;
 	pid: number | null;
 	port: number | null;
@@ -213,6 +215,8 @@ export interface InstanceUsage {
 	servers: UsageServerRow[];
 	tools: UsageToolRow[];
 	series: UsagePoint[];
+	/** First recorded unhealthy transition and count in each affected hour of the one-day series. */
+	unhealthy_onsets?: { first_at: string; count: number }[] | null;
 	/** The same window split by server, for the stacked view. */
 	series_by_server: UsageBand[];
 	/** Hourly call counts (UTC) for an activity-by-hour view the client buckets

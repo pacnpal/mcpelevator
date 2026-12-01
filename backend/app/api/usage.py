@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -33,6 +34,7 @@ from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal, require_admin
 from app.db import get_engine, repo
 from app.db.models import Setting
+from app.lifecycle.activity import hourly_unhealthy_onsets
 from app.outcomes import recent, store
 from app.usage import exporter
 
@@ -200,7 +202,11 @@ async def get_instance_usage(
                     headers={"WWW-Authenticate": "Bearer"},
                 )
             servers = policy.visible_servers(fresh, repo.list_servers(session))
-            return usage.instance_usage(session, servers, days=days)
+            result = usage.instance_usage(session, servers, days=days)
+            if days == 1:
+                end = result["series"][-1]["bucket"] + timedelta(seconds=result["bucket_seconds"])
+                result["unhealthy_onsets"] = hourly_unhealthy_onsets(session, fresh, result["since"], end)
+            return result
 
     await usage.flush()
     payload = await asyncio.to_thread(_compute)

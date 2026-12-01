@@ -7,13 +7,15 @@
 # Shots with a `height:` are clipped to that viewport; shots without one capture
 # the full page. `--retina` doubles every dimension for crisp 2x output.
 
-# Dashboard — the hero shot: running / stopped servers with live state.
+# Dashboard — fleet overview and live server rows.
 - output: docs/screenshots/servers.png
   url: http://localhost:8080/
   width: 1440
   wait_for: |
-    document.body.innerText.includes('HF.co') &&
-    !document.body.innerText.includes('Starting')
+    document.querySelector('table[aria-label="Servers"] tbody')?.innerText.includes('HF.co') &&
+    !Array.from(document.querySelectorAll('tr.server-row')).some(row => row.innerText.includes('Starting')) &&
+    document.querySelector('#overview-calls')?.parentElement.querySelector('table') &&
+    document.querySelector('#overview-security')?.parentElement.querySelector('dl')
   wait: 500
 
 # Add a server — the manual runner form (npx / uvx / command / remote).
@@ -169,6 +171,8 @@
   url: http://localhost:8080/
   width: 390
   wait_for: |
-    document.body.innerText.includes('HF.co') &&
-    !document.body.innerText.includes('Starting')
+    document.querySelector('table[aria-label="Servers"] tbody')?.innerText.includes('HF.co') &&
+    !Array.from(document.querySelectorAll('tr.server-row')).some(row => row.innerText.includes('Starting')) &&
+    document.querySelector('#overview-calls')?.parentElement.querySelector('table') &&
+    document.querySelector('#overview-security')?.parentElement.querySelector('dl')
   wait: 500
