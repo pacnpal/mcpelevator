@@ -2,7 +2,7 @@
 	import { request, errorMessage } from '#lib/api.js';
 	import { pluginPath, pluginPost, type Release } from '#lib/plugins.js';
 
-	let { staged }: { staged: () => Promise<void> } = $props();
+	let { staged, installed }: { staged: () => Promise<void>; installed: Set<string> } = $props();
 	let mode = $state<'browse' | 'direct' | 'add'>();
 	let busy = $state(false);
 	let error = $state('');
@@ -12,6 +12,22 @@
 	let source = $state('');
 	let sources = $state<{ repository: string }[]>([]);
 	let snapshot = $state<{ repository: string; synced_at: string | null; commit?: string; entries: Release[] }>();
+	let selectedDigests = $state<Record<string,string>>({});
+	let listings = $derived.by(() => {
+		const groups = new Map<string, Release[]>();
+		const term = search.trim().toLowerCase();
+		for (const release of snapshot?.entries ?? []) {
+			if (![release.id, release.summary, release.repository, release.version, ...release.contributions]
+				.join(' ').toLowerCase().includes(term)) continue;
+			const versions = groups.get(release.id) ?? [];
+			versions.push(release);
+			groups.set(release.id, versions);
+		}
+		for (const versions of groups.values()) {
+			versions.sort((a,b) => b.version.localeCompare(a.version, 'en', {numeric: true}));
+		}
+		return groups;
+	});
 	type Choice = { tag?: string; version?: string; digest: string; id?: string; summary?: string; path?: string };
 	let versions = $state<Choice[]>([]);
 	let chosen = $derived(versions.find(v => (v.id ?? v.tag) === tag));
@@ -76,14 +92,28 @@
 		{#if snapshot?.synced_at}
 			<p>Last successful sync {new Date(snapshot.synced_at).toLocaleString()}</p>
 			<label>Search listings <input class={field} bind:value={search} type="search" /></label>
-			{#each snapshot.entries.filter(e => [e.id, e.summary, e.repository, e.version, ...e.contributions].join(' ').toLowerCase().includes(search.toLowerCase())) as entry}
+			{#each listings as [id, releases] (id)}
+				{@const entry = releases.find(r => r.digest === selectedDigests[id]) ?? releases.find(r => r.status === 'listed') ?? releases[0]}
 				<div class="space-y-1 border-t border-[var(--color-line)] py-2">
-					<strong>{entry.id} · {entry.version}</strong>
+					<strong>{id}</strong>
+					{#if releases.length > 1}
+						<label>Version <select class={field} aria-label={'Version of '+id} value={entry.digest}
+							onchange={e => selectedDigests[id] = e.currentTarget.value}>
+							{#each releases as release (release.digest)}
+								<option value={release.digest}>{release.version}{release.status === 'withdrawn' ? ' · Withdrawn' : ''}</option>
+							{/each}
+						</select></label>
+					{:else}<span> · {entry.version}</span>{/if}
 					<p>{entry.summary}</p>
 					<p>Published by {entry.repository} · Reviewed by {entry.reviewed_by}</p>
 					<p>Host API {entry.host_api} · {entry.runtime === 'static' ? 'Static package' : entry.runtime + ' · runs with the gateway OS identity'}</p>
 					{#if entry.status === 'withdrawn'}<p>Withdrawn · {entry.reason} <a class="underline" href={entry.advisory}>Advisory</a></p>
-					{:else}<button class={button} disabled={busy} onclick={() => run(() => stage(entry))}>Stage {entry.version}</button>{/if}
+					{/if}
+					{#if installed.has(id)}
+						<a class="underline" href={'#plugin-'+id}>Manage installation</a>
+					{:else if entry.status === 'listed'}
+						<button class={button} disabled={busy} onclick={() => run(() => stage(entry))}>Stage {entry.version}</button>
+					{/if}
 				</div>
 			{:else}<p>No matching plugins.</p>{/each}
 		{/if}
