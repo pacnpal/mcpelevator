@@ -19,10 +19,12 @@
 	let cancelButton = $state<HTMLButtonElement>();
 	let servers = $state<ServerSummary[]>([]);
 	let groups = $state<GroupInfo[]>([]);
-	let opened = $state(false);
+	let opened = $state(0);
 	let query = $state('');
 	let selected = $state('');
 	let status = $state('');
+	let serverStatus = $state('');
+	let groupStatus = $state('');
 	const commands = $derived.by(() => {
 		const commands: Command[] = servers.map(s => ({
 			label: s.name, detail: 'Server · ' + s.slug, href: '/server/' + encodeURIComponent(s.id)
@@ -42,7 +44,8 @@
 		for (const link of reference) commands.push({ ...link, detail: 'Reference' });
 		commands.push({label: 'Add server', detail: 'Action', href: '/add'});
 		for (const server of servers) {
-			if (server.urls.mcp) commands.push({label: 'Copy URL · ' + server.name, detail: server.slug, url: server.urls.mcp});
+			const url = server.urls.mcp ?? server.urls.rest;
+			if (url) commands.push({label: 'Copy URL · ' + server.name, detail: server.slug, url});
 			const action = primaryServerAction(server);
 			if (action === 'start' && server.state === 'running') continue;
 			const label = { start: 'Start', stop: 'Stop', retry: 'Retry' }[action];
@@ -65,27 +68,49 @@
 
 	$effect(() => {
 		if (!opened) return;
-		let cancelled = false;
-		status = 'Loading workloads…';
-		let timer: ReturnType<typeof setTimeout>;
-		async function refresh() {
-			const [serverList, groupList] = await Promise.allSettled([
-				listServers(), admin ? listGroups() : Promise.resolve([])
-			]);
-			if (cancelled) return;
-			servers = serverList.status === 'fulfilled' ? serverList.value : [];
-			groups = groupList.status === 'fulfilled' ? groupList.value : [];
-			status = [serverList.status === 'rejected' && 'Server list unavailable.',
-				groupList.status === 'rejected' && 'Group list unavailable.'].filter(Boolean).join(' ');
-			timer = setTimeout(refresh, SLOW_POLL_MS);
+		const controller = new AbortController();
+		const timers = new Set<ReturnType<typeof setTimeout>>();
+		servers = [];
+		groups = [];
+		serverStatus = 'Loading servers…';
+		groupStatus = '';
+
+		async function poll<T>(load: (signal: AbortSignal) => Promise<T[]>, update: (items: T[], failed: boolean) => void) {
+			const { signal } = controller;
+			try {
+				const items = await load(signal);
+				if (!signal.aborted) update(items, false);
+			} catch {
+				if (!signal.aborted) update([], true);
+			}
+			if (signal.aborted) return;
+			const timer = setTimeout(() => {
+				timers.delete(timer);
+				void poll(load, update);
+			}, SLOW_POLL_MS);
+			timers.add(timer);
 		}
-		void refresh();
-		return () => { cancelled = true; clearTimeout(timer); };
+
+		void poll(listServers, (items, failed) => {
+			servers = items;
+			serverStatus = failed ? 'Server list unavailable.' : '';
+		});
+		if (admin) void poll(listGroups, (items, failed) => {
+			groups = items;
+			groupStatus = failed ? 'Group list unavailable.' : '';
+		});
+		return () => {
+			controller.abort();
+			for (const timer of timers) clearTimeout(timer);
+		};
 	});
 	let dialog: HTMLDialogElement;
 	let trigger: HTMLButtonElement;
 	let search = $state<HTMLInputElement>();
 	let origin: HTMLElement | null = null;
+	let nextSession = 0;
+	let actionSession = 0;
+	let actionLabel = '';
 	const listId = $props.id();
 	const mac = navigator.platform.startsWith('Mac');
 
@@ -99,34 +124,55 @@
 
 	function open(caller = document.activeElement) {
 		origin = caller instanceof HTMLElement && caller !== document.body ? caller : trigger;
-		query = selected = pendingId = error = '';
-		servers = [];
-		groups = [];
-		flushSync(() => { opened = true; });
+		query = selected = pendingId = error = status = '';
+		flushSync(() => { opened = ++nextSession; });
 		dialog.showModal();
 		search?.focus();
 	}
 
 	async function choose(command: Command) {
-		if (busy) return;
+		if (busy && !('href' in command)) return;
 		if ('href' in command) {
 			dialog.close();
 			void goto(command.href);
 		} else if ('url' in command) {
+			const owner = opened;
 			busy = true;
-			const copied = await writeClipboard(command.url, dialog);
+			const copied = await writeClipboard(command.url, () => dialog.open && opened === owner ? dialog : null);
 			busy = false;
 			if (copied) {
-				dialog.close();
+				if (dialog.open && opened === owner) dialog.close();
 				flashToast('Endpoint URL copied', 'info');
-			} else {
+			} else if (dialog.open && opened === owner) {
 				status = 'Could not copy the endpoint URL.';
+			} else {
+				flashToast('Could not copy the endpoint URL.');
 			}
 		} else {
+			actionSession = opened;
+			actionLabel = command.label;
 			pendingId = commandId(command);
 			error = '';
 			void tick().then(() => cancelButton?.focus());
 		}
+	}
+
+	function finishAction() {
+		if (dialog.open && opened === actionSession) dialog.close();
+	}
+
+	function failAction(message: string) {
+		if (dialog.open && opened === actionSession && pending) error = message;
+		else flashToast(actionLabel + ': ' + message);
+	}
+
+	function cancelConfirmation() {
+		if (busy) {
+			dialog.close();
+			return;
+		}
+		pendingId = '';
+		void tick().then(() => search?.focus());
 	}
 
 	function navigate(event: KeyboardEvent) {
@@ -150,7 +196,6 @@
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
 			if (!dialog.open && document.querySelector('dialog[open]')) return;
 			event.preventDefault();
-			if (busy) return;
 			if (dialog.open) dialog.close();
 			else open();
 		} else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -161,7 +206,7 @@
 			if (field) { event.preventDefault(); field.focus(); }
 		} else if (dialog.open && event.key === 'Escape') {
 			event.preventDefault();
-			if (!busy) dialog.close();
+			dialog.close();
 		}
 	}
 </script>
@@ -175,8 +220,9 @@
 	</svg>
 	<span class="hidden md:inline">Jump to</span><kbd class="hidden md:inline">{mac ? '⌘K' : 'Ctrl K'}</kbd>
 </button>
-<dialog bind:this={dialog} aria-label="Command palette" class="palette" oncancel={event => { if (busy) event.preventDefault(); }} onclose={() => {
-	opened = false;
+<dialog bind:this={dialog} aria-label="Command palette" class="palette" onclose={() => {
+	if (dialog.open) return;
+	opened = 0;
 	(origin?.isConnected ? origin : trigger)?.focus();
 }}>
 	{#if opened}
@@ -186,12 +232,12 @@
 				<code class="text-xs text-ink-muted">{pending.server.slug}</code>
 				{#if error}<p role="alert" class="text-sm text-state-failed">{error}</p>{/if}
 				<div class="flex justify-end gap-2">
-					<button type="button" bind:this={cancelButton} disabled={busy} class="rounded-lg border border-line px-3 py-1.5"
-						onclick={() => { pendingId = ''; void tick().then(() => search?.focus()); }}>Cancel</button>
+					<button type="button" bind:this={cancelButton} class="rounded-lg border border-line px-3 py-1.5"
+						onclick={cancelConfirmation}>{busy ? 'Close' : 'Cancel'}</button>
 					{#if pending.action === 'restart'}
-						<RestartButton target={{kind: 'server', id: pending.server.id}} bind:busy onrestarted={() => dialog?.close()} onerror={message => error = message} />
+						<RestartButton target={{kind: 'server', id: pending.server.id}} bind:busy onrestarted={finishAction} onerror={failAction} />
 					{:else}
-						<ServerActionButton server={pending.server} bind:busy onchange={() => dialog?.close()} onerror={message => error = message} />
+						<ServerActionButton server={pending.server} bind:busy onchange={finishAction} onerror={failAction} />
 					{/if}
 				</div>
 			</div>
@@ -200,12 +246,12 @@
 				<input bind:this={search} type="search" role="combobox" aria-label="Search commands" aria-expanded="true" aria-autocomplete="list"
 					aria-controls={listId} aria-activedescendant={results.length ? listId + '-' + index : undefined}
 					value={query} oninput={e => { query = e.currentTarget.value; selected = ''; }} onkeydown={navigate} placeholder="Search servers, groups, pages or actions" class="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-ink" />
-				<button type="button" class="rounded-lg px-2 py-2 text-sm" aria-label="Close command palette" disabled={busy} onclick={() => dialog.close()}>Esc</button>
+				<button type="button" class="rounded-lg px-2 py-2 text-sm" aria-label="Close command palette" onclick={() => dialog.close()}>Esc</button>
 			</div>
-			<p role="status" class="px-4 py-2 text-xs text-ink-muted">{status || (results.length ? results.length + (results.length === 1 ? ' result' : ' results') : 'No matching commands')}</p>
+			<p role="status" class="px-4 py-2 text-xs text-ink-muted">{status || [serverStatus, groupStatus].filter(Boolean).join(' ') || (results.length ? results.length + (results.length === 1 ? ' result' : ' results') : 'No matching commands')}</p>
 			<div id={listId} role="listbox" aria-label="Commands" class="min-h-0 max-h-[54dvh] overflow-y-auto px-2 pb-2">
 				{#each results as command, i (commandId(command))}
-					<button type="button" role="option" aria-selected={i === index} aria-keyshortcuts={i < 9 ? `Alt+${i+1}` : undefined} id={listId + '-' + i} tabindex="-1"
+					<button type="button" role="option" aria-disabled={busy && !('href' in command)} aria-selected={i === index} aria-keyshortcuts={i < 9 ? `Alt+${i+1}` : undefined} id={listId + '-' + i} tabindex="-1"
 						class="option" onclick={() => choose(command)}>
 						<span class="min-w-0"><strong class="block break-words">{command.label}</strong><small>{command.detail}</small></span>
 						{#if i < 9}<kbd aria-hidden="true">{mac ? '⌥' : 'Alt+'}{i+1}</kbd>{:else if i === index}<kbd aria-hidden="true">↵</kbd>{/if}

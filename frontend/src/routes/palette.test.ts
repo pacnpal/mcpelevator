@@ -7,19 +7,26 @@ const go = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ goto: go }));
 
 let shell: ReturnType<typeof mount>;
-const server = (id: string, name: string, enabled = true) => ({
+const server = (
+	id: string,
+	name: string,
+	enabled = true,
+	urls: {mcp: string | null; rest: string | null} = {mcp: 'https://edge.example/s/mcp-' + id + '/mcp', rest: null}
+) => ({
 	id, name, slug: 'mcp-' + id, enabled, state: enabled ? 'running' : 'stopped',
-	urls: {mcp: 'https://edge.example/s/mcp-' + id + '/mcp'}, startup_status: null
+	urls, startup_status: null
 });
 let servers: ReturnType<typeof server>[];
 let requests: string[];
 let writes: string[];
-async function render(role: 'admin' | 'member' = 'member') {
+async function render(role: 'admin' | 'member' = 'member', intercept?: (url: string, init?: RequestInit) => Promise<Response> | undefined) {
 	requests = [];
 	writes = [];
 	servers = [server('alpha', 'Documentation'), server('beta', 'Document store', false)];
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		requests.push(url);
+		const response = intercept?.(url, init);
+		if (response) return response;
 		if (url === '/api/auth/status') return Response.json({authenticated: true, enforced: true, user: {id: 'u', name: 'Sam', role}});
 		if (init?.method === 'POST') {
 			writes.push(url);
@@ -165,8 +172,11 @@ it('lets the operator cancel or confirm a restart of an enabled server', async (
 	await vi.waitFor(() => expect(writes).toEqual(['/api/servers/alpha/restart']));
 });
 
-it('copies the advertised URL for the selected workload', async () => {
+it('prefers the advertised MCP URL for a workload that also exposes REST', async () => {
 	await render();
+	servers = [server('beta', 'Document store', true, {
+		mcp: 'https://edge.example/s/mcp-beta/mcp', rest: '/s/mcp-beta/rest'
+	})];
 	const writeText = vi.fn().mockResolvedValue(undefined);
 	vi.stubGlobal('navigator', {platform:'', clipboard:{writeText}});
 	key(window, 'k', {ctrlKey:true});
@@ -202,4 +212,161 @@ it('runs the advertised result shortcut within the open palette', async () => {
 	expect(options()[1].getAttribute('aria-keyshortcuts')).toBe('Alt+2');
 	key(input()!, '2', {altKey:true, code:'Digit2'});
 	expect(go).toHaveBeenCalledWith('/server/beta');
+});
+
+it('copies the advertised REST URL when a server only exposes REST', async () => {
+	await render();
+	servers = [server('rest', 'REST fixture', true, {mcp: null, rest: '/s/rest/openapi.json'})];
+	const writeText = vi.fn().mockResolvedValue(undefined);
+	vi.stubGlobal('navigator', {platform: '', clipboard: {writeText}});
+	key(window, 'k', {ctrlKey: true});
+	searchFor('copy url REST fixture');
+	await vi.waitFor(() => expect(options()).toHaveLength(1));
+	key(input()!, 'Enter');
+	await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('/s/rest/openapi.json'));
+});
+
+it('keeps server actions current while a group request stalls and drops the dismissed group response', async () => {
+	const group = Promise.withResolvers<Response>();
+	let groupSignal: AbortSignal | null | undefined;
+	await render('admin', (url, init) => {
+		if (url === '/api/groups' && !groupSignal) {
+			groupSignal = init?.signal;
+			return group.promise;
+		}
+	});
+	vi.useFakeTimers();
+	key(window, 'k', {ctrlKey: true});
+	searchFor('stop documentation');
+	await vi.waitFor(() => expect(options()).toHaveLength(1));
+	key(input()!, 'Enter');
+	expect(document.querySelector('dialog[open] h2')?.textContent).toBe('Stop Documentation?');
+	servers = [server('alpha', 'Documentation', false)];
+	await vi.advanceTimersByTimeAsync(5000);
+	searchFor('start documentation');
+	expect(options()).toHaveLength(1);
+	key(input()!, 'Escape');
+	expect(groupSignal?.aborted).toBe(true);
+	key(window, 'k', {ctrlKey: true});
+	searchFor('data-team');
+	await vi.waitFor(() => expect(options()).toHaveLength(2));
+	group.resolve(Response.json([{name: 'old-team', members: '*', url: '/g/old-team/mcp'}]));
+	await vi.advanceTimersByTimeAsync(1);
+	expect(options()).toHaveLength(2);
+	searchFor('old-team');
+	expect(options()).toHaveLength(0);
+});
+
+it('can escape an unfinished clipboard write and use the reopened search after it completes', async () => {
+	await render();
+	const copy = Promise.withResolvers<void>();
+	const writeText = vi.fn(() => copy.promise);
+	vi.stubGlobal('navigator', {platform: '', clipboard: {writeText}});
+	pageSearch().focus();
+	key(pageSearch(), 'k', {ctrlKey: true});
+	searchFor('copy url mcp-beta');
+	await vi.waitFor(() => expect(options()).toHaveLength(1));
+	key(input()!, 'Enter');
+	key(input()!, 'Enter');
+	expect(writeText).toHaveBeenCalledTimes(1);
+	key(input()!, 'Escape');
+	expect(document.querySelector('dialog[open]')).toBeNull();
+	expect(document.activeElement).toBe(pageSearch());
+	key(pageSearch(), 'k', {ctrlKey: true});
+	searchFor('Catalog');
+	copy.resolve();
+	await vi.waitFor(() => expect(document.body.textContent).toContain('Endpoint URL copied'));
+	expect(document.activeElement).toBe(input());
+	expect(input()?.value).toBe('Catalog');
+	key(input()!, 'Enter');
+	expect(go).toHaveBeenCalledWith('/catalog');
+});
+
+it('allows native cancel during Start and keeps a later search open when the single request succeeds', async () => {
+	const start = Promise.withResolvers<Response>();
+	const dispatches: string[] = [];
+	await render('member', (url, init) => {
+		if (init?.method === 'POST') {
+			dispatches.push(url);
+			return start.promise;
+		}
+	});
+	pageSearch().focus();
+	key(pageSearch(), 'k', {ctrlKey: true});
+	searchFor('start mcp-beta');
+	await vi.waitFor(() => expect(options()).toHaveLength(1));
+	key(input()!, 'Enter');
+	const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
+	const button = [...dialog.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Start')!;
+	button.click();
+	button.click();
+	await vi.waitFor(() => expect(dispatches).toEqual(['/api/servers/beta/enable']));
+	if (dialog.dispatchEvent(new Event('cancel', {cancelable: true}))) dialog.close();
+	flushSync();
+	expect(dialog.open).toBe(false);
+	expect(document.activeElement).toBe(pageSearch());
+	key(pageSearch(), 'k', {ctrlKey: true});
+	searchFor('start mcp-beta');
+	await vi.waitFor(() => expect(options()[0]?.getAttribute('aria-disabled')).toBe('true'));
+	start.resolve(Response.json(server('beta', 'Document store')));
+	await vi.waitFor(() => expect(options()[0]?.getAttribute('aria-disabled')).toBe('false'));
+	expect(input()?.value).toBe('start mcp-beta');
+	expect(document.activeElement).toBe(input());
+	searchFor('Catalog');
+	key(input()!, 'Enter');
+	expect(go).toHaveBeenCalledWith('/catalog');
+});
+
+it('reports a failed restart after Escape without replacing the new search or repeating the restart', async () => {
+	const restart = Promise.withResolvers<Response>();
+	const dispatches: string[] = [];
+	await render('member', (url, init) => {
+		if (init?.method === 'POST') {
+			dispatches.push(url);
+			return restart.promise;
+		}
+	});
+	pageSearch().focus();
+	key(pageSearch(), 'k', {ctrlKey: true});
+	searchFor('restart documentation');
+	await vi.waitFor(() => expect(options()).toHaveLength(1));
+	key(input()!, 'Enter');
+	const button = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(b => b.textContent?.trim() === 'Restart')!;
+	button.click();
+	await vi.waitFor(() => expect(dispatches).toEqual(['/api/servers/alpha/restart']));
+	key(window, 'Escape');
+	expect(document.activeElement).toBe(pageSearch());
+	key(pageSearch(), 'k', {ctrlKey: true});
+	searchFor('restart documentation');
+	await vi.waitFor(() => expect(options()).toHaveLength(1));
+	key(input()!, 'Enter');
+	expect(input()).toBeTruthy();
+	searchFor('Catalog');
+	restart.resolve(Response.json({detail: 'Restart rejected by fixture'}, {status: 409}));
+	await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Restart rejected by fixture'));
+	expect(input()?.value).toBe('Catalog');
+	expect(document.activeElement).toBe(input());
+	expect(dispatches).toEqual(['/api/servers/alpha/restart']);
+});
+
+it('reports a clipboard rejection without running the fallback in a later dialog', async () => {
+	await render();
+	const copy = Promise.withResolvers<void>();
+	vi.stubGlobal('navigator', {platform: '', clipboard: {writeText: () => copy.promise}});
+	key(window, 'k', {ctrlKey: true});
+	searchFor('copy url mcp-beta');
+	await vi.waitFor(() => expect(options()).toHaveLength(1));
+	key(input()!, 'Enter');
+	key(input()!, 'Escape');
+	key(window, 'k', {ctrlKey: true});
+	searchFor('Catalog');
+	const select = vi.spyOn(HTMLTextAreaElement.prototype, 'select');
+	try {
+		copy.reject(new Error('Clipboard permission denied'));
+		await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not copy'));
+		expect(select).not.toHaveBeenCalled();
+		expect(document.activeElement).toBe(input());
+	} finally {
+		select.mockRestore();
+	}
 });
