@@ -37,7 +37,7 @@ Expand a state to see its servers. The 24-hour calls chart marks recorded unheal
 
 [First-run setup](docs/screenshots/first-client.png) guides an administrator through adding a Server, starting it, copying its URL, connecting a client and protecting the endpoint with a token.
 
-![Servers dashboard — Memory, Filesystem, Time and a remote proxy running, one stopped, each with runner badge and copy/start/stop controls](docs/screenshots/servers.png)
+![Servers dashboard — fleet overview with requests, exposure, and server lifecycle controls](docs/screenshots/servers.png)
 
 <table>
   <tr>
@@ -57,6 +57,7 @@ Expand a state to see its servers. The 24-hour calls chart marks recorded unheal
     <td><img src="docs/screenshots/users.png" alt="Users and their access controls"><br><b>Users</b> — manage accounts, linked identities and login credentials.</td>
   </tr>
   <tr>
+    <td><img src="docs/screenshots/server-detail.png" alt="Memory server Overview with Ready status, endpoint, and client connection instructions"><br><b>Server Overview</b> — copy the endpoint or choose a client recipe.</td>
     <td><img src="docs/screenshots/sso.png" alt="OpenID Connect provider configuration"><br><b>Single sign-on</b> — configure the provider, access rules and SCIM provisioning.</td>
   </tr>
   <tr>
@@ -74,7 +75,9 @@ Expand a state to see its servers. The 24-hour calls chart marks recorded unheal
 </table>
 
 <details>
-<summary>Mobile</summary>
+<summary>Dark theme and mobile</summary>
+
+<img src="docs/screenshots/servers-dark.png" alt="Servers dashboard in the Dark theme">
 
 <img src="docs/screenshots/servers-mobile.png" alt="Servers dashboard on a phone-width viewport" width="360">
 
