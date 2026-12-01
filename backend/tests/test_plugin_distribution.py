@@ -39,6 +39,8 @@ class Releases:
         self.downloads = 0
         self.manifests = {}
         self.folder_index = None
+        self.source_commits = None
+        self.trees = {}
 
     def publish(self, doc, *, scoped=False):
         data = json.dumps(doc).encode()
@@ -111,17 +113,24 @@ class Releases:
         elif suffix == "branches/main":
             obj = {"commit": {"sha": self.commit}}
         elif suffix.startswith("git/trees/"):
+            ref = rest[-1]
+            files = self.manifests if ref == "HEAD" else self.trees[ref]
             obj = {"truncated": False, "tree": [
                 {"path": p, "mode": "100644", "type": "blob", "size": len(d),
-                 "sha": hashlib.sha1(d).hexdigest()} for p, d in self.manifests.items()
+                 "sha": hashlib.sha1(d).hexdigest()} for p, d in files.items()
             ]}
         elif suffix.startswith("git/blobs/"):
-            return httpx.Response(200, content=next(d for d in self.manifests.values()
+            return httpx.Response(200, content=next(d for files in (self.manifests, *self.trees.values()) for d in files.values()
                                                     if suffix.endswith(hashlib.sha1(d).hexdigest())))
         elif suffix == "contents/v2/index.json":
             if self.folder_index is None:
                 return httpx.Response(404)
             obj = {"schema_version": 2, "entries": self.folder_index}
+        elif suffix == "contents/v2/sources.json":
+            assert request.url.params["ref"] == self.commit
+            if self.source_commits is None:
+                return httpx.Response(404)
+            obj = self.source_commits
         elif suffix == "contents/v1/index.json":
             assert request.url.params["ref"] == self.commit
             obj = {"schema_version": 1, "entries": self.index}
@@ -594,6 +603,37 @@ def test_yaml_repository_discovery_staging_updates_and_registry_review(isolated,
         assert state(offline)["selected"] == updated.digest
         approve(offline, SimpleNamespace(**studio)).raise_for_status()
         assert state(offline)["selected"] == studio["digest"]
+
+
+def test_reviewed_version_stages_after_publisher_changes(isolated, github):
+    descriptor = dict(namespace="org.example", name="studio", version="0.3.0", summary="Client example",
+                      license="MIT", support="https://example.org/issues",
+                      manifest={"kind": "client.recipe@1", "urlField": "url", "credentialField": "token"})
+    path = "studio/plugin.yml"
+    github.manifests[path] = json.dumps(descriptor).encode()
+    commit = "c" * 40
+    github.trees[commit] = github.manifests.copy()
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        row, = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
+        row.pop("name")
+        github.folder_index = [{**row, "status": "listed", "reviewed_by": "Community maintainers"}]
+        body = {k: row[k] for k in ("id", "version", "digest")} | {"url": PUBLISHER, "registry": COMMUNITY}
+        github.manifests[path] = json.dumps({**descriptor, "version": "0.3.1"}).encode()
+        github.source_commits = {row["digest"]: commit}
+        result = client.post(API + "/stage", json=body)
+        assert result.status_code == 204, result.text
+        staged = state(client)
+        assert staged["staged"] == row["digest"] and staged["selected"] is None
+        assert staged["releases"][row["digest"]]["version"] == "0.3.0"
+
+        github.source_commits = {row["digest"]: "HEAD"}
+        assert client.post(API + "/stage", json=body).status_code == 422
+        github.source_commits = {}
+        assert client.post(API + "/stage", json=body).status_code == 422
+        github.source_commits = {row["digest"]: commit}
+        github.trees[commit][path] = json.dumps({**descriptor, "manifest": {
+            **descriptor["manifest"], "urlField": "changed"}}).encode()
+        assert client.post(API + "/stage", json=body).status_code == 409
 
 
 @pytest.mark.parametrize(("worker", "continuation", "expected"), [

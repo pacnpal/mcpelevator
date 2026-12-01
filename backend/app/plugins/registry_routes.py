@@ -322,8 +322,11 @@ def stage(body: Selection, session: Database, principal: Admin):
         else:
             if not body.id or not body.version:
                 raise HTTPException(422, "Select a plugin and version from the repository")
-            selected = github.folder_packages(repository, identity=body.id).get(body.id)
+            commit = github.reviewed_commit(snapshot, entry["digest"]) if entry else None
+            selected = github.folder_packages(repository, identity=body.id, commit=commit).get(body.id)
             if selected is None or selected[0].version != body.version:
+                if commit:
+                    raise HTTPException(409, "The reviewed source commit does not contain the listed plugin version")
                 raise HTTPException(409, "The publisher changed this version. Refresh the plugin list.")
             release, data, _ = selected
     if (body.id is not None and body.id != release.id) or (

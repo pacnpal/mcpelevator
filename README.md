@@ -867,7 +867,7 @@ Open **Instance → Plugins** as an administrator.
 
 | Entry point | How to use it |
 |---|---|
-| Browse registries | Choose the community registry, search for a package, compare its publisher and registry reviewer, and stage an exact version. |
+| Browse registries | Choose the community registry, search for a package, compare its publisher and registry reviewer, and stage an exact version. A source-pinned listing installs from the publisher commit recorded at review. |
 | Install from GitHub | Paste a public publisher repository, choose **Find plugins**, then select a plugin and version. The gateway labels this acquisition **Direct from publisher**. |
 | Add registry | Enter a public GitHub repository that publishes a v2 index. The gateway verifies the repository identity on refresh. |
 | Offline mount | Place the SDK-packed file at `<data_dir>/plugins/<namespace>/<name>.json` and review it in Plugins. |

@@ -9,10 +9,13 @@ from urllib.parse import quote
 import httpx
 import yaml
 from sdk.mcpe_recipe.publisher import descriptor, manifest_path, pack_source, source_file
-from app.plugins.distribution import ASSET, Index, Release, RepositoryIndex, RepositoryPackage, inspect_package
+from app.plugins.distribution import (
+    ASSET, SOURCE_COMMITS_PATH, Commit, Index, Release, RepositoryIndex, RepositoryPackage,
+    SourceCommits, inspect_package,
+)
 from app.plugins.mount import MAX_PACKAGE_BYTES
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 COMMUNITY = "mcpelevator/plugin-registry"
 COMMUNITY_IDS = (363257414, 1478158232)
@@ -112,9 +115,28 @@ class GitHub:
             raise ValueError("Repository moved or is not public")
         return repo
 
-    def folder_packages(self, repository, *, identity=None):
+    def default_commit(self, repo):
+        branch = quote(repo["default_branch"], safe="")
+        return TypeAdapter(Commit).validate_python(
+            self.json(f"/repos/{repo['full_name']}/branches/{branch}")["commit"]["sha"]
+        )
+
+    def reviewed_commit(self, snapshot, digest):
+        raw, _ = self.read(
+            f"/repos/{snapshot['repository']}/contents/{SOURCE_COMMITS_PATH}?ref={snapshot['revision']}",
+            accept="application/vnd.github.raw+json", optional=True,
+        )
+        if raw is None:
+            return None  # Registries predating source pins can still serve matching bytes.
+        commits = SourceCommits.model_validate_json(raw).root
+        if digest not in commits:
+            raise ValueError("The registry has no reviewed source commit for this package")
+        return commits[digest]
+
+    def folder_packages(self, repository, *, identity=None, commit=None):
         repo = self.repository(repository)
-        tree = self.json(f"/repos/{repository}/git/trees/HEAD?recursive=1")
+        ref = "HEAD" if commit is None else TypeAdapter(Commit).validate_python(commit)
+        tree = self.json(f"/repos/{repository}/git/trees/{ref}?recursive=1")
         if tree["truncated"]:
             raise ValueError("GitHub returned an incomplete repository tree")
         files = {f["path"]: f for f in tree["tree"] if f["type"] == "blob" and f["mode"] in {"100644", "100755"}}
@@ -279,23 +301,21 @@ class GitHub:
             raise ValueError(
                 "Registry ownership changed. Review the source before adding it again."
             )
-        raw, etag = self.read(f"/repos/{name}/contents/v2/index.json",
-                              accept="application/vnd.github.raw+json", optional=True,
-                              etag=(previous or {}).get("etag") if (previous or {}).get("schema_version") == 2 else None)
+        revision = self.default_commit(repo)
+        cached = previous if previous and previous.get("revision") == revision else {}
+        raw, etag = self.read(
+            f"/repos/{name}/contents/v2/index.json?ref={revision}",
+            accept="application/vnd.github.raw+json", optional=True,
+            etag=cached.get("etag") if cached.get("schema_version") == 2 else None,
+        )
         if raw is None and etag:
             return previous.copy()
         if raw is not None:
             index = RepositoryIndex.model_validate_json(raw)
-            revision = hashlib.sha256(raw).hexdigest()
         else:
-            branch = quote(repo["default_branch"], safe="")
-            commit = self.json(f"/repos/{name}/branches/{branch}")["commit"]["sha"]
-            if not re.fullmatch("[0-9a-f]{40}", commit):
-                raise ValueError("Invalid registry snapshot commit")
-            raw, _ = self.read(f"/repos/{name}/contents/v1/index.json?ref={commit}",
+            raw, _ = self.read(f"/repos/{name}/contents/v1/index.json?ref={revision}",
                                accept="application/vnd.github.raw+json")
             index = Index.model_validate_json(raw)
-            revision = commit
         return {
             "repository": name,
             "owner_id": ids[0],
