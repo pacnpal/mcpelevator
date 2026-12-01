@@ -122,6 +122,10 @@ class ServerSummary(BaseModel):
     owner_name: Optional[str] = None
 
 
+class ListedServer(ServerSummary):
+    can_start: bool
+
+
 class OAuthStatus(BaseModel):
     """Upstream-OAuth state for a remote server, surfaced so the UI can prompt the
     operator to authenticate (and warn when a re-auth is due)."""

@@ -3,7 +3,7 @@
 import pytest
 from app.config import get_settings
 from app.main import app
-from conftest import LOOPBACK
+from conftest import LOOPBACK, mint_token
 from fastapi.testclient import TestClient
 from test_blueprints import approve, author
 from test_blueprints import install as mount_blueprint
@@ -93,6 +93,47 @@ def test_blueprint_creates_disabled_server_on_existing_runner(client, wizard):
         "https://upstream.example/mcp",
         False,
     )
+
+
+def test_listing_restored_bindings_never_changes_the_env_key(client, wizard, tmp_path):
+    from cryptography.fernet import Fernet
+    from sqlmodel import Session
+
+    from app import sealed
+    from app.db import get_engine, repo
+
+    server_id = commit(client, preview(client).json()).json()["id"]
+    ordinary = client.post(SERVERS, json={
+        "name": "Ordinary", "runner": "command", "command": "echo", "enabled": False,
+    }).json()["id"]
+    # A restored database contains ciphertext from the original installation.
+    key = Fernet.generate_key()
+    with Session(get_engine()) as session:
+        row = repo.get_server(session, server_id)
+        row.env = {"Authorization": sealed.PREFIX + Fernet(key).encrypt(b"fixture").decode()}
+        session.add(row)
+        session.commit()
+
+    def check(available):
+        result = client.get(SERVERS)
+        result.raise_for_status()
+        rows = {s["id"]: s["can_start"] for s in result.json()}
+        assert rows[server_id] is available
+        assert rows[ordinary] is True
+
+    key_file = tmp_path / "env.key"
+    check(False)
+    assert not key_file.exists()
+    key_file.write_bytes(b"invalid restored key")
+    check(False)
+    assert key_file.read_bytes() == b"invalid restored key"
+    key_file.unlink()
+    key_file.mkdir()
+    check(False)
+    assert key_file.is_dir()
+    key_file.rmdir()
+    key_file.write_bytes(key)
+    check(True)
 
 
 def test_missing_binding_prevents_enabling_the_server(client, wizard):
@@ -190,6 +231,29 @@ def test_restricted_member_cannot_preview_local_plan(
     ada, _ = member_credentials
     denied = preview(client, ada)
     assert denied.status_code == 403, denied.text
+
+
+def test_list_reflects_revoked_local_runner_permission(client, local_wizard, member_credentials):
+    owner, _ = member_credentials
+    admin = {"Authorization": "Bearer " + mint_token("control")}
+    owner_id = client.get("/api/auth/status", headers=owner).json()["user"]["id"]
+    user_path = f"/api/users/{owner_id}"
+    client.patch(user_path, headers=admin, json={"local_runners": True}).raise_for_status()
+    plan = preview(client, owner)
+    plan.raise_for_status()
+    created = commit(client, plan.json(), owner)
+    created.raise_for_status()
+    server_id = created.json()["id"]
+
+    def can_start(headers):
+        servers = client.get(SERVERS, headers=headers).json()
+        return next(server for server in servers if server["id"] == server_id)["can_start"]
+
+    assert can_start(owner) is True
+    client.patch(user_path, headers=admin, json={"local_runners": False}).raise_for_status()
+    assert can_start(owner) is False
+    assert can_start(admin) is True
+    assert client.post(f"{SERVERS}/{server_id}/enable", headers=owner).status_code == 403
 
 
 def test_preview_and_enable_apply_effective_docker_runner(client, mount_blueprint):

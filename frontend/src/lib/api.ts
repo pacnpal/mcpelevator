@@ -28,6 +28,7 @@ import type {
 	ServerCreate,
 	ServerDetail,
 	ServerSummary,
+	ListedServer,
 	ServerUpdate,
 	ServerUsage,
 	SettingsInfo,
@@ -182,8 +183,8 @@ export function getHealth(): Promise<HealthResponse> {
 	return request<HealthResponse>('/health');
 }
 
-export function listServers(signal?: AbortSignal): Promise<ServerSummary[]> {
-	return request<ServerSummary[]>('/servers', { signal });
+export function listServers(signal?: AbortSignal): Promise<ListedServer[]> {
+	return request<ListedServer[]>('/servers', { signal });
 }
 
 /** `includeDocument`: also return an openapi server's stored document or a graphql

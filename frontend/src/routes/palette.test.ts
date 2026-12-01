@@ -14,7 +14,7 @@ const server = (
 	urls: {mcp: string | null; rest: string | null} = {mcp: 'https://edge.example/s/mcp-' + id + '/mcp', rest: null}
 ) => ({
 	id, name, slug: 'mcp-' + id, enabled, state: enabled ? 'running' : 'stopped',
-	urls, startup_status: null
+	urls, startup_status: null, can_start: !enabled
 });
 let servers: ReturnType<typeof server>[];
 let requests: string[];
@@ -119,6 +119,23 @@ it('offers the same pages as the sidebar and withholds admin settings for member
 	expect(go).toHaveBeenCalledWith('/add');
 });
 
+it.each(['member', 'admin'] as const)('opens the Theme chooser from keyboard search for a %s', async role => {
+	await render(role);
+	key(window, 'k', {ctrlKey: true});
+	searchFor('Theme');
+	expect(options()).toHaveLength(1);
+	key(input()!, 'Enter');
+	const chooser = document.querySelector<HTMLSelectElement>('details[open] select[aria-label="Theme"]')!;
+	await vi.waitFor(() => expect(document.activeElement).toBe(chooser));
+	chooser.value = 'dark';
+	chooser.dispatchEvent(new Event('change', {bubbles: true}));
+	expect(localStorage.getItem('mcpe-theme')).toBe('dark');
+	key(chooser, 'Escape');
+	expect(document.activeElement?.getAttribute('aria-label')).toBe('User menu');
+	localStorage.removeItem('mcpe-theme');
+	delete document.documentElement.dataset.theme;
+});
+
 it('locates runtime settings by their control names', async () => {
 	await render('admin');
 	key(window, 'k', {ctrlKey:true});
@@ -146,6 +163,21 @@ it('opens the named group on the group management page for an admin', async () =
 	expect(go).toHaveBeenCalledWith('/groups#group-row-data-team');
 });
 
+it('offers Start only for servers the current viewer can enable', async () => {
+	await render('member', url => {
+		if (url !== '/api/servers') return;
+		return Promise.resolve(Response.json([
+			{...server('allowed', 'Allowed', false), can_start: true},
+			{...server('restricted', 'Restricted', false), can_start: false},
+			{...server('unknown', 'Unknown', false), can_start: undefined}
+		]));
+	});
+	key(window, 'k', {ctrlKey:true});
+	searchFor('Start');
+	await vi.waitFor(() => expect(options().map(el => el.querySelector('strong')?.textContent))
+		.toEqual(['Start Allowed']));
+});
+
 it('requires confirmation to stop a running server and offers no Start on that server', async () => {
 	await render();
 	key(window, 'k', {ctrlKey:true});
@@ -157,7 +189,10 @@ it('requires confirmation to stop a running server and offers no Start on that s
 	key(input()!, 'Enter');
 	expect(writes).toEqual([]);
 	const dialog = document.querySelector('dialog[open]')!;
-	expect(dialog.textContent).toContain('Stop Documentation?');
+	await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Cancel'));
+	const name = document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent
+		?? dialog.getAttribute('aria-label');
+	expect(name).toBe('Stop Documentation?');
 	const stop = [...dialog.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Stop')!;
 	stop.click();
 	await vi.waitFor(() => expect(writes).toEqual(['/api/servers/alpha/disable']));

@@ -18,8 +18,6 @@ the keys to re-enter.
 
 from __future__ import annotations
 
-from functools import lru_cache
-
 from cryptography.fernet import Fernet, InvalidToken
 
 from app.config import get_settings
@@ -37,26 +35,21 @@ def _valid_key(key: bytes) -> bool:
         return False
 
 
-@lru_cache
-def _fernet() -> Fernet:
-    return Fernet(
-        secret_file(get_settings().data_dir / "env.key", Fernet.generate_key, _valid_key)
-    )
-
-
 def is_sealed(value: object) -> bool:
     return isinstance(value, str) and value.startswith(PREFIX)
 
 
 def seal(value: str) -> str:
-    return PREFIX + _fernet().encrypt(value.encode()).decode()
+    key = secret_file(get_settings().data_dir / "env.key", Fernet.generate_key, _valid_key)
+    return PREFIX + Fernet(key).encrypt(value.encode()).decode()
 
 
 def _opened(token: str) -> str | None:
     """A sealed value's plaintext, or None when the key can't decrypt it."""
     try:
-        return _fernet().decrypt(token[len(PREFIX):].encode()).decode()
-    except InvalidToken:
+        key = (get_settings().data_dir / "env.key").read_bytes()
+        return Fernet(key).decrypt(token[len(PREFIX):].encode()).decode()
+    except (OSError, ValueError, InvalidToken):
         return None
 
 

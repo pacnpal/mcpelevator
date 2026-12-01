@@ -89,6 +89,11 @@ export interface ServerSummary {
 	owner_name?: string | null;
 }
 
+export interface ListedServer extends ServerSummary {
+	/** The current viewer and configuration permit starting this stopped server. */
+	can_start: boolean;
+}
+
 /** A tool discovered on a running server. */
 export interface ServerTool {
 	/** Opaque dashboard context for a published comparison. */

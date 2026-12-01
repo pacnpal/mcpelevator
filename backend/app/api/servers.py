@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import timezone
+from functools import cache
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -40,6 +42,7 @@ from app.api.schemas import (
     GraphqlPreviewRequest,
     OpenapiPreview,
     OpenapiPreviewRequest,
+    ListedServer,
     ServerClone,
     ServerCreate,
     ServerDetail,
@@ -237,6 +240,13 @@ def _fresh(session: Session, principal: Principal) -> Principal:
     return fresh
 
 
+def _require_start_access(
+    session: Session, server: Server, principal: Principal, load_approved: Callable[[], dict] | None = None
+) -> None:
+    publication.require_dependencies(session, server, load_approved)
+    if server.required_env is not None:
+        policy.require_runner_allowed(principal, service.effective_runner(server.runner, server.command))
+
 
 def _set_enabled_visible(
     session: Session, server_id: str, principal: Principal, enabled: bool
@@ -251,9 +261,7 @@ def _set_enabled_visible(
         fresh = _fresh(session, principal)
         server = policy.require_visible_server(fresh, repo.get_server(session, server_id))
         if enabled:
-            publication.require_dependencies(session, server)
-            if server.required_env is not None:
-                policy.require_runner_allowed(fresh, service.effective_runner(server.runner, server.command))
+            _require_start_access(session, server, fresh)
         return service.set_enabled(session, server_id, enabled)
 
 
@@ -463,7 +471,20 @@ async def shell_summary(
     return summary
 
 
-@router.get("/servers", response_model=list[ServerSummary])
+def _can_start(
+    session: Session, server: Server, principal: Principal, load_approved: Callable[[], dict]
+) -> bool:
+    if server.enabled:
+        return False
+    try:
+        _require_start_access(session, server, principal, load_approved)
+        service.require_startable(session, server)
+    except (ValueError, HTTPException):
+        return False
+    return True
+
+
+@router.get("/servers", response_model=list[ListedServer])
 async def list_servers(
     request: Request,
     session: Session = Depends(get_session),
@@ -472,7 +493,18 @@ async def list_servers(
     sup = request.app.state.supervisor
     base = copy_base_url(request)
     servers = policy.visible_servers(principal, repo.list_servers(session))
-    return [_summary(s, sup, session, base) for s in servers]
+
+    @cache
+    def load_approved():
+        return publication.approved_packages(session)
+
+    return [
+        ListedServer(
+            **_summary(server, sup, session, base).model_dump(),
+            can_start=_can_start(session, server, principal, load_approved),
+        )
+        for server in servers
+    ]
 
 
 @router.get("/servers/export", response_model=portable.ServerExport)

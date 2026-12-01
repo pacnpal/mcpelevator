@@ -4,20 +4,20 @@
 	import { goto } from '$app/navigation';
 	import { listGroups, listServers } from '#lib/api.js';
 	import { groupsHref, navigationSections, reference } from '#lib/navigation.js';
-	import type { GroupInfo, ServerSummary } from '#lib/types.js';
+	import type { GroupInfo, ListedServer, ServerSummary } from '#lib/types.js';
 	import { SLOW_POLL_MS, primaryServerAction, type PrimaryServerAction } from '#lib/startup.js';
 	import RestartButton from './RestartButton.svelte';
 	import ServerActionButton from './ServerActionButton.svelte';
 	import { tick, flushSync } from 'svelte';
 
-	let { admin }: { admin: boolean } = $props();
+	let { admin, ontheme }: { admin: boolean; ontheme: () => void } = $props();
 	type Lifecycle = { action: PrimaryServerAction | 'restart'; server: ServerSummary };
-	type Command = { label: string; detail: string } & ({ href: string } | { url: string } | Lifecycle);
+	type Command = { label: string; detail: string } & ({ href: string } | { url: string } | { theme: true } | Lifecycle);
 	let pendingId = $state('');
 	let error = $state('');
 	let busy = $state(false);
 	let cancelButton = $state<HTMLButtonElement>();
-	let servers = $state<ServerSummary[]>([]);
+	let servers = $state<ListedServer[]>([]);
 	let groups = $state<GroupInfo[]>([]);
 	let opened = $state(0);
 	let query = $state('');
@@ -44,12 +44,13 @@
 			}
 		}
 		for (const link of reference) commands.push({ ...link, detail: 'Reference' });
+		commands.push({theme: true, label: 'Theme', detail: 'User menu setting'});
 		commands.push({label: 'Add server', detail: 'Action', href: '/add'});
 		for (const server of servers) {
 			const url = server.urls.mcp ?? server.urls.rest;
 			if (url) commands.push({label: 'Copy URL · ' + server.name, detail: server.slug, url});
 			const action = primaryServerAction(server);
-			if (action === 'start' && server.state === 'running') continue;
+			if (action === 'start' && (server.state === 'running' || server.can_start !== true)) continue;
 			const label = { start: 'Start', stop: 'Stop', retry: 'Retry' }[action];
 			commands.push({ action, server, label: label + ' ' + server.name, detail: 'Server action · ' + server.slug });
 			if (server.enabled) commands.push({ action: 'restart', server, label: 'Restart ' + server.name, detail: 'Server action · ' + server.slug });
@@ -61,6 +62,7 @@
 		return commands.filter(c => words.every(w => (c.label + ' ' + c.detail).toLowerCase().includes(w)));
 	});
 	function commandId(command: Command) {
+		if ('theme' in command) return 'theme';
 		if ('action' in command) return command.action + ':' + command.server.id;
 		const target = 'href' in command ? command.href : command.url;
 		return target + ' ' + command.label;
@@ -113,8 +115,9 @@
 	let nextSession = 0;
 	let actionSession = 0;
 	let actionLabel = '';
+	let focusThemeOnClose = false;
 	const listId = $props.id();
-	const mac = navigator.platform.startsWith('Mac');
+	const mac = navigator.platform?.startsWith('Mac');
 
 	$effect(() => {
 		if (opened && pendingId && !pending && !busy) {
@@ -125,6 +128,7 @@
 	});
 
 	function open(caller = document.activeElement) {
+		focusThemeOnClose = false;
 		origin = caller instanceof HTMLElement && caller !== document.body ? caller : trigger;
 		query = selected = pendingId = error = status = '';
 		flushSync(() => { opened = ++nextSession; });
@@ -137,6 +141,9 @@
 		if ('href' in command) {
 			dialog.close();
 			void goto(command.href);
+		} else if ('theme' in command) {
+			focusThemeOnClose = true;
+			dialog.close();
 		} else if ('url' in command) {
 			const owner = opened;
 			busy = true;
@@ -222,15 +229,20 @@
 	</svg>
 	<span class="hidden md:inline">Jump to</span><kbd class="hidden md:inline">{mac ? '⌘K' : 'Ctrl K'}</kbd>
 </button>
-<dialog bind:this={dialog} aria-label="Command palette" class="palette" onclose={() => {
+<dialog bind:this={dialog} aria-label="Command palette" aria-labelledby={pending ? listId + '-confirmation' : undefined} class="palette" onclose={() => {
 	if (dialog.open) return;
 	opened = 0;
-	(origin?.isConnected ? origin : trigger)?.focus();
+	if (focusThemeOnClose) {
+		focusThemeOnClose = false;
+		ontheme();
+	} else {
+		(origin?.isConnected ? origin : trigger)?.focus();
+	}
 }}>
 	{#if opened}
 		{#if pending && 'action' in pending}
 			<div class="grid gap-4 p-4">
-				<h2 class="text-base font-semibold">{pending.label}?</h2>
+				<h2 id={listId + '-confirmation'} class="text-base font-semibold">{pending.label}?</h2>
 				<code class="text-xs text-ink-muted">{pending.server.slug}</code>
 				{#if error}<p role="alert" class="text-sm text-state-failed">{error}</p>{/if}
 				<div class="flex justify-end gap-2">

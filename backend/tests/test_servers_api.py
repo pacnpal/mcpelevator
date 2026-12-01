@@ -585,6 +585,9 @@ def test_enable_docker_server_gated_returns_400():
         server_id = imported.json()["created"][0]["id"]
 
         try:
+            listed = c.get("/api/servers", headers=LOOPBACK).json()
+            assert next(s for s in listed if s["id"] == server_id)["can_start"] is False
+
             # Enabling while docker is off must be a 400 with a useful message — not a 500.
             # (The docker-on enable path is covered at the service level in test_registry;
             # we avoid it here so the reconciler never attempts a real container spawn.)

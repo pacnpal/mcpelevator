@@ -49,6 +49,7 @@
 	const loggedIn = $derived(auth?.authenticated ?? false);
 	const homeViewer = $derived(auth?.user ? JSON.stringify([auth.user.id, auth.user.role]) : null);
 	const inConsole = $derived(page.url.pathname !== '/login');
+	let userMenu: UserMenu;
 	let drawer = $state<HTMLDialogElement>();
 	let drawerOpen = $state(false);
 	function openDrawer() {
@@ -169,10 +170,10 @@
 		</details>
 		<div class="ml-auto flex items-center gap-2">
 			{#if auth?.user}
-				{#key homeViewer}<CommandPalette admin={auth.user.role === 'admin'} />{/key}
+				{#key homeViewer}<CommandPalette admin={auth.user.role === 'admin'} ontheme={() => userMenu.openTheme()} />{/key}
 				<a href="/help" class="nav-item top-bar-control px-2.5" aria-label="Help">Help</a>
 			{/if}
-			<UserMenu {loggedIn} {logout} />
+			<UserMenu bind:this={userMenu} {loggedIn} {logout} />
 		</div>
 		{#if inConsole}
 			<div aria-label="Authentication posture" role="status" class="posture">
