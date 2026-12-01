@@ -18,10 +18,10 @@
 		type SortKey,
 		type StateFilter
 	} from '#lib/serverFilter.js';
-	import { hasActiveStartup, pollingInterval } from '#lib/startup.js';
+	import { pollingInterval } from '#lib/startup.js';
 	import type { AuthUser, Runner, ServerSummary } from '#lib/types.js';
 	import NotebookReview from '#lib/components/NotebookReview.svelte';
-	import ServerCard from '#lib/components/ServerCard.svelte';
+	import ServerRow from '#lib/components/ServerRow.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
 
 	type LoadState = 'loading' | 'ready' | 'error';
@@ -53,17 +53,42 @@
 	const filtering = $derived(isFiltered(effective));
 
 	// "Most used" needs the instance usage rollup: one request, made only when picked.
-	let calls = $state<Record<string, number> | null>(null);
+	let weeklyCalls = $state<Record<string, number> | null>(null);
 	$effect(() => {
-		if (query.sort !== 'used' || calls !== null) return;
-		calls = {};
+		if (query.sort !== 'used' || weeklyCalls !== null) return;
+		weeklyCalls = {};
 		getInstanceUsage(7)
-			.then((u) => (calls = Object.fromEntries(u.servers.map((r) => [r.server_id, r.tool_calls]))))
+			.then((u) => (weeklyCalls = Object.fromEntries(u.servers.map((r) => [r.server_id, r.tool_calls]))))
 			.catch(() => flashToast('Could not load usage, so most used falls back to name.'));
 	});
 
+	// The one-day rollup is scoped to the viewer and includes quiet servers. Refresh
+	// it independently so an expensive aggregation cannot hold up lifecycle polling.
+	let dailyCalls = $state<Record<string, number>>({});
+	const hasServers = $derived(servers.length > 0);
+	$effect(() => {
+		if (!hasServers) return;
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout>;
+		async function refresh() {
+			try {
+				const usage = await getInstanceUsage(1);
+				if (!cancelled) dailyCalls = Object.fromEntries(usage.servers.map((s) => [s.server_id, s.tool_calls]));
+			} catch {
+				if (!cancelled) dailyCalls = {};
+			} finally {
+				if (!cancelled) timer = setTimeout(refresh, 60_000);
+			}
+		}
+		void refresh();
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	});
+
 	const visible = $derived(
-		sortServers(filterServers(servers, effective, me?.id ?? null), query.sort, calls ?? {})
+		sortServers(filterServers(servers, effective, me?.id ?? null), query.sort, weeklyCalls ?? {})
 	);
 	// Each state's count under every other filter, so a chip says what picking it shows.
 	const stateCounts = $derived.by(() => {
@@ -76,9 +101,11 @@
 		}
 		return counts;
 	});
-	const runnerChoices = $derived(
-		RUNNERS.filter((r) => query.runners.includes(r) || servers.some((s) => s.runner === r))
-	);
+	const runnerChoices = $derived.by(() => {
+		const matching = filterServers(servers, { ...effective, runners: [] }, me?.id ?? null);
+		const runners = new Set(matching.map((s) => s.runner));
+		return RUNNERS.filter((r) => runners.has(r));
+	});
 	const problemsOn = $derived(PROBLEM_STATES.every((st) => query.states.includes(st)));
 
 	const STATE_LABEL: Record<StateFilter, string> = {
@@ -118,8 +145,10 @@
 	}
 
 	const runningCount = $derived(
-		servers.filter((s) => !hasActiveStartup(s) && s.state === 'running').length
+		servers.filter((s) => filterState(s) === 'running').length
 	);
+
+	const attentionCount = $derived(servers.filter((s) => PROBLEM_STATES.includes(filterState(s))).length);
 
 	let loadInFlight = false;
 	let mutationRevision = 0;
@@ -163,7 +192,7 @@
 		schedulePoll();
 	}
 
-	// Drop a server from the list after it's deleted from a card's menu.
+	// Drop a server from the list after it's deleted from a row's menu.
 	function removeServer(id: string) {
 		mutationRevision += 1;
 		const removed = servers.find((s) => s.id === id);
@@ -213,36 +242,15 @@
 				Servers
 			</h1>
 			<p class="mt-1 text-sm text-[var(--color-ink-muted)]">
-				{#if loadState === 'ready' && servers.length > 0}
-					{runningCount} of {servers.length} running
+				{#if loadState === 'ready'}
+					{servers.length} {servers.length === 1 ? 'server' : 'servers'} · {runningCount} running · {attentionCount} {attentionCount === 1 ? 'needs' : 'need'} attention
 				{:else}
-					Manage and elevate your MCP servers
+					Manage your MCP servers
 				{/if}
 			</p>
 		</div>
 
-		<div class="flex items-center gap-2">
-			<button
-				type="button"
-				onclick={() => load()}
-				class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-sm font-medium text-[var(--color-ink-muted)] transition active:translate-y-px hover:border-[var(--color-line-strong)] hover:text-[var(--color-ink)]"
-			>
-				<svg
-					class="size-4"
-					class:animate-spin={loadState === 'loading'}
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
-					<path d="M21 3v5h-5" />
-				</svg>
-				<span class="hidden sm:inline">Refresh</span>
-			</button>
+		{#if hasServers}
 			<a
 				href="/add"
 				class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-semibold text-[var(--color-accent-ink)] transition active:translate-y-px hover:bg-[var(--color-accent-strong)]"
@@ -260,15 +268,15 @@
 				</svg>
 				Add server
 			</a>
-		</div>
+		{/if}
 	</div>
 
 	<!-- Content states -->
 	{#if loadState === 'loading'}
-		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+		<div aria-label="Loading servers" class="grid gap-1">
 			{#each Array(6) as _, i (i)}
 				<div
-					class="h-52 animate-pulse rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)]"
+					class="h-14 animate-pulse rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)]"
 				></div>
 			{/each}
 		</div>
@@ -317,32 +325,9 @@
 		<div
 			class="flex flex-col items-center justify-center gap-5 rounded-[var(--radius-card)] border border-dashed border-[var(--color-line-strong)] bg-[var(--color-surface)] px-6 py-20 text-center"
 		>
-			<div
-				class="flex size-14 items-center justify-center rounded-2xl border border-[var(--color-line-strong)] bg-[var(--color-surface-2)]"
-			>
-				<svg class="size-7" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-					<path d="M12 3 6 10h12z" fill="var(--color-accent)" />
-					<rect
-						x="5"
-						y="13"
-						width="14"
-						height="2.5"
-						rx="1.25"
-						fill="var(--color-ink-muted)"
-					/>
-					<rect
-						x="8"
-						y="18"
-						width="8"
-						height="2.5"
-						rx="1.25"
-						fill="var(--color-ink-dim)"
-					/>
-				</svg>
-			</div>
 			<div class="space-y-2">
 				<h2 class="text-lg font-semibold text-[var(--color-ink)]">
-					No servers yet — elevate your first MCP server
+					No servers yet
 				</h2>
 				<p class="mx-auto max-w-md text-sm text-[var(--color-ink-muted)]">
 					Add an MCP server and mcpelevator will run it for you, exposing it over
@@ -436,18 +421,20 @@
 			</div>
 
 			<div role="group" aria-label="Filter by state" class="flex flex-wrap gap-1.5">
-				<button
-					type="button"
-					aria-pressed={problemsOn}
-					onclick={() => setQuery({ states: toggle(query.states, PROBLEM_STATES, problemsOn) })}
-					class="nav-item h-8 px-2.5 text-xs"
-				>
-					Problems
-					<span class="tabular-nums text-[var(--color-ink-dim)]"
-						>{stateCounts.failed + stateCounts.unhealthy}</span
+				{#if stateCounts.failed + stateCounts.unhealthy > 0}
+					<button
+						type="button"
+						aria-pressed={problemsOn}
+						onclick={() => setQuery({ states: toggle(query.states, PROBLEM_STATES, problemsOn) })}
+						class="nav-item h-8 px-2.5 text-xs"
 					>
-				</button>
-				{#each STATE_FILTERS as st (st)}
+						Problems
+						<span class="tabular-nums text-[var(--color-ink-dim)]"
+							>{stateCounts.failed + stateCounts.unhealthy}</span
+						>
+					</button>
+				{/if}
+				{#each STATE_FILTERS.filter((st) => stateCounts[st] > 0) as st (st)}
 					{@const on = query.states.includes(st)}
 					<button
 						type="button"
@@ -466,7 +453,7 @@
 				{/each}
 			</div>
 
-			{#if runnerChoices.length > 1}
+			{#if runnerChoices.length > 1 || (runnerChoices.length && query.runners.length)}
 				<div role="group" aria-label="Filter by runner" class="flex flex-wrap gap-1.5">
 					{#each runnerChoices as r (r)}
 						{@const on = query.runners.includes(r)}
@@ -482,11 +469,11 @@
 				</div>
 			{/if}
 
-			<div
-				class="flex min-h-8 items-center gap-3 text-xs text-[var(--color-ink-muted)]"
-				aria-live="polite"
-			>
-				{#if filtering}
+			{#if filtering}
+				<div
+					class="flex min-h-8 items-center gap-3 text-xs text-[var(--color-ink-muted)]"
+					aria-live="polite"
+				>
 					<span>{visible.length} of {servers.length} servers</span>
 					<button
 						type="button"
@@ -495,11 +482,11 @@
 					>
 						Clear filters
 					</button>
-				{/if}
-			</div>
+				</div>
+			{/if}
 		</div>
 
-		<!-- Server grid -->
+		<!-- Server table -->
 		<h2 class="sr-only">{filtering ? 'Matching servers' : 'All servers'}</h2>
 		{#if visible.length === 0}
 			<div
@@ -515,15 +502,31 @@
 				</button>
 			</div>
 		{:else}
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-				{#each visible as server (server.id)}
-					<ServerCard
-						{server}
-						onchange={applyUpdate}
-						ondelete={removeServer}
-						onerror={flashToast}
-					/>
-				{/each}
+			<div class="server-list rounded-xl border border-line bg-surface">
+				<table aria-label="Servers" class="w-full border-collapse text-left">
+					<thead>
+						<tr>
+							<th scope="col">Server</th>
+							<th scope="col">State</th>
+							<th scope="col">Runner</th>
+							<th scope="col">Tools</th>
+							<th scope="col">Calls · 24h</th>
+							<th scope="col">Auth</th>
+							<th scope="col" class="text-right">Actions</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each visible as server (server.id)}
+							<ServerRow
+								{server}
+								dailyCalls={dailyCalls[server.id]}
+								onchange={applyUpdate}
+								ondelete={removeServer}
+								onerror={flashToast}
+							/>
+						{/each}
+					</tbody>
+				</table>
 			</div>
 		{/if}
 	{/if}
@@ -537,3 +540,14 @@
 		</form>
 	</details>
 </section>
+
+<style>
+	.server-list { container: servers / inline-size; }
+	th { padding: 0.65rem 0.5rem; font-size: 0.75rem; color: var(--color-ink-muted); font-weight: 600; }
+	th:first-child { padding-inline-start: 1rem; }
+	th:last-child { padding-inline-end: 1rem; }
+	@container servers (max-width: 54rem) {
+		table, tbody { display: block; }
+		thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	}
+</style>
