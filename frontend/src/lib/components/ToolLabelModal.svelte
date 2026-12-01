@@ -111,10 +111,10 @@
 	onclick={(e) => {
 		if (e.target === dialogEl) dismiss();
 	}}
-	class="m-auto w-full max-w-lg bg-transparent p-0 text-[var(--color-ink)] backdrop:bg-black/50"
+	class="m-auto w-full max-w-lg bg-transparent p-0 text-[var(--color-ink)] backdrop:bg-scrim"
 >
 	<div
-		class="flex w-full flex-col gap-4 rounded-[var(--radius-card)] border border-[var(--color-line-strong)] bg-[var(--color-elevated)] p-5 shadow-2xl"
+		class="flex w-full flex-col gap-4 rounded-[var(--radius-card)] border border-[var(--color-line-strong)] bg-[var(--color-elevated)] p-5"
 	>
 		<div class="flex items-start justify-between gap-3">
 			<div class="min-w-0">

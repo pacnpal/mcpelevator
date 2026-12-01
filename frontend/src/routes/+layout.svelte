@@ -8,6 +8,7 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import HealthDot from '#lib/components/HealthDot.svelte';
 	import { build } from '#lib/build.svelte.js';
+	import UserMenu from '#lib/components/UserMenu.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import { toast, dismissToast, flashToast } from '#lib/toast.svelte.js';
@@ -83,24 +84,24 @@
 
 <div class="flex min-h-[100dvh] flex-col">
 	<header
-		class="sticky top-0 z-40 border-b border-[var(--color-line)] bg-[color-mix(in_oklab,var(--color-canvas)_85%,transparent)] backdrop-blur-md"
+		class="sticky top-0 z-40 border-b border-line bg-top-bar"
 	>
 		<div
-			class="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6"
+			class="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-1 px-2 sm:gap-4 sm:px-6"
 		>
 			<a
 				href="/"
-				class="rounded-lg outline-offset-4 transition-opacity hover:opacity-90"
+				class="top-bar-control rounded-lg outline-offset-4 transition-opacity hover:opacity-90"
 				aria-label="mcpelevator home"
 			>
 				<Logo />
 			</a>
-			<div class="flex items-center gap-3 sm:gap-4">
+			<div class="flex items-center gap-1 sm:gap-4">
 				<a
 					href="/catalog"
 					aria-label="Browse the registry"
 					aria-current={onCatalog ? 'page' : undefined}
-					class="nav-item px-3"
+					class="nav-item top-bar-control size-9 sm:w-auto sm:px-3"
 				>
 					<svg
 						class="size-4"
@@ -121,7 +122,7 @@
 					href="/usage"
 					aria-label="Usage"
 					aria-current={onUsage ? 'page' : undefined}
-					class="nav-item px-3"
+					class="nav-item top-bar-control size-9 sm:w-auto sm:px-3"
 				>
 					<svg
 						class="size-4"
@@ -144,7 +145,7 @@
 					href="/settings"
 					aria-label="Settings"
 					aria-current={onSettings ? 'page' : undefined}
-					class="nav-item size-9"
+					class="nav-item top-bar-control size-9"
 				>
 					<svg
 						class="size-4"
@@ -162,32 +163,8 @@
 						/>
 					</svg>
 				</a>
-{#if loggedIn}
-						<button
-							type="button"
-							onclick={logout}
-							aria-label="Log out"
-							class="nav-item size-9"
-						>
-							<svg
-								class="size-4"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								aria-hidden="true"
-							>
-								<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-								<polyline points="16 17 21 12 16 7" />
-								<line x1="21" x2="9" y1="12" y2="12" />
-							</svg>
-						</button>
-					{/if}
-					<HealthDot
-						onhealth={(health) => (build.version = health.version)}
-					/>
+				<UserMenu {loggedIn} {logout} />
+				<div class="top-bar-control"><HealthDot onhealth={(health) => (build.version = health.version)} /></div>
 			</div>
 		</div>
 	</header>

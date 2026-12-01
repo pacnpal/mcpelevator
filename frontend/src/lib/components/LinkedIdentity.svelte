@@ -66,7 +66,7 @@
 			onclick={unlink}
 			disabled={busy}
 			aria-busy={busy}
-			class="rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+			class="rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 			style="background-color: var(--color-state-failed);"
 		>
 			Confirm unlink

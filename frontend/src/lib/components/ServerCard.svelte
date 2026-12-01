@@ -149,7 +149,7 @@
 				{#if menuOpen}
 					<div
 						role="menu"
-						class="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-elevated)] py-1 shadow-2xl"
+						class="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-elevated)] py-1"
 					>
 						{#if !confirmDelete}
 							<a
@@ -271,7 +271,7 @@
 										onclick={doDelete}
 										disabled={deleting}
 										aria-busy={deleting}
-										class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold text-white transition disabled:cursor-wait disabled:opacity-70"
+										class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition disabled:cursor-wait disabled:opacity-70"
 										style="background-color: var(--color-state-failed);"
 									>
 										{#if deleting}

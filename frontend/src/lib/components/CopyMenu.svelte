@@ -219,7 +219,7 @@
 		     to the viewport so a long list never spills off-screen. -->
 		<div
 			id={panelId}
-			class="absolute z-30 w-72 overflow-y-auto rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-elevated)] py-1 shadow-2xl"
+			class="absolute z-30 w-72 overflow-y-auto rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-elevated)] py-1"
 			class:left-0={align === 'start'}
 			class:right-0={align === 'end'}
 			class:bottom-full={placement === 'up'}

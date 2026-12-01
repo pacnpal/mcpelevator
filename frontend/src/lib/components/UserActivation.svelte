@@ -58,7 +58,7 @@
 			aria-busy={busy}
 			class="rounded-lg px-3 py-1.5 text-xs font-semibold transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 			style={active
-				? 'background-color: var(--color-state-failed); color: white;'
+				? 'background-color: var(--color-state-failed); color: var(--color-on-failed);'
 				: 'background-color: var(--color-accent); color: var(--color-accent-ink);'}
 		>
 			Confirm {verb}

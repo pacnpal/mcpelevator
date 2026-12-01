@@ -16,7 +16,7 @@
 
 <div
 	role="alert"
-	class="animate-rise-in pointer-events-auto flex items-start gap-3 rounded-xl border bg-[var(--color-elevated)]/95 px-4 py-3 shadow-2xl backdrop-blur"
+	class="animate-rise-in pointer-events-auto flex items-start gap-3 rounded-xl border bg-[var(--color-elevated)]/95 px-4 py-3 backdrop-blur"
 	style="border-color: color-mix(in oklab, {accent} 35%, var(--color-line));"
 >
 	<span
