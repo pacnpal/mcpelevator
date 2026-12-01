@@ -35,6 +35,11 @@ never name a source. The normalized response shapes live once in `app/api/schema
 `CatalogRemote`, `CatalogSource`). The endpoints are `GET /api/catalog/sources`,
 `/api/catalog/servers`, `/api/catalog/server`, and `/api/catalog/server/versions`.
 
+The catalog sorts the loaded cards by the source's available signals. Glama's
+`qualityScore` supplies the optional `quality_score` (0–5). Active, installable entries
+come first when there is no score, as in the MCP Registry. Display names break ties.
+The directory still controls which results each cursor loads.
+
 ## The `Source` contract
 
 A source is any object with these attributes/methods (see `base.Source`):

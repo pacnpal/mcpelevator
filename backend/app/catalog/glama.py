@@ -87,6 +87,7 @@ def _list_item(server: dict[str, Any]) -> dict[str, Any]:
     Returns:
     	dict[str, Any]: A directory item with Glama source fields and links.
     """
+    quality = server.get("qualityScore")
     return {
         "source": "glama",
         "id": _lookup_id(server),
@@ -98,6 +99,7 @@ def _list_item(server: dict[str, Any]) -> dict[str, Any]:
         # Glama doesn't publish package types; nothing is auto-installable from it.
         "registry_types": [],
         "installable": False,
+        "quality_score": quality if type(quality) in (int, float) and 0 <= quality <= 5 else None,
         "repository_url": _repo_url(server),
         "web_url": server.get("url"),
     }
