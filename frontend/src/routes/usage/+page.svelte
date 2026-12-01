@@ -281,7 +281,7 @@
 		</div>
 
 		<!-- When it's used -->
-		<div id="activity" bind:this={activitySection} style="scroll-margin-top: 6rem"
+		<div id="activity" bind:this={activitySection}
 			class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5"
 		>
 			<div class="flex flex-wrap items-baseline justify-between gap-2">

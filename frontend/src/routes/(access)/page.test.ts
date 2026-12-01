@@ -7,7 +7,7 @@ import Users from './users/+page.svelte';
 import Sso from './sso/+page.svelte';
 
 vi.mock('$app/state', async () => ({page: (await import('../login/fakePage.svelte')).page}));
-vi.mock('$app/navigation', () => ({goto: vi.fn()}));
+vi.mock('$app/navigation', () => ({goto: vi.fn(), beforeNavigate: vi.fn()}));
 
 let application: ReturnType<typeof mount>;
 const requests: string[] = [];
@@ -17,13 +17,16 @@ const settings = {
 	scim_base_url: 'https://box/scim/v2'
 };
 
-function render(Route: Component, path: string, role: 'member' | 'admin') {
+function render(
+	Route: Component, path: string, role: 'member' | 'admin',
+	servers = [{id: 'own', name: 'My server'}]
+) {
 	page.url = new URL(path, 'http://localhost');
 	vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
 		requests.push(url);
 		if (url === '/api/auth/status') return Response.json({ user: {id: 'me', role}, sso: null });
 		if (url === '/api/shell/summary') return Response.json({ token_count: 0, user_count: 1 });
-		if (url === '/api/servers') return Response.json([{id: 'own', name: 'My server'}]);
+		if (url === '/api/servers') return Response.json(servers);
 		if (url === '/api/tokens' && init.method === 'POST')
 			return Response.json({ id: 'key', name: 'fixture', scope: 'own', prefix: 'prefix', token: 'one-time-fixture' });
 		if (url === '/api/tokens') return Response.json([]);
@@ -41,6 +44,17 @@ afterEach(async () => {
 	document.body.replaceChildren();
 	vi.unstubAllGlobals();
 	requests.length = 0;
+});
+
+it('guides a member with no servers to Add a server in the token creation section', async () => {
+	render(Tokens, '/tokens', 'member', []);
+	await vi.waitFor(() => expect(document.querySelector('#create-token')).toBeTruthy());
+	const creation = document.querySelector('#create-token')!;
+	expect(creation.textContent).toMatch(/server you own/i);
+	expect(creation.querySelector('a[href="/add"]')?.textContent.trim()).toBe('Add a server');
+	expect(document.querySelector('#token-name')).toBeNull();
+	expect(document.body.textContent).not.toContain('Create one above');
+	expect(requests).not.toContain('/api/groups');
 });
 
 it('defaults a member’s scope to their own server and displays the minted token once', async () => {

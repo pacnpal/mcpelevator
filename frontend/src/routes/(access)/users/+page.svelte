@@ -155,7 +155,7 @@
 		{/if}
 
 		<!-- Create user -->
-		<form id="create-user" class="scroll-mt-20 flex flex-wrap items-end gap-3" onsubmit={handleCreateUser}>
+		<form id="create-user" class="flex flex-wrap items-end gap-3" onsubmit={handleCreateUser}>
 			<div class="flex min-w-0 grow flex-col gap-1.5">
 				<label for="user-name" class="text-xs font-medium text-[var(--color-ink-muted)]">Name</label>
 				<input
