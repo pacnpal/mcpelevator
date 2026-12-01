@@ -2,8 +2,9 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { page } from './login/fakePage.svelte';
-import type { ServerState, ServerSummary } from '#lib/types.js';
+import type { AuthUser, ServerState, ServerSummary } from '#lib/types.js';
 import Dashboard from './+page.svelte';
+import RouteHarness from './groups/RouteHarness.svelte';
 
 const nav = vi.hoisted(() => ({ goto: vi.fn(), pending: [] as (() => void)[] }));
 
@@ -30,11 +31,13 @@ const server = (name: string, state: ServerState): ServerSummary => ({
 });
 
 let servers: ServerSummary[];
+let user: AuthUser | null;
 beforeEach(() => {
+	user = null;
 	servers = [server('files', 'stopped'), server('fetch', 'running')];
 	vi.stubGlobal('fetch', async (url: string) => {
 		if (url === '/api/servers') return Response.json(servers);
-		if (url === '/api/auth/status') return Response.json({ user: null });
+		if (url === '/api/auth/status') return Response.json({ user });
 		if (url === '/api/usage?days=1') return Response.json({ servers: [
 			{ server_id: 'files', tool_calls: 12 }, { server_id: 'fetch', tool_calls: 0 }
 		] });
@@ -55,11 +58,13 @@ afterEach(() => {
 	nav.pending = [];
 });
 
-async function render(url: string) {
+async function render(url: string, withShell = false) {
 	page.url = new URL(url);
 	const target = document.createElement('div');
 	document.body.append(target);
-	const component = mount(Dashboard, { target });
+	const component = withShell
+		? mount(RouteHarness, { target, props: { Route: Dashboard } })
+		: mount(Dashboard, { target });
 	dispose = () => unmount(component);
 	await new Promise((r) => setTimeout(r, 0));
 	flushSync();
@@ -280,4 +285,167 @@ it('gives an empty instance one catalog action and one manual add link', async (
 	await render('http://localhost/');
 	const creationLinks = [...document.querySelectorAll('a[href="/catalog"], a[href="/add"]')];
 	expect(creationLinks.map(link => link.textContent?.trim())).toEqual(['Browse the catalog', 'Add manually']);
+});
+
+const admin: AuthUser = { id: 'admin', name: 'Taylor', role: 'admin', local_runners: true, linked: false };
+
+function checkbox(name: string) {
+	return document.querySelector<HTMLInputElement>(`input[aria-label="Select ${name}"]`)!;
+}
+
+function checkedServers() {
+	return [...document.querySelectorAll<HTMLInputElement>('tbody input[type="checkbox"]:checked')]
+		.map(input => input.getAttribute('aria-label'));
+}
+
+it('selects a range in the current visible order and drops hidden selections', async () => {
+	user = admin;
+	servers = [
+		{ ...server('zeta', 'stopped'), tools_count: 0 },
+		{ ...server('alpha', 'stopped'), tools_count: 1 },
+		{ ...server('hidden', 'running'), tools_count: 9 },
+		{ ...server('gamma', 'stopped'), tools_count: 4 },
+		{ ...server('beta', 'stopped'), tools_count: 8 }
+	];
+	await render('http://localhost/?state=stopped');
+	expect(checkbox('alpha')).toBeTruthy();
+	checkbox('alpha').click();
+	flushSync();
+
+	page.url = new URL('http://localhost/?state=stopped&sort=tools');
+	flushSync();
+	checkbox('beta').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true, cancelable: true }));
+	flushSync();
+	expect(checkedServers()).toEqual(['Select beta', 'Select gamma', 'Select alpha']);
+	expect(document.querySelector('[aria-label="Server selection"]')?.textContent).toContain('3 selected');
+
+	page.url = new URL('http://localhost/?q=alpha&state=stopped&sort=tools');
+	flushSync();
+	expect(checkedServers()).toEqual(['Select alpha']);
+	page.url = new URL('http://localhost/?state=stopped&sort=tools');
+	flushSync();
+	expect(checkedServers()).toEqual(['Select alpha']);
+});
+
+function bulkButtons() {
+	return [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Server selection"] button')];
+}
+
+it('offers only lifecycle actions shared by every selected server', async () => {
+	user = admin;
+	servers = [
+		server('parked', 'idle'), server('broken', 'failed'),
+		server('live', 'running'), server('off', 'stopped')
+	];
+	await render('http://localhost/');
+	const actions = () => bulkButtons().map(button => button.textContent?.trim()).filter(label => label !== 'Clear selection');
+
+	checkbox('live').click();
+	checkbox('off').click();
+	flushSync();
+	expect(actions()).toEqual([]);
+
+	checkbox('off').click();
+	checkbox('parked').click();
+	checkbox('broken').click();
+	flushSync();
+	expect(actions()).toEqual(['Stop', 'Restart']);
+
+	bulkButtons().find(button => button.textContent?.trim() === 'Clear selection')!.click();
+	flushSync();
+	checkbox('off').click();
+	flushSync();
+	expect(actions()).toEqual(['Start']);
+});
+
+it('keeps the pending batch guarded and reports failed and successful servers individually', async () => {
+	user = admin;
+	servers = [server('beta', 'stopped'), server('alpha', 'stopped')];
+	const fetch = globalThis.fetch;
+	const writes: string[] = [];
+	let finishFirst!: (response: Response) => void;
+	const first = new Promise<Response>(resolve => (finishFirst = resolve));
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (init?.method !== 'POST') return fetch(url, init);
+		writes.push(url);
+		return url === '/api/servers/alpha/enable' ? first : Response.json(server('beta', 'running'));
+	});
+
+	await render('http://localhost/');
+	checkbox('alpha').click();
+	checkbox('beta').click();
+	flushSync();
+	const start = bulkButtons().find(button => button.textContent?.trim() === 'Start')!;
+	start.click();
+	await vi.waitFor(() => expect(writes).toEqual(['/api/servers/alpha/enable']));
+	expect(start.disabled).toBe(true);
+	expect(checkbox('alpha').disabled).toBe(true);
+	const row = document.querySelector('a[href="/server/alpha"]')!.closest('tr')!;
+	expect([...row.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Start')?.disabled).toBe(true);
+	expect(row.querySelector<HTMLButtonElement>('[aria-label="Copy MCP URL"]')?.disabled).toBe(false);
+	start.click();
+
+	finishFirst(Response.json({ detail: 'Queue occupied' }, { status: 409 }));
+	await vi.waitFor(() => {
+		const results = document.querySelector('[aria-label="Server action results"]');
+		const items = [...(results?.querySelectorAll('li') ?? [])].map(item => item.textContent);
+		expect(items).toEqual([
+			expect.stringMatching(/alpha.*Failed.*Queue occupied/s),
+			expect.stringMatching(/beta.*Request accepted/s)
+		]);
+		expect(writes).toEqual(['/api/servers/alpha/enable', '/api/servers/beta/enable']);
+		const beta = document.querySelector('a[href="/server/beta"]')!.closest('tr')!;
+		expect(beta.textContent).toContain('Running');
+		expect(checkbox('beta').disabled).toBe(false);
+	});
+});
+
+it('reconciles selection on a live role change and dispatches only to currently owned servers', async () => {
+	user = admin;
+	servers = [
+		{ ...server('alpha', 'stopped'), owner_id: admin.id },
+		{ ...server('beta', 'stopped'), owner_id: 'teammate' }
+	];
+	const fetch = globalThis.fetch;
+	const writes: string[] = [];
+	let finishFirst!: (response: Response) => void;
+	const first = new Promise<Response>(resolve => (finishFirst = resolve));
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/shell/summary') return Response.json({ off_host_allowed: false, attention: 0, no_auth: 0 });
+		if (url === '/api/health') return Response.json({ status: 'ok', version: 'dev' });
+		if (init?.method !== 'POST') return fetch(url, init);
+		writes.push(url);
+		return writes.length === 1
+			? first
+			: Response.json({ ...server('alpha', 'running'), owner_id: admin.id });
+	});
+
+	await render('http://localhost/', true);
+	await vi.waitFor(() => expect(checkbox('beta')).toBeTruthy());
+	checkbox('alpha').click();
+	checkbox('beta').click();
+	flushSync();
+	const start = () => bulkButtons().find(button => button.textContent?.trim() === 'Start')!;
+	start().click();
+	await vi.waitFor(() => expect(writes).toEqual(['/api/servers/alpha/enable']));
+
+	user = { ...admin, role: 'member' };
+	page.url = new URL('http://localhost/?sort=tools');
+	flushSync();
+	await vi.waitFor(() => {
+		expect(checkbox('beta')).toBeNull();
+		expect(checkbox('alpha').checked).toBe(false);
+		expect(document.querySelector('[aria-label="Server action results"]')).toBeNull();
+	});
+	finishFirst(Response.json({ ...server('alpha', 'running'), owner_id: admin.id }));
+	await vi.waitFor(() => expect(checkbox('alpha').disabled).toBe(false));
+	expect(writes).toEqual(['/api/servers/alpha/enable']);
+
+	checkbox('alpha').click();
+	flushSync();
+	start().click();
+	await vi.waitFor(() => {
+		expect(writes).toEqual(['/api/servers/alpha/enable', '/api/servers/alpha/enable']);
+		expect(document.querySelector('[aria-label="Server action results"]')?.textContent).toContain('Request accepted');
+	});
 });
