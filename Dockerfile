@@ -94,8 +94,11 @@ RUN echo "docker-ce-cli refresh for mcpelevator ${APP_VERSION}" \
     && chmod a+r /etc/apt/keyrings/docker.asc \
     && arch="$(dpkg --print-architecture)" \
     && echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
-    && apt-get update \
+    && apt-get -o APT::Update::Error-Mode=any update \
+    # These libraries come from the pinned base. Request them explicitly so each
+    # release also picks up Bookworm's zlib, Zstandard and PAM security updates.
     && apt-get install -y --no-install-recommends docker-ce-cli \
+        zlib1g libzstd1 libpam0g libpam-runtime libpam-modules libpam-modules-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # Giftful's approved provider launches headed Chromium with a Playwright pipe.
