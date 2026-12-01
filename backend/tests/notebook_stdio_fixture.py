@@ -1,5 +1,6 @@
 """A standalone notebook MCP Server over two immutable revision-7 cells."""
 
+import asyncio
 import sys
 from typing import Literal
 from uuid import uuid4
@@ -100,5 +101,19 @@ def publisher(lab: str, *, tasks: bool = False):
     return notebook
 
 
+async def serve_push_notebook(lab):
+    from mcp.server.runner import serve_loop
+    from mcp.server.stdio import stdio_server
+
+    # These ordinary handlers push elicitation/create for a reply. Advertise the
+    # handshake protocol they implement, including when a modern client probes.
+    server = publisher(lab)._mcp_server
+    async with server.lifespan(server) as state, stdio_server() as (reader, writer):
+        await serve_loop(
+            server, reader, writer, lifespan_state=state,
+            init_options=server.create_initialization_options(),
+        )
+
+
 if __name__ == "__main__":
-    publisher(sys.argv[1]).run(transport="stdio", show_banner=False)
+    asyncio.run(serve_push_notebook(sys.argv[1]))
