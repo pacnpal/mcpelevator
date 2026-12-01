@@ -1,5 +1,6 @@
 import { getContext, setContext } from 'svelte';
 import type { AuthUser } from './types';
+import type { FirstClientProgress } from './firstClient.svelte';
 
 // Expose the live principal so child routes can wait for auth before
 // mounting privileged controls.
@@ -8,6 +9,7 @@ type ConsoleContext = {
 	readUser: () => AuthUser | null;
 	readControlPlaneEnforced: () => boolean | undefined;
 	refreshSummary: () => void;
+	firstClient?: FirstClientProgress;
 };
 export const setConsole = (context: ConsoleContext) => setContext(key, context);
 export const getConsole = () => getContext<ConsoleContext | undefined>(key);

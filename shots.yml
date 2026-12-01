@@ -2,10 +2,16 @@
 # Captured against a locally-served, demo-seeded instance — see
 # scripts/screenshots-serve.sh and .github/workflows/screenshots.yml.
 #
-#   shot-scraper multi shots.yml --retina
+#   bash scripts/screenshots-capture.sh
 #
 # Shots with a `height:` are clipped to that viewport; shots without one capture
 # the full page. `--retina` doubles every dimension for crisp 2x output.
+
+- output: docs/screenshots/first-client.png
+  url: http://localhost:8081/
+  width: 1440
+  height: 960
+  wait_for: document.querySelector('#first-client-title') && document.querySelector('[aria-current="step"] a[href="/add"]')
 
 # Dashboard — fleet overview and live server rows.
 - output: docs/screenshots/servers.png

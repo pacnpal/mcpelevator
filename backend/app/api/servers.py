@@ -63,7 +63,7 @@ from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal
 from app.auth.oauth_store import ServerTokenStorage
 from app.config import get_settings
-from app.db import get_engine, get_session, repo
+from app.db import FIRST_CLIENT_PENDING, get_engine, get_session, repo
 from app.db.models import BUILTIN_RUNNER, Server, Token, User
 from app.runners import cache as server_cache
 from app.runners import repo as repo_checkout
@@ -422,15 +422,24 @@ async def shell_summary(
     )
     default = runtime_settings.default_auth_provider(session)
     enforced = enforcement_enabled(session)
+    setup = None
+    if principal.is_admin and repo.setting_get(session, FIRST_CLIENT_PENDING, False):
+        setup = {"server_id": None, "started": False}
     attention = no_auth = 0
     for server in policy.visible_servers(principal, repo.list_servers(session)):
         state, _, _, _, _, startup = _observed_state(server, request.app.state.supervisor, session)
+        if setup is not None and server.runner != BUILTIN_RUNNER:
+            started = state in ("running", "idle") and startup is None
+            if setup["server_id"] is None or (started and not setup["started"]):
+                setup = {"server_id": server.id, "started": started}
         if state in ("failed", "unhealthy") and startup is None:
             attention += 1
         if _accepts_unauthenticated_requests(server, provider_name(server, default), control_enforced=enforced):
             no_auth += 1
     summary = {"off_host_allowed": off_host_allowed, "attention": attention, "no_auth": no_auth}
     if principal.is_admin:
+        if setup is not None:
+            summary["first_client_setup"] = setup
         summary["group_count"] = len(group_registry.read(session))
         summary["user_count"] = session.exec(select(func.count()).select_from(User)).one()
     token_count = select(func.count()).select_from(Token)

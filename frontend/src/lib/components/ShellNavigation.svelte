@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 
-	let { admin, attention, groupCount, tokenCount, userCount, sso, onfollow }: {
-		admin: boolean; attention?: number; groupCount?: number; tokenCount?: number; userCount?: number; sso: boolean; onfollow?: () => void
+	let { admin, setupProgress, attention, groupCount, tokenCount, userCount, sso, onfollow }: {
+		admin: boolean; setupProgress?: number; attention?: number; groupCount?: number; tokenCount?: number; userCount?: number; sso: boolean; onfollow?: () => void
 	} = $props();
 	type Link = { label: string; href: string; admin?: boolean };
 	const sections: { label: string; items: Link[] }[] = [
@@ -45,8 +45,11 @@
 	{#snippet item(link: Link)}
 		<a href={link.href} onclick={onfollow} aria-current={active(link.href) ? 'page' : undefined} class="shell-link">
 			<span>{link.label}</span>
-			{#if link.href === '/' && attention}
-				<span class="text-xs text-state-unhealthy">{attention} {attention === 1 ? 'needs' : 'need'} attention</span>
+			{#if link.href === '/' && (setupProgress !== undefined || attention)}
+				<span class="flex flex-col items-end text-xs">
+					{#if setupProgress !== undefined}<span class="tabular-nums text-accent">Setup {setupProgress} of 5</span>{/if}
+					{#if attention}<span class="text-state-unhealthy">{attention} {attention === 1 ? 'needs' : 'need'} attention</span>{/if}
+				</span>
 			{:else if link.href === '/groups' && groupCount !== undefined}
 				<span class="font-mono text-xs text-ink-dim tabular-nums">{groupCount}</span>
 			{:else if link.href === '/tokens' && tokenCount !== undefined}

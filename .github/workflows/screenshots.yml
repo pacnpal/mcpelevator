@@ -17,6 +17,7 @@ on:
       - 'backend/**'
       - 'shots.yml'
       - 'scripts/screenshots-serve.sh'
+      - 'scripts/screenshots-capture.sh'
       - '.github/workflows/screenshots.yml'
 
 concurrency:
@@ -100,7 +101,7 @@ jobs:
         # --fail turns HTTP errors and wait_for timeouts into a non-zero exit, so a
         # shot that never loads (or a thrown error in the search script) fails the
         # job instead of committing a blank/wrong image.
-        run: shot-scraper multi shots.yml --retina --fail
+        run: bash scripts/screenshots-capture.sh
 
       - name: Optimize PNGs
         run: oxipng -o 4 -i 0 --strip safe docs/screenshots/*.png

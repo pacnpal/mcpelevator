@@ -694,7 +694,13 @@ export interface AuthUser {
 }
 
 /** Direct server configuration and attention counts visible to this principal. */
+export interface FirstClientSetup {
+	server_id: string | null;
+	started: boolean;
+}
+
 export interface ShellSummary {
+	first_client_setup?: FirstClientSetup;
 	token_count: number;
 	user_count?: number;
 	off_host_allowed: boolean;

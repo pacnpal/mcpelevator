@@ -9,7 +9,7 @@
 #   make build                                   # -> frontend/build
 #   cd backend && uv sync && cd ..
 #   bash scripts/screenshots-serve.sh            # backend up + demo servers seeded
-#   shot-scraper multi shots.yml --retina        # writes docs/screenshots/*.png
+#   bash scripts/screenshots-capture.sh        # writes docs/screenshots/*.png
 #
 # The backend is left running in the background on purpose (the caller takes the
 # screenshots, then the job/VM tears it down). A throwaway SQLite dir is used so
