@@ -14,6 +14,7 @@
 	let servers = $state<ServerSummary[]>([]);
 	let groups = $state<GroupInfo[]>([]);
 	let tokens = $state<TokenInfo[]>([]);
+	const needsServer = $derived(authUser?.role === 'member' && servers.length === 0);
 	async function load() {
 		[tokens, servers, groups] = await Promise.all([
 			listTokens(), listServers(), isAdmin ? listGroups() : Promise.resolve([])
@@ -194,6 +195,12 @@
 		{/if}
 
 		<!-- New token -->
+		{#if needsServer}
+			<div id="create-token" class="scroll-mt-20 space-y-2 text-sm">
+				<p>You need a server you own before you can create an access token.</p>
+				<a href="/add" class="font-medium text-accent underline">Add a server</a>
+			</div>
+		{:else}
 		<form id="create-token" onsubmit={handleCreateToken} class="scroll-mt-20 flex flex-wrap items-end gap-2">
 			<div class="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
 				<label for="token-name" class="text-xs font-medium text-[var(--color-ink-muted)]">
@@ -250,6 +257,7 @@
 				Create
 			</button>
 		</form>
+		{/if}
 
 		<!-- Admin (control-plane) token: the credential the SPA logs in with.
 		     Admin-only — members receive their login token from an admin. -->
@@ -274,13 +282,13 @@
 		{/if}
 
 		<!-- Token list -->
-		{#if tokens.length === 0}
+		{#if tokens.length === 0 && !needsServer}
 			<p
 				class="rounded-lg border border-dashed border-[var(--color-line)] px-3 py-6 text-center text-xs text-[var(--color-ink-dim)]"
 			>
 				No tokens yet. Create one above to authenticate bearer-protected servers.
 			</p>
-		{:else}
+		{:else if tokens.length > 0}
 			<ul class="flex flex-col divide-y divide-[var(--color-line)]">
 				{#each tokens as token (token.id)}
 					<li class="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
