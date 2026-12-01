@@ -196,12 +196,12 @@
 
 		<!-- New token -->
 		{#if needsServer}
-			<div id="create-token" class="scroll-mt-20 space-y-2 text-sm">
+			<div id="create-token" class="space-y-2 text-sm">
 				<p>You need a server you own before you can create an access token.</p>
 				<a href="/add" class="font-medium text-accent underline">Add a server</a>
 			</div>
 		{:else}
-		<form id="create-token" onsubmit={handleCreateToken} class="scroll-mt-20 flex flex-wrap items-end gap-2">
+		<form id="create-token" onsubmit={handleCreateToken} class="flex flex-wrap items-end gap-2">
 			<div class="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
 				<label for="token-name" class="text-xs font-medium text-[var(--color-ink-muted)]">
 					New token

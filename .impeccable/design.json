@@ -1,415 +1,767 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-18T15:29:54.615068+00:00",
+  "generatedAt": "2026-12-01T20:39:20+00:00",
   "title": "Design System: mcpelevator",
   "extensions": {
     "colorMeta": {
-      "signal-emerald": {
-        "role": "primary",
-        "displayName": "Signal Emerald",
-        "tonalRamp": [
-          "#022c22",
-          "#064e3b",
-          "#065f46",
-          "#047857",
-          "#10b981",
-          "#34d399",
-          "#6ee7b7",
-          "#d1fae5"
-        ]
-      },
-      "signal-emerald-deep": {
-        "role": "primary",
-        "displayName": "Deep Emerald",
-        "tonalRamp": [
-          "#022c22",
-          "#064e3b",
-          "#065f46",
-          "#047857",
-          "#10b981",
-          "#34d399",
-          "#6ee7b7",
-          "#d1fae5"
-        ]
-      },
-      "emerald-ink": {
-        "role": "primary",
-        "displayName": "Emerald Ink",
-        "tonalRamp": [
-          "#022c22",
-          "#064e3b",
-          "#065f46",
-          "#047857",
-          "#10b981",
-          "#34d399",
-          "#6ee7b7",
-          "#d1fae5"
-        ]
-      },
       "canvas": {
         "role": "neutral",
-        "displayName": "Base Night",
+        "displayName": "Canvas · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#0e0d0d",
+          "#252324",
+          "#3f3c3d",
+          "#5a5758",
+          "#7c797a",
+          "#a09e9e",
+          "#c5c3c4",
+          "#ebebeb"
+        ]
+      },
+      "canvas-dark": {
+        "role": "neutral",
+        "displayName": "Canvas · Dark",
+        "tonalRamp": [
+          "#0e0d0d",
+          "#262324",
+          "#403c3d",
+          "#5b5758",
+          "#7e797a",
+          "#a19d9e",
+          "#c6c3c4",
+          "#ecebeb"
         ]
       },
       "surface": {
         "role": "neutral",
-        "displayName": "Panel",
+        "displayName": "Surface · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#0d0d0d",
+          "#242424",
+          "#3d3d3d",
+          "#585858",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c4c4c4",
+          "#ebebeb"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Surface · Dark",
+        "tonalRamp": [
+          "#0f0d0d",
+          "#262324",
+          "#403c3d",
+          "#5c5658",
+          "#7e787a",
+          "#a29d9e",
+          "#c6c3c4",
+          "#ecebeb"
         ]
       },
       "surface-2": {
         "role": "neutral",
-        "displayName": "Panel Raised",
+        "displayName": "Surface 2 · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#0e0d0d",
+          "#262324",
+          "#3f3c3d",
+          "#5b5758",
+          "#7d797a",
+          "#a19d9e",
+          "#c6c3c4",
+          "#ecebeb"
+        ]
+      },
+      "surface-2-dark": {
+        "role": "neutral",
+        "displayName": "Surface 2 · Dark",
+        "tonalRamp": [
+          "#0f0c0d",
+          "#272224",
+          "#423b3d",
+          "#5d5658",
+          "#80787a",
+          "#a39c9e",
+          "#c7c3c4",
+          "#eceaeb"
         ]
       },
       "elevated": {
         "role": "neutral",
-        "displayName": "Floating",
+        "displayName": "Elevated · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#0d0d0d",
+          "#242424",
+          "#3d3d3d",
+          "#585858",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c4c4c4",
+          "#ebebeb"
+        ]
+      },
+      "elevated-dark": {
+        "role": "neutral",
+        "displayName": "Elevated · Dark",
+        "tonalRamp": [
+          "#100c0d",
+          "#282224",
+          "#433b3d",
+          "#5f5558",
+          "#81777a",
+          "#a59c9e",
+          "#c8c2c4",
+          "#edeaeb"
         ]
       },
       "line": {
         "role": "neutral",
-        "displayName": "Hairline",
+        "displayName": "Line · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#0f0c0d",
+          "#282224",
+          "#423b3d",
+          "#5e5558",
+          "#80787a",
+          "#a49c9e",
+          "#c8c2c4",
+          "#eceaeb"
+        ]
+      },
+      "line-dark": {
+        "role": "neutral",
+        "displayName": "Line · Dark",
+        "tonalRamp": [
+          "#110c0d",
+          "#2a2124",
+          "#45393d",
+          "#625457",
+          "#84767a",
+          "#a79b9e",
+          "#cac1c4",
+          "#edeaeb"
         ]
       },
       "line-strong": {
         "role": "neutral",
-        "displayName": "Hairline Strong",
+        "displayName": "Line strong · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#110c0d",
+          "#2a2124",
+          "#45393d",
+          "#625457",
+          "#84767a",
+          "#a79b9e",
+          "#cac1c4",
+          "#edeaeb"
+        ]
+      },
+      "line-strong-dark": {
+        "role": "neutral",
+        "displayName": "Line strong · Dark",
+        "tonalRamp": [
+          "#090f0c",
+          "#1c2722",
+          "#33413a",
+          "#4c5d55",
+          "#6e7f77",
+          "#94a39b",
+          "#bdc7c2",
+          "#e8ecea"
+        ]
+      },
+      "top-bar": {
+        "role": "neutral",
+        "displayName": "Top bar · Light",
+        "tonalRamp": [
+          "#02100f",
+          "#0c2927",
+          "#1f4542",
+          "#36615d",
+          "#5a8480",
+          "#83a7a3",
+          "#b2cac7",
+          "#e5edec"
+        ]
+      },
+      "top-bar-dark": {
+        "role": "neutral",
+        "displayName": "Top bar · Dark",
+        "tonalRamp": [
+          "#0f0d0d",
+          "#262324",
+          "#403c3d",
+          "#5c5658",
+          "#7e787a",
+          "#a29d9e",
+          "#c6c3c4",
+          "#ecebeb"
+        ]
+      },
+      "on-bar": {
+        "role": "neutral",
+        "displayName": "On bar · Both themes",
+        "tonalRamp": [
+          "#0f0d0d",
+          "#272324",
+          "#413b3d",
+          "#5c5658",
+          "#7f787a",
+          "#a29d9e",
+          "#c7c3c4",
+          "#ecebeb"
+        ]
+      },
+      "bar-warning": {
+        "role": "neutral",
+        "displayName": "Bar warning · Both themes",
+        "tonalRamp": [
+          "#180900",
+          "#371d00",
+          "#573500",
+          "#774f00",
+          "#9b7230",
+          "#bb9864",
+          "#d8c09e",
+          "#f2eade"
+        ]
+      },
+      "bar-accent": {
+        "role": "primary",
+        "displayName": "Bar accent · Both themes",
+        "tonalRamp": [
+          "#001607",
+          "#003219",
+          "#00512f",
+          "#007048",
+          "#00946a",
+          "#40b690",
+          "#90d5ba",
+          "#daf2e8"
         ]
       },
       "ink": {
         "role": "neutral",
-        "displayName": "Ink",
+        "displayName": "Ink · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#100c0d",
+          "#292224",
+          "#443a3d",
+          "#605458",
+          "#83777a",
+          "#a69b9e",
+          "#c9c2c4",
+          "#edeaeb"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Ink · Dark",
+        "tonalRamp": [
+          "#0f0d0d",
+          "#272324",
+          "#413b3d",
+          "#5c5658",
+          "#7f787a",
+          "#a29d9e",
+          "#c7c3c4",
+          "#ecebeb"
         ]
       },
       "ink-muted": {
         "role": "neutral",
-        "displayName": "Ink Muted",
+        "displayName": "Ink muted · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#080f0c",
+          "#1b2722",
+          "#31413b",
+          "#4a5d55",
+          "#6c8077",
+          "#92a39c",
+          "#bcc7c2",
+          "#e8ecea"
+        ]
+      },
+      "ink-muted-dark": {
+        "role": "neutral",
+        "displayName": "Ink muted · Dark",
+        "tonalRamp": [
+          "#110c0d",
+          "#2a2124",
+          "#46393d",
+          "#625457",
+          "#85767a",
+          "#a89a9e",
+          "#cac1c4",
+          "#edeaeb"
         ]
       },
       "ink-dim": {
         "role": "neutral",
-        "displayName": "Ink Dim",
+        "displayName": "Ink dim · Light",
         "tonalRamp": [
-          "#09090b",
-          "#101012",
-          "#161619",
-          "#1c1c20",
-          "#26262b",
-          "#34343a",
-          "#87878f",
-          "#a1a1aa",
-          "#f4f4f5"
+          "#090f0d",
+          "#1c2723",
+          "#33413c",
+          "#4c5c56",
+          "#6e7f78",
+          "#94a29d",
+          "#bdc7c3",
+          "#e9eceb"
+        ]
+      },
+      "ink-dim-dark": {
+        "role": "neutral",
+        "displayName": "Ink dim · Dark",
+        "tonalRamp": [
+          "#090f0c",
+          "#1c2722",
+          "#33413a",
+          "#4c5c55",
+          "#6e7f77",
+          "#94a29b",
+          "#bdc7c2",
+          "#e8ecea"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Accent · Light",
+        "tonalRamp": [
+          "#001310",
+          "#002d29",
+          "#004a43",
+          "#00675f",
+          "#338a82",
+          "#6aada5",
+          "#a3cec9",
+          "#e0efed"
+        ]
+      },
+      "accent-dark": {
+        "role": "primary",
+        "displayName": "Accent · Dark",
+        "tonalRamp": [
+          "#001607",
+          "#003219",
+          "#00512f",
+          "#007048",
+          "#00946a",
+          "#40b690",
+          "#90d5ba",
+          "#daf2e8"
+        ]
+      },
+      "accent-strong": {
+        "role": "primary",
+        "displayName": "Accent strong · Light",
+        "tonalRamp": [
+          "#001210",
+          "#002c29",
+          "#004843",
+          "#14655f",
+          "#418882",
+          "#72aba5",
+          "#a8cdc8",
+          "#e1eeed"
+        ]
+      },
+      "accent-strong-dark": {
+        "role": "primary",
+        "displayName": "Accent strong · Dark",
+        "tonalRamp": [
+          "#001508",
+          "#00321a",
+          "#005030",
+          "#006f49",
+          "#00936b",
+          "#47b591",
+          "#93d4bb",
+          "#dbf1e8"
+        ]
+      },
+      "accent-ink": {
+        "role": "primary",
+        "displayName": "Accent ink · Light",
+        "tonalRamp": [
+          "#0d0d0d",
+          "#242424",
+          "#3d3d3d",
+          "#585858",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c4c4c4",
+          "#ebebeb"
+        ]
+      },
+      "accent-ink-dark": {
+        "role": "primary",
+        "displayName": "Accent ink · Dark",
+        "tonalRamp": [
+          "#05100c",
+          "#142922",
+          "#29433b",
+          "#415f56",
+          "#638278",
+          "#8ba59c",
+          "#b7c9c3",
+          "#e6edea"
         ]
       },
       "state-running": {
         "role": "state",
-        "displayName": "Running"
+        "displayName": "State running · Light",
+        "tonalRamp": [
+          "#00120f",
+          "#002d28",
+          "#004942",
+          "#0b665e",
+          "#3d8980",
+          "#70aca4",
+          "#a6cdc8",
+          "#e1efec"
+        ]
+      },
+      "state-running-dark": {
+        "role": "state",
+        "displayName": "State running · Dark",
+        "tonalRamp": [
+          "#001607",
+          "#003219",
+          "#00512f",
+          "#007048",
+          "#00946a",
+          "#40b690",
+          "#90d5ba",
+          "#daf2e8"
+        ]
       },
       "state-starting": {
         "role": "state",
-        "displayName": "Starting / Stopping (Amber)"
+        "displayName": "State starting · Light",
+        "tonalRamp": [
+          "#170a00",
+          "#341f00",
+          "#533700",
+          "#725205",
+          "#957536",
+          "#b69a67",
+          "#d5c2a0",
+          "#f1eade"
+        ]
+      },
+      "state-starting-dark": {
+        "role": "state",
+        "displayName": "State starting · Dark",
+        "tonalRamp": [
+          "#190900",
+          "#381d00",
+          "#583500",
+          "#785000",
+          "#9c7300",
+          "#bc994f",
+          "#d9c192",
+          "#f2eada"
+        ]
       },
       "state-unhealthy": {
         "role": "state",
-        "displayName": "Unhealthy (Orange)"
+        "displayName": "State unhealthy · Light",
+        "tonalRamp": [
+          "#1f0400",
+          "#431200",
+          "#672600",
+          "#8a3f12",
+          "#b0633b",
+          "#cf8c6b",
+          "#e7b9a2",
+          "#f8e7df"
+        ]
+      },
+      "state-unhealthy-dark": {
+        "role": "state",
+        "displayName": "State unhealthy · Dark",
+        "tonalRamp": [
+          "#1f0400",
+          "#421300",
+          "#662800",
+          "#894100",
+          "#ae652e",
+          "#ce8e63",
+          "#e6ba9d",
+          "#f8e8dd"
+        ]
       },
       "state-failed": {
         "role": "state",
-        "displayName": "Failed (Coral Red)"
+        "displayName": "State failed · Light",
+        "tonalRamp": [
+          "#250003",
+          "#4d000f",
+          "#760222",
+          "#9c2339",
+          "#c44d5a",
+          "#e27b83",
+          "#f6aeb1",
+          "#fee4e4"
+        ]
+      },
+      "state-failed-dark": {
+        "role": "state",
+        "displayName": "State failed · Dark",
+        "tonalRamp": [
+          "#210107",
+          "#450819",
+          "#6b1b2e",
+          "#8f3447",
+          "#b55969",
+          "#d5848f",
+          "#ecb3b9",
+          "#fae5e7"
+        ]
       },
       "state-stopped": {
         "role": "state",
-        "displayName": "Stopped (Zinc)"
+        "displayName": "State stopped · Light",
+        "tonalRamp": [
+          "#090f0d",
+          "#1c2723",
+          "#33413c",
+          "#4c5c56",
+          "#6e7f78",
+          "#94a29d",
+          "#bdc7c3",
+          "#e9eceb"
+        ]
+      },
+      "state-stopped-dark": {
+        "role": "state",
+        "displayName": "State stopped · Dark",
+        "tonalRamp": [
+          "#090f0c",
+          "#1c2722",
+          "#33413a",
+          "#4c5c55",
+          "#6e7f77",
+          "#94a29b",
+          "#bdc7c2",
+          "#e8ecea"
+        ]
       },
       "state-idle": {
         "role": "state",
-        "displayName": "Idle (Calm Blue)"
+        "displayName": "State idle · Light",
+        "tonalRamp": [
+          "#000d22",
+          "#052447",
+          "#143e6c",
+          "#2c598f",
+          "#4f7db4",
+          "#7aa1d1",
+          "#acc7e8",
+          "#e3ecf8"
+        ]
+      },
+      "state-idle-dark": {
+        "role": "state",
+        "displayName": "State idle · Dark",
+        "tonalRamp": [
+          "#020d1f",
+          "#0c2442",
+          "#1e3e65",
+          "#355987",
+          "#577dab",
+          "#81a1ca",
+          "#b0c6e2",
+          "#e4ecf6"
+        ]
+      },
+      "on-failed": {
+        "role": "neutral",
+        "displayName": "On failed · Light",
+        "tonalRamp": [
+          "#0d0d0d",
+          "#242424",
+          "#3d3d3d",
+          "#585858",
+          "#7a7a7a",
+          "#9e9e9e",
+          "#c4c4c4",
+          "#ebebeb"
+        ]
+      },
+      "on-failed-dark": {
+        "role": "neutral",
+        "displayName": "On failed · Dark",
+        "tonalRamp": [
+          "#17080b",
+          "#351b20",
+          "#553138",
+          "#744a52",
+          "#986d74",
+          "#b99399",
+          "#d7bcc0",
+          "#f2e8ea"
+        ]
       }
     },
     "typographyMeta": {
       "headline": {
         "displayName": "Headline",
-        "purpose": "Page titles, one per page."
+        "purpose": "Server and page headings"
       },
-      "title": {
-        "displayName": "Title",
-        "purpose": "Card titles (server names) and in-page section heads."
+      "section": {
+        "displayName": "Section",
+        "purpose": "Section headings"
       },
       "body": {
         "displayName": "Body",
-        "purpose": "Form labels, button labels, menu items, copy."
+        "purpose": "Controls and body copy"
       },
       "label": {
         "displayName": "Label",
-        "purpose": "State pills, help text, metadata; the most-used size."
+        "purpose": "Supporting labels"
       },
-      "mono": {
-        "displayName": "Mono",
-        "purpose": "Slugs, URLs, commands, env keys, tool names, logs."
+      "machine": {
+        "displayName": "Machine",
+        "purpose": "Endpoints and code"
+      },
+      "runner": {
+        "displayName": "Runner",
+        "purpose": "Compact runner badges"
       }
     },
-    "shadows": [
-      {
-        "name": "float",
-        "value": "0 25px 50px -12px rgb(0 0 0 / 0.25)",
-        "purpose": "Menus, popovers, dialogs, toasts only."
-      }
-    ],
+    "shadows": [],
     "motion": [
       {
-        "name": "ease-out-quint",
-        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
-        "purpose": "Default easing for entrances and the state pulse."
+        "name": "Ready doors",
+        "value": "600ms cubic-bezier(.32, 0, .2, 1)",
+        "purpose": "One reveal in server detail, omitted with reduced motion."
       },
       {
-        "name": "pulse-dot",
-        "value": "opacity 1 → 0.35, 1.4s ease-out-quint infinite",
-        "purpose": "Transient lifecycle states (starting, stopping, startup phases)."
-      },
-      {
-        "name": "rise-in",
-        "value": "opacity 0→1, translateY 8px→0, 0.4s ease-out-quint",
-        "purpose": "Toast and panel entrances."
-      },
-      {
-        "name": "press",
-        "value": "translateY(1px) on :active",
-        "purpose": "Every button and nav item."
-      },
-      {
-        "name": "reduced-motion",
-        "value": "@media (prefers-reduced-motion: reduce)",
-        "purpose": "Pulse → static dot at 0.55 opacity; rise-in → 0.2s fade; skeleton pulse off; spin slowed to 1.6s."
+        "name": "Transient state dot",
+        "value": "1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite",
+        "purpose": "Starting and stopping. Reduced motion holds a steady dimmed dot."
       }
     ],
     "breakpoints": [
       {
-        "name": "sm",
+        "name": "Wider gutters",
         "value": "640px"
       },
       {
-        "name": "md",
+        "name": "Desktop navigation",
         "value": "768px"
-      },
-      {
-        "name": "lg",
-        "value": "1024px"
       }
     ]
   },
   "components": [
     {
-      "name": "Primary Button",
+      "name": "Start",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "The one action a view exists for (Add server, Start, Save).",
-      "html": "<button class=\"ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\"><path d=\"M12 5v14M5 12h14\"/></svg>Add server</button>",
-      "css": ".ds-btn-primary{display:inline-flex;align-items:center;gap:6px;background:var(--color-accent,#34d399);color:var(--color-accent-ink,#022c22);padding:8px 12px;border:0;border-radius:8px;font:600 14px/20px 'Inter var',system-ui,sans-serif;cursor:pointer;transition:background .15s,transform .15s}.ds-btn-primary:hover{background:var(--color-accent-strong,#10b981)}.ds-btn-primary:active{transform:translateY(1px)}.ds-btn-primary:focus-visible{outline:2px solid var(--color-accent,#34d399);outline-offset:2px}"
+      "description": "Primary server lifecycle action.",
+      "html": "<button class=\"ds-button-primary\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M8 5v14l11-7z\"/></svg>Start</button>",
+      "css": ".ds-button-primary{display:inline-flex;align-items:center;gap:6px;border-radius:8px;font:600 14px/20px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif;padding:8px 14px;background:var(--color-accent, light-dark(#0f766e, #2dd4a4));color:var(--color-accent-ink, light-dark(#ffffff, #04231b));border:0} .ds-button-primary:active{transform:translateY(1px)} .ds-button-primary:focus-visible { outline: 2px solid var(--color-accent, light-dark(#0f766e, #2dd4a4)); outline-offset: 2px; }"
     },
     {
-      "name": "Secondary Button",
-      "kind": "button",
-      "refersTo": "button-secondary",
-      "description": "Refresh, Copy and nav items; resting zinc with a hairline.",
-      "html": "<button class=\"ds-btn-secondary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M21 12a9 9 0 1 1-3-6.7L21 8\"/><path d=\"M21 3v5h-5\"/></svg>Refresh</button>",
-      "css": ".ds-btn-secondary{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;background:var(--color-surface,#101012);color:var(--color-ink-muted,#a1a1aa);border:1px solid var(--color-line,#26262b);border-radius:8px;font:500 14px/20px 'Inter var',system-ui,sans-serif;cursor:pointer;transition:color .15s,border-color .15s,transform .15s}.ds-btn-secondary:hover{color:var(--color-ink,#f4f4f5);border-color:var(--color-line-strong,#34343a)}.ds-btn-secondary:active{transform:translateY(1px)}.ds-btn-secondary:focus-visible{outline:2px solid var(--color-accent,#34d399);outline-offset:2px}"
-    },
-    {
-      "name": "Stop Button",
+      "name": "Stop",
       "kind": "button",
       "refersTo": "button-quiet",
-      "description": "Routine lifecycle action, deliberately quiet.",
-      "html": "<button class=\"ds-btn-quiet\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" rx=\"1.5\"/></svg>Stop</button>",
-      "css": ".ds-btn-quiet{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:transparent;color:var(--color-ink-muted,#a1a1aa);border:1px solid var(--color-line,#26262b);border-radius:8px;font:600 12px/16px 'Inter var',system-ui,sans-serif;cursor:pointer;transition:color .15s,border-color .15s,transform .15s}.ds-btn-quiet:hover{color:var(--color-ink,#f4f4f5);border-color:var(--color-line-strong,#34343a)}.ds-btn-quiet:active{transform:translateY(1px)}.ds-btn-quiet:focus-visible{outline:2px solid var(--color-accent,#34d399);outline-offset:2px}"
+      "description": "Quiet lifecycle action on an enabled server.",
+      "html": "<button class=\"ds-button-quiet\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"currentColor\" aria-hidden=\"true\"><rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" rx=\"1.5\"/></svg>Stop</button>",
+      "css": ".ds-button-quiet{display:inline-flex;align-items:center;gap:6px;border-radius:8px;font:600 14px/20px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif;padding:8px 14px;background:transparent;border:1px solid var(--color-line, light-dark(#cdd7d4, #34413c));color:var(--color-ink-muted, light-dark(#465951, #b8c8c1))} .ds-button-quiet:active{transform:translateY(1px)} .ds-button-quiet:focus-visible { outline: 2px solid var(--color-accent, light-dark(#0f766e, #2dd4a4)); outline-offset: 2px; }"
     },
     {
-      "name": "State Pill",
+      "name": "Copy URL",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Compact endpoint control. A successful copy reads Copied.",
+      "html": "<button class=\"ds-button-secondary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\"/><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"/></svg>Copy URL</button>",
+      "css": ".ds-button-secondary{display:inline-flex;align-items:center;gap:6px;border-radius:8px;font:600 14px/20px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif;padding:8px 14px;font-size:12px;font-weight:500;padding:6px 10px;border:1px solid var(--color-line, light-dark(#cdd7d4, #34413c));color:var(--color-ink-muted, light-dark(#465951, #b8c8c1));background:var(--color-surface-2, light-dark(#edf2f1, #1c2321))} .ds-button-secondary:hover{color:var(--color-ink, light-dark(#182320, #edf4f1));border-color:var(--color-line-strong, light-dark(#9dada8, #52635b))} .ds-button-secondary:focus-visible { outline: 2px solid var(--color-accent, light-dark(#0f766e, #2dd4a4)); outline-offset: 2px; }"
+    },
+    {
+      "name": "Search field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Labeled search input in the command palette.",
+      "html": "<input class=\"ds-field\" aria-label=\"Command search\" placeholder=\"Search servers, groups, pages or actions\">",
+      "css": ".ds-field{width:min(22rem,95%);border:1px solid var(--color-line, light-dark(#cdd7d4, #34413c));border-radius:8px;background:var(--color-surface-2, light-dark(#edf2f1, #1c2321));color:var(--color-ink, light-dark(#182320, #edf4f1));padding:8px 12px;font:14px/20px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif} .ds-field:focus-visible { outline: 2px solid var(--color-accent, light-dark(#0f766e, #2dd4a4)); outline-offset: 2px; }"
+    },
+    {
+      "name": "Overview panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A bounded surface groups related fleet measurements.",
+      "html": "<section class=\"ds-panel\"><strong>Servers by state</strong></section>",
+      "css": ".ds-panel{border:1px solid var(--color-line, light-dark(#cdd7d4, #34413c));border-radius:12px;padding:16px;background:var(--color-surface, light-dark(#ffffff, #151a19));color:var(--color-ink, light-dark(#182320, #edf4f1));font:14px/20px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif}"
+    },
+    {
+      "name": "Current destination",
+      "kind": "nav",
+      "refersTo": "sidebar-link",
+      "description": "The sidebar marks the current page with a tint and semibold text.",
+      "html": "<a class=\"ds-sidebar-link\" aria-current=\"page\" href=\"/\">Servers</a>",
+      "css": ".ds-sidebar-link{display:flex;align-items:center;min-height:36px;padding:0 12px;border-radius:8px;background:color-mix(in srgb,var(--color-accent, light-dark(#0f766e, #2dd4a4)) 9%,var(--color-surface, light-dark(#ffffff, #151a19)));color:var(--color-accent, light-dark(#0f766e, #2dd4a4));text-decoration:none;font:600 14px/20px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif} .ds-sidebar-link:hover{background:var(--color-surface-2, light-dark(#edf2f1, #1c2321))} .ds-sidebar-link:focus-visible { outline: 2px solid var(--color-accent, light-dark(#0f766e, #2dd4a4)); outline-offset: 2px; }"
+    },
+    {
+      "name": "State pill",
       "kind": "chip",
       "refersTo": "state-pill",
-      "description": "Signature lifecycle indicator: tinted pill, dot, and the state's word.",
-      "html": "<span class=\"ds-pill\" style=\"--s:#34d399\"><span class=\"ds-pill-dot\"></span>Running</span> <span class=\"ds-pill ds-pill-pulse\" style=\"--s:#fbbf24\"><span class=\"ds-pill-dot\"></span>Starting</span> <span class=\"ds-pill\" style=\"--s:#60a5fa\"><span class=\"ds-pill-dot\"></span>Idle</span> <span class=\"ds-pill\" style=\"--s:#f87171\"><span class=\"ds-pill-dot\"></span>Failed</span>",
-      "css": ".ds-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;border:1px solid color-mix(in oklab,var(--s) 35%,transparent);background:color-mix(in oklab,var(--s) 12%,transparent);color:var(--s);font:500 12px/16px 'Inter var',system-ui,sans-serif;letter-spacing:.025em}.ds-pill-dot{width:6px;height:6px;border-radius:9999px;background:var(--s)}.ds-pill-pulse .ds-pill-dot{animation:ds-pulse 1.4s cubic-bezier(.22,1,.36,1) infinite}@keyframes ds-pulse{50%{opacity:.35}}"
+      "description": "Running has a steady mark and an explicit word.",
+      "html": "<span class=\"ds-state-pill\"><i aria-hidden=\"true\"></i>Running</span>",
+      "css": ".ds-state-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid color-mix(in oklab,var(--color-state-running, light-dark(#09665e, #2dd4a4)) 35%,transparent);border-radius:9999px;color:var(--color-state-running, light-dark(#09665e, #2dd4a4));background:color-mix(in oklab,var(--color-state-running, light-dark(#09665e, #2dd4a4)) 12%,transparent);font:500 12px/16px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif;letter-spacing:.025em} .ds-state-pill i{width:6px;height:6px;border-radius:50%;background:currentColor}"
     },
     {
-      "name": "Runner Badge",
-      "kind": "chip",
-      "refersTo": "runner-badge",
-      "description": "Mono tag naming how a server runs; exposure tags only when non-default (+ REST, MCP off), never emerald.",
-      "html": "<span class=\"ds-badge\">npx</span> <span class=\"ds-badge ds-badge-x\">+ REST</span>",
-      "css": ".ds-badge{display:inline-flex;align-items:center;padding:2px 6px;border-radius:6px;border:1px solid var(--color-line,#26262b);background:var(--color-surface-2,#161619);color:var(--color-ink-muted,#a1a1aa);font:500 11px/16px ui-monospace,'SF Mono',Menlo,monospace}.ds-badge-x{font-family:'Inter var',system-ui,sans-serif}"
+      "name": "Startup floors",
+      "kind": "custom",
+      "refersTo": "startup-floor",
+      "description": "Only the phases in this activation appear. The current floor is named and marked.",
+      "html": "<ol class=\"ds-startup-floor\" aria-label=\"Startup floors\"><li>Bridge</li><li aria-current=\"step\"><span aria-hidden=\"true\">▲</span> Readiness</li><li aria-label=\"Ready\">R</li></ol>",
+      "css": ".ds-startup-floor{display:flex;flex-wrap:wrap;gap:4px;list-style:none;padding:0;font:600 12px/1.2 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace} .ds-startup-floor li{padding:.2rem .5rem;border:1px solid var(--color-line-strong, light-dark(#9dada8, #52635b));border-radius:4px;color:var(--color-ink-muted, light-dark(#465951, #b8c8c1))} .ds-startup-floor li:first-child{background:var(--color-surface-2, light-dark(#edf2f1, #1c2321));color:var(--color-ink-dim, light-dark(#52625c, #9caea5));border-color:transparent} .ds-startup-floor li[aria-current]{background:var(--color-accent, light-dark(#0f766e, #2dd4a4));color:var(--color-accent-ink, light-dark(#ffffff, #04231b));border-color:var(--color-accent, light-dark(#0f766e, #2dd4a4))}"
     },
     {
-      "name": "Text Input",
-      "kind": "input",
-      "refersTo": "input",
-      "description": "Raised zinc well with a hairline; label above, dim help below.",
-      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Name</span><input class=\"ds-input\" placeholder=\"memory\"><span class=\"ds-field-help\">A human label. The slug is derived from it automatically.</span></label>",
-      "css": ".ds-field{display:flex;flex-direction:column;gap:8px;max-width:360px}.ds-field-label{font:500 14px/20px 'Inter var',system-ui,sans-serif;color:var(--color-ink,#f4f4f5)}.ds-input{padding:8px 12px;border-radius:8px;border:1px solid var(--color-line,#26262b);background:var(--color-surface-2,#161619);color:var(--color-ink,#f4f4f5);font:400 14px/20px 'Inter var',system-ui,sans-serif;outline:none;transition:border-color .15s}.ds-input::placeholder{color:var(--color-ink-dim,#87878f)}.ds-input:focus{border-color:var(--color-line-strong,#34343a)}.ds-input:focus-visible{outline:2px solid var(--color-accent,#34d399);outline-offset:2px}.ds-field-help{font:400 12px/16px 'Inter var',system-ui,sans-serif;color:var(--color-ink-dim,#87878f)}"
+      "name": "Ready strip",
+      "kind": "custom",
+      "refersTo": "ready-strip",
+      "description": "Final state after the one-time door reveal, shown immediately with reduced motion.",
+      "html": "<section class=\"ds-ready-strip\" aria-label=\"Ready\"><strong>Ready</strong> · 9 tools<br><code>http://localhost:8080/s/memory/mcp</code></section>",
+      "css": ".ds-ready-strip{padding:12px 16px;border:1px solid color-mix(in oklab,var(--color-state-running, light-dark(#09665e, #2dd4a4)) 35%,transparent);border-radius:12px;background:color-mix(in oklab,var(--color-state-running, light-dark(#09665e, #2dd4a4)) 8%,transparent);color:var(--color-ink, light-dark(#182320, #edf4f1));font:14px/20px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif} .ds-ready-strip code{color:var(--color-ink-muted, light-dark(#465951, #b8c8c1));font:12px/16px 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;overflow-wrap:anywhere}"
     },
     {
-      "name": "Server Card",
-      "kind": "card",
-      "refersTo": "card",
-      "description": "The dashboard unit: identity, state, runner, then Copy and the lifecycle action.",
-      "html": "<article class=\"ds-card\"><header class=\"ds-card-head\"><div><h3 class=\"ds-card-title\">Memory</h3><p class=\"ds-card-slug\">memory</p></div><span class=\"ds-pill\" style=\"--s:#34d399\"><span class=\"ds-pill-dot\"></span>Running</span></header><div><span class=\"ds-badge\">npx</span></div><footer class=\"ds-card-foot\"><button class=\"ds-btn-quiet\">Copy</button><button class=\"ds-btn-quiet\">Stop</button></footer></article>",
-      "css": ".ds-card{display:flex;flex-direction:column;gap:16px;width:320px;padding:20px;border-radius:14px;border:1px solid var(--color-line,#26262b);background:var(--color-surface,#101012);transition:border-color .15s}.ds-card:hover{border-color:var(--color-line-strong,#34343a)}.ds-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ds-card-title{margin:0;font:600 15px/20px 'Inter var',system-ui,sans-serif;color:var(--color-ink,#f4f4f5)}.ds-card-slug{margin:2px 0 0;font:400 12px/16px ui-monospace,'SF Mono',Menlo,monospace;color:var(--color-ink-dim,#87878f)}.ds-card-foot{display:flex;justify-content:space-between;padding-top:16px;border-top:1px solid var(--color-line,#26262b)}.ds-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;border:1px solid color-mix(in oklab,var(--s) 35%,transparent);background:color-mix(in oklab,var(--s) 12%,transparent);color:var(--s);font:500 12px/16px 'Inter var',system-ui,sans-serif}.ds-pill-dot{width:6px;height:6px;border-radius:9999px;background:var(--s)}.ds-badge{padding:2px 6px;border-radius:6px;border:1px solid var(--color-line,#26262b);background:var(--color-surface-2,#161619);color:var(--color-ink-muted,#a1a1aa);font:500 11px/16px ui-monospace,Menlo,monospace}.ds-btn-quiet{padding:6px 12px;background:transparent;color:var(--color-ink-muted,#a1a1aa);border:1px solid var(--color-line,#26262b);border-radius:8px;font:600 12px/16px 'Inter var',system-ui,sans-serif}"
-    },
-    {
-      "name": "Top Navigation",
-      "kind": "nav",
-      "refersTo": "nav",
-      "description": "Sticky blurred bar; secondary-button nav items with the emerald active tint.",
-      "html": "<nav class=\"ds-nav\"><span class=\"ds-nav-logo\"><b>mcp</b>elevator</span><div class=\"ds-nav-items\"><a class=\"ds-nav-item\" aria-current=\"page\">Browse</a><a class=\"ds-nav-item\">Usage</a></div></nav>",
-      "css": ".ds-nav{display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 24px;border-bottom:1px solid var(--color-line,#26262b);background:color-mix(in oklab,var(--color-canvas,#09090b) 85%,transparent);backdrop-filter:blur(12px)}.ds-nav-logo{font:600 17px/1 'Inter var',system-ui,sans-serif;color:var(--color-ink,#f4f4f5)}.ds-nav-logo b{color:var(--color-accent,#34d399);font-weight:600}.ds-nav-items{display:flex;gap:12px}.ds-nav-item{display:inline-flex;align-items:center;height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--color-line,#26262b);background:var(--color-surface,#101012);color:var(--color-ink-muted,#a1a1aa);font:500 14px/20px 'Inter var',system-ui,sans-serif;text-decoration:none;cursor:pointer}.ds-nav-item[aria-current=page]{color:var(--color-accent,#34d399);border-color:color-mix(in oklab,var(--color-accent,#34d399) 40%,transparent);background:color-mix(in oklab,var(--color-accent,#34d399) 8%,transparent)}"
+      "name": "Parked car",
+      "kind": "custom",
+      "refersTo": "parked-caption",
+      "description": "Static Idle annotation in the server row.",
+      "html": "<span class=\"ds-parked-caption\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" aria-hidden=\"true\"><path d=\"M3 1v17h14V1M10 1v8\"/><rect x=\"6\" y=\"9\" width=\"8\" height=\"7\" rx=\"1\"/><path d=\"M10 11v5\"/></svg>parked · wakes on the next request</span>",
+      "css": ".ds-parked-caption{display:flex;align-items:flex-start;gap:4px;color:var(--color-ink-muted, light-dark(#465951, #b8c8c1));font:12px/16px Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif} .ds-parked-caption svg{flex-shrink:0;color:var(--color-state-idle, light-dark(#27558b, #92bbef))}"
     }
   ],
   "narrative": {
-    "northStar": "The Quiet Switchboard",
-    "overview": "**Creative North Star: \"The Quiet Switchboard\"**\n\nmcpelevator looks like an operator's switchboard at night: a near-black zinc panel with rows of identical units, where a small green light says a line is live and everything else stays dim until it needs a hand. Most visits are check-ins, so a healthy instance should read as calm, and the eye should land only on what has changed state or needs an action.\n\nIt is a dense, flat, dark-only interface. Depth comes from stepping the zinc surface a shade lighter, not from shadows. Color is reserved for meaning: the lifecycle state of a server, and the one primary action on a screen. Technical identity (slugs, URLs, runners, commands) is set in mono, so a glance tells \"a name a human chose\" apart from \"a string a machine routes on\". The only atmosphere is a faint emerald glow (7%) falling from the top of the page, behind everything.\n\nComponents are quiet and exact: hairline borders, 8px corners, a one-pixel press on click, and no decoration that doesn't carry state.",
+    "northStar": "The operator console",
+    "overview": "An operator opens Servers to see what is running, what needs attention, and which endpoint to paste into a client. The header keeps the instance and authentication posture in view. The workspace gives most of its space to live data, with actions beside the rows and endpoints they affect.",
     "keyCharacteristics": [
-      "Dark only (`color-scheme: dark`), on a warm-neutral zinc ramp.",
-      "One accent, Signal Emerald, meaning live/healthy and marking the primary action. No gradients except the ambient top glow.",
-      "Lifecycle state colors are fixed semantics and always come with a text label.",
-      "Mono for machine identifiers, Inter for everything a human reads.",
-      "Flat surfaces with tonal layering. Shadows only on things that float (menus, dialogs, toasts).",
-      "Small type, tight rhythm: most UI text is 12–14px."
+      "The same hierarchy works in System, Light and Dark. The user menu remembers an explicit choice on this browser. System follows the operating system.",
+      "Status combines a word, a colored mark and, when available, an observed count or phase.",
+      "The elevator details appear at startup, readiness and idle. Routine navigation and healthy rows stay still."
     ],
     "rules": [
       {
-        "name": "The One Signal Rule",
-        "body": "Signal Emerald means live, healthy, active or \"do this\". It is never decoration and never a heading color. Each decision gets at most one filled emerald button: a page header has one, and every card or row in a list of equals may have its own (Start on a stopped server, Install on a catalog entry). Two filled emerald buttons competing for the same decision is the violation.",
+        "name": "The label rule.",
+        "body": "Keep the state word beside the colored dot. The pill uses the state color at 12% for its fill and 35% for its border. The Ready strip uses an 8% running tint.",
         "section": "colors"
-      },
-      {
-        "name": "The Label-Always Rule",
-        "body": "A state color never appears without its word. A dot sits inside a pill that says \"Running\", \"Failed\" or \"Idle\", so meaning survives color-blindness and grayscale.",
-        "section": "colors"
-      },
-      {
-        "name": "The Tint, Don't Paint Rule",
-        "body": "Status surfaces are tinted (`color-mix` at about 12% fill and 35% border), never solid blocks of state color. Solid emerald is reserved for the primary action.",
-        "section": "colors"
-      },
-      {
-        "name": "The Dim Floor Rule",
-        "body": "Ink Dim (#87878f) is the dimmest color text may use, and it clears 4.5:1 on every surface up to Floating (#1c1c20) and on emerald tints. Never set text in Hairline or any value darker than Ink Dim. Fade decoration, not words.",
-        "section": "colors"
-      },
-      {
-        "name": "The Machine-in-Mono Rule",
-        "body": "If a string is routed on, copied into a config or typed into a terminal (slug, URL, command, env key, tool name), it is mono. If a human named it, it is Inter.",
-        "section": "typography"
-      },
-      {
-        "name": "The Small-Steps Rule",
-        "body": "The scale stays between 11px and 24px. New hierarchy comes from weight (500/600) and Ink vs Ink Muted vs Ink Dim, not from new sizes.",
-        "section": "typography"
-      },
-      {
-        "name": "The Flat-Until-Floating Rule",
-        "body": "Nothing in the page flow casts a shadow. A shadow means the element sits above the page and will go away (a menu, dialog or toast).",
-        "section": "elevation"
       }
     ],
     "dos": [
-      "**Do** pair every state color with its word, using the State Pill or its dot-plus-label pattern.",
-      "**Do** build state tints with `color-mix(in oklab, <state> 12%, transparent)` fills and 35–40% borders.",
-      "**Do** set slugs, URLs, commands, env keys and tool names in mono at 11–12px.",
-      "**Do** step depth through Base Night → Panel → Panel Raised → Floating, and separate with 1px Hairlines.",
-      "**Do** keep one filled Signal Emerald button per decision (the page header, or each card or row in a list of equals), and make it the action that decision exists for.",
-      "**Do** use the global 2px Signal Emerald focus outline (2px offset) for every interactive element.",
-      "**Do** show busy work in place: a spinner, a gerund label, `aria-busy`."
+      "Do keep state labels, phases and request outcomes readable without color or motion.",
+      "Do show the real server URL and scope next to the action that uses them.",
+      "Do preserve the same navigation groups, labels and semantic color roles across both themes."
     ],
     "donts": [
-      "**Don't** introduce a second accent hue or use emerald as decoration, heading color or illustration fill.",
-      "**Don't** use gradients beyond the existing ambient top glow.",
-      "**Don't** put shadows on cards or anything in the page flow. Shadows are only for floating layers.",
-      "**Don't** make a light theme variant ad hoc. The system is dark only (`color-scheme: dark`).",
-      "**Don't** render Stop or other routine lifecycle actions as red or filled. They stay quiet.",
-      "**Don't** add type sizes above 24px or display faces to the app UI.",
-      "**Don't** show Idle in a warning color. It is a deliberate, healthy state (Calm Blue).",
-      "**Don't** add an animation without a `prefers-reduced-motion` path. Under reduced motion, pulses hold a steady dimmed dot, entrances fade in 0.2s, skeleton shimmer stops, and spinners keep turning more slowly.",
-      "**Don't** add an endless loop to a healthy state. Motion marks something in progress (starting, stopping, loading), never \"all is well\"."
+      "Don't use the failure color for ordinary Stop or an idle server.",
+      "Don't loop the Ready animation or add movement to a healthy row."
     ]
   }
 }
