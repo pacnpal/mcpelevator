@@ -102,6 +102,9 @@ expect filesystem running
 expect sequential-thinking stopped
 expect hf-co running
 
+curl -fsS -X PUT "${BASE}/api/groups/all" -H 'content-type: application/json' \
+  -d '{"members":"*"}' >/dev/null
+
 # Real traffic through the real proxy, so the usage screens capture actual counters
 # instead of an empty first-run state. Every call below is a genuine MCP call to a
 # running bridge — nothing is written into the usage tables directly. Best-effort:

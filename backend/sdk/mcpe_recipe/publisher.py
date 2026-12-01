@@ -10,6 +10,7 @@ import tempfile
 import yaml
 
 from . import manifest as recipe_manifest
+from .author import worker_adapter
 from .package_check import check_package
 
 NAME = re.compile(r"[a-z][a-z0-9-]{0,79}")
@@ -149,10 +150,10 @@ def pack_source(doc, source=None):
                 raise ValueError("Expected a .py or .mts worker")
             if runtime == "python":
                 contents = contents.replace("\r\n", "\n").replace("\r", "\n")
-                adapter = Path(__file__).with_name("worker.py").read_text(encoding="utf-8")
+                adapter = worker_adapter(manifest, "worker.py")
                 contents += "\n" + adapter + "\n_serve(globals().get('preview'), globals().get('invoke'))\n"
             else:
-                contents += "\n" + Path(__file__).with_name("worker.mjs").read_text(encoding="utf-8")
+                contents += "\n" + worker_adapter(manifest, "worker.mjs")
             manifest["worker"] = {"runtime": runtime, "source": contents}
         else:
             entry, = manifest["contributes"]

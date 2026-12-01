@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from . import CONTRACT, compat, manifest, validate
-from .author import run_fixture, scaffold
+from .author import run_fixture, scaffold, worker_adapter
 
 SCALARS = {"string": "str", "integer": "int", "boolean": "bool"}
 
@@ -162,7 +162,7 @@ def main():
                 raise ValueError("Expected Python blueprint source (.py)")
             document = json.loads(args.manifest.read_text(encoding="utf-8"))
             source = args.worker.read_text(encoding="utf-8")
-            adapter = Path(__file__).with_name("worker.py").read_text(encoding="utf-8")
+            adapter = worker_adapter(document, "worker.py")
             document["worker"] = {
                 "runtime": "python",
                 "source": source

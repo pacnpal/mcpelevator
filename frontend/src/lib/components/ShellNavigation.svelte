@@ -1,29 +1,29 @@
 <script lang="ts">
 	import { page } from '$app/state';
 
-	let { admin, attention, sso, onfollow }: {
-		admin: boolean; attention?: number; sso: boolean; onfollow?: () => void
+	let { admin, attention, groupCount, tokenCount, userCount, sso, onfollow }: {
+		admin: boolean; attention?: number; groupCount?: number; tokenCount?: number; userCount?: number; sso: boolean; onfollow?: () => void
 	} = $props();
 	type Link = { label: string; href: string; admin?: boolean };
 	const sections: { label: string; items: Link[] }[] = [
 		{ label: 'Workloads', items: [
 			{ label: 'Servers', href: '/' },
-			{ label: 'Groups', href: '/settings?tab=groups', admin: true },
+			{ label: 'Groups', href: '/groups', admin: true },
 			{ label: 'Catalog', href: '/catalog' }
 		] },
 		{ label: 'Access', items: [
-			{ label: 'Tokens', href: '/settings' },
-			{ label: 'Users', href: '/settings?tab=users', admin: true },
-			{ label: 'Single sign-on', href: '/settings?tab=sso', admin: true }
+			{ label: 'Tokens', href: '/tokens' },
+			{ label: 'Users', href: '/users', admin: true },
+			{ label: 'Single sign-on', href: '/sso', admin: true }
 		] },
 		{ label: 'Observability', items: [
 			{ label: 'Usage', href: '/usage' },
 			{ label: 'Activity', href: '/usage#activity' }
 		] },
 		{ label: 'Instance', items: [
-			{ label: 'Network', href: '/settings?tab=network', admin: true },
-			{ label: 'Server auth', href: '/settings?tab=auth', admin: true },
-			{ label: 'Runtime', href: '/settings?tab=runtime', admin: true },
+			{ label: 'Network', href: '/instance/network', admin: true },
+			{ label: 'Server auth', href: '/instance/server-auth', admin: true },
+			{ label: 'Runtime', href: '/instance/runtime', admin: true },
 			{ label: 'Plugins', href: '/settings?tab=plugins', admin: true }
 		] }
 	];
@@ -37,7 +37,7 @@
 		if (pathname === '/settings') {
 			const tab = '/settings?tab=' + searchParams.get('tab');
 			const known = [...visible.flatMap(section => section.items), ...reference];
-			return href === (known.some(link => link.href === tab) ? tab : '/settings');
+			return href === (known.some(link => link.href === tab) ? tab : '/tokens');
 		}
 		if (pathname === '/usage') return href === (hash === '#activity' ? '/usage#activity' : '/usage');
 		if (pathname === '/settings/plugin-oauth') return href === '/settings?tab=plugins';
@@ -53,8 +53,14 @@
 			<span>{link.label}</span>
 			{#if link.href === '/' && attention}
 				<span class="text-xs text-state-unhealthy">{attention} {attention === 1 ? 'needs' : 'need'} attention</span>
-			{:else if link.href === '/settings?tab=sso' && !sso}
-				<span class="text-xs text-ink-dim">SSO Off</span>
+			{:else if link.href === '/groups' && groupCount !== undefined}
+				<span class="font-mono text-xs text-ink-dim tabular-nums">{groupCount}</span>
+			{:else if link.href === '/tokens' && tokenCount !== undefined}
+				<span class="font-mono text-xs text-ink-dim tabular-nums">{tokenCount}</span>
+			{:else if link.href === '/users' && userCount !== undefined}
+				<span class="font-mono text-xs text-ink-dim tabular-nums">{userCount}</span>
+			{:else if link.href === '/sso'}
+				<span class="text-xs text-ink-dim">SSO {sso ? 'On' : 'Off'}</span>
 			{/if}
 		</a>
 	{/snippet}

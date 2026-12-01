@@ -65,6 +65,8 @@ export interface ServerSummary {
 	urls: ServerUrls;
 	/** Effective auth (per-server `inherit` resolved to the global default). */
 	auth: AuthProvider;
+	/** Whether this enabled server accepts unauthenticated requests in Expose mode. */
+	no_auth_when_exposed?: boolean;
 	last_error: string | null;
 	pid: number | null;
 	port: number | null;
@@ -685,9 +687,13 @@ export interface AuthUser {
 
 /** Direct server configuration and attention counts visible to this principal. */
 export interface ShellSummary {
+	token_count: number;
+	user_count?: number;
 	off_host_allowed: boolean;
 	attention: number;
 	no_auth: number;
+	/** Number of registered groups, available to admins. */
+	group_count?: number;
 }
 
 /** Shape of GET /api/auth/status — the SPA polls this to decide whether to show login. */
