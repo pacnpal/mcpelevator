@@ -1,4 +1,7 @@
-export async function writeClipboard(text: string, container: HTMLElement = document.body): Promise<boolean> {
+export async function writeClipboard(
+	text: string,
+	fallback: HTMLElement | (() => HTMLElement | null) = document.body
+): Promise<boolean> {
 	try {
 		if (navigator.clipboard?.writeText) {
 			await navigator.clipboard.writeText(text);
@@ -8,6 +11,8 @@ export async function writeClipboard(text: string, container: HTMLElement = docu
 		// fall through to the legacy path (non-secure contexts)
 	}
 	try {
+		const container = typeof fallback === 'function' ? fallback() : fallback;
+		if (!container) return false;
 		const focused = document.activeElement;
 		const ta = document.createElement('textarea');
 		ta.value = text;

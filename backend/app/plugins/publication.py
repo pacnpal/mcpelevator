@@ -357,13 +357,14 @@ def missing_dependencies(session, server, revision, approved):
     return unavailable_pins(revision.pins, approved)
 
 
-def require_dependencies(session, server):
+def require_dependencies(session, server, load_approved=None):
     if server.runner != "publication":
         return
     revision = server_revision(session, server)
     if revision is None:
         raise HTTPException(409, "Published runtime revision is unavailable")
-    missing = missing_dependencies(session, server, revision, approved_packages(session))
+    approved = load_approved() if load_approved is not None else approved_packages(session)
+    missing = missing_dependencies(session, server, revision, approved)
     if missing:
         raise HTTPException(409, "Missing pinned dependencies: " + ", ".join(missing))
 

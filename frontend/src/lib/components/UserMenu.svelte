@@ -2,6 +2,12 @@
 	let { loggedIn, logout }: { loggedIn: boolean; logout: () => void } = $props();
 	let menu: HTMLDetailsElement;
 	let trigger: HTMLElement;
+	let chooser: HTMLSelectElement;
+
+	export function openTheme() {
+		menu.open = true;
+		chooser.focus();
+	}
 
 	let theme = $state(document.documentElement.dataset.theme || 'system');
 
@@ -45,7 +51,7 @@
 	<div class="absolute right-0 mt-2 w-40 rounded-card border border-line bg-surface p-3 text-sm text-ink">
 		<label class="grid gap-1.5">
 			Theme
-			<select
+			<select bind:this={chooser}
 				value={theme}
 				aria-label="Theme"
 				class="rounded-lg border border-line-strong bg-surface-2 px-2 py-1.5"

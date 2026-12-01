@@ -102,6 +102,35 @@ def commit(gateway, plan, headers=None):
     )
 
 
+def test_list_reads_publication_packages_once_per_request(gateway, approved, monkeypatch):
+    from app.plugins import mount
+
+    reads = []
+    read = mount.read_bytes
+
+    def counted(path, limit):
+        if path == approved:
+            reads.append(path)
+        return read(path, limit)
+
+    monkeypatch.setattr(mount, "read_bytes", counted)
+    gateway.post("/api/servers", json={
+        "name": "Ordinary", "runner": "command", "command": "echo", "enabled": False,
+    }).raise_for_status()
+    reads.clear()
+    gateway.get("/api/servers").raise_for_status()
+    assert not reads
+
+    for title in ("First", "Second"):
+        plan = gateway.post(API + "/preview", json={"input": inputs(title)}).json()
+        commit(gateway, plan).raise_for_status()
+    for _ in range(2):
+        reads.clear()
+        listed = gateway.get("/api/servers").json()
+        assert all(s["can_start"] for s in listed)
+        assert len(reads) == 1
+
+
 def test_commit_registers_one_reviewed_server_on_concurrent_retry(gateway, approved):
     from concurrent.futures import ThreadPoolExecutor
 

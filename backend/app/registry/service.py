@@ -2741,23 +2741,27 @@ def _require_bindings(server: Server) -> None:
         raise ValueError("Missing bindings: " + ", ".join(missing))
 
 
+def require_startable(session: Session, server: Server) -> None:
+    if server.runner not in (*RUNNERS, BUILTIN_RUNNER, "publication"):
+        raise ValueError(f"unknown runner {server.runner!r}")
+    # Enabling a docker server is the point the root-equivalent gate bites (import/create
+    # left it disabled and reviewable).
+    if server.runner == "docker":
+        _require_docker_enabled(session)
+    elif local_exec_invokes_docker(server.runner, server.command, server.args) or scripts_invoke_docker(
+        server.runner, server.setup_script, server.post_clone_script, server.health_check_command
+    ):
+        raise ValueError("Docker CLI invocations require the docker runner")
+    _require_bindings(server)
+
+
 @_serialized_write
 def set_enabled(session: Session, server_id: str, enabled: bool) -> Server:
     server = repo.get_server(session, server_id)
     if server is None:
         raise KeyError(server_id)
-    # Enabling a docker server is the point the root-equivalent gate bites (import/create
-    # left it disabled and reviewable).
-    if enabled and server.runner == "docker":
-        _require_docker_enabled(session)
-    elif enabled and (
-            local_exec_invokes_docker(server.runner, server.command, server.args)
-            or scripts_invoke_docker(
-                server.runner, server.setup_script, server.post_clone_script,
-                server.health_check_command)):
-        raise ValueError("Docker CLI invocations require the docker runner")
     if enabled:
-        _require_bindings(server)
+        require_startable(session, server)
     server.enabled = enabled
     return repo.save_server(session, server)
 

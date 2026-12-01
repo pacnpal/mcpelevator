@@ -67,7 +67,7 @@ it('expands start then copy from the current Server state and shows matching nav
 it('copies the actual endpoint and reopens the client panel at the saved step', async () => {
 	await visit('running');
 	const writeText = vi.fn().mockResolvedValue(undefined);
-	vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+	vi.stubGlobal('navigator', { platform: navigator.platform, clipboard: { writeText } });
 	heading()!.closest('section')!.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!.click();
 	await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.test/s/lab/mcp'));
 	await vi.waitFor(() => expect(document.querySelector('main [role="tablist"][aria-label="Clients"]')).not.toBeNull());
