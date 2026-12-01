@@ -476,3 +476,37 @@ def test_public_schemas_reject_unknown_mapping_keys():
 def test_public_coordinates_only(value):
     with pytest.raises(ValueError):
         coordinates(value)
+
+
+def test_registry_managed_controller_uses_the_selected_release(isolated, github, monkeypatch):
+    from app.plugins import controllers
+    from app.plugins.controller_contract import Outcome
+    from app.plugins.mount import blob_path
+    from test_controller_contract import PACKAGE, RESULT
+
+    release = github.publish({**PACKAGE, "worker": {"runtime": "python", "source": "pass"}})
+    control = f"{API}/{release.id}/controller"
+    calls = []
+
+    async def dispatch(item, params):
+        calls.append(item.digest)
+        return Outcome.model_validate(RESULT)
+
+    monkeypatch.setattr(controllers, "dispatch", dispatch)
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        stage(client, release, COMMUNITY).raise_for_status()
+        assert client.get(control).status_code == 409
+        approve(client, release).raise_for_status()
+        assert client.get(control).raise_for_status().json()["form"]["id"] == "inventory"
+        client.put(control, json={"hostname": "inventory.example", "config": {}, "targets": {}}).raise_for_status()
+        assert client.post(control + "/sync", json={}).json()["status"] == "ready"
+        assert calls and set(calls) == {release.digest}
+        path = blob_path(get_settings().data_dir / "plugins", release.id, release.digest)
+        original = path.read_bytes()
+        path.write_bytes(original + b" ")
+        assert client.get(control).status_code == 409
+        path.write_bytes(original)
+        client.delete(f"{API}/{release.id}/approval").raise_for_status()
+        assert client.get(control).status_code == 409
+        client.delete(f"{API}/{release.id}/managed", params={"revision": state(client)["revision"]}).raise_for_status()
+        assert client.get("/api/settings", headers={"host": "inventory.example"}).status_code == 404

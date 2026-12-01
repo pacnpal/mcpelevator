@@ -67,6 +67,9 @@ _BODY_LIMIT = 16384
 _CHUNK_LIMIT = 4096
 # The API, server and group endpoints, and OAuth discovery; not the SPA's assets.
 _TRACED = ("/api", "/s/", "/g/", "/.well-known", "/mcp", "/rest")
+# Plugin authors choose binding names and one-time output formats. A structural
+# exclusion keeps both the body and its fragments out of the diagnostic ring.
+_PRIVATE_CONTROLLER = re.compile(r"/api/settings/plugins/[^/]+/[^/]+/controller(?:/|$)")
 
 
 def enabled() -> bool:
@@ -460,7 +463,8 @@ class TraceMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith(_TRACED):
+        if (scope["type"] != "http" or not scope["path"].startswith(_TRACED)
+                or _PRIVATE_CONTROLLER.search(scope["path"])):
             await self.app(scope, receive, send)
             return
         started = time.monotonic()

@@ -57,32 +57,38 @@ class BearerProvider:
                     from app.control_mcp import _refusal
 
                     raise _refusal(request, True)
-            token = _bearer_token(request)
-            if not token:
-                raise HTTPException(
-                    status_code=401,
-                    detail="missing bearer token",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            record = repo.get_token_by_hash(session, hash_token(token))
-            if record is None:
-                raise HTTPException(
-                    status_code=401,
-                    detail="invalid token",
-                    headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
-                )
-            scope, credential_id = record.scope, record.id
-        # "all" (the default) authorizes every bearer-protected surface. Otherwise the
-        # scope must equal this surface's id: a real server id for a /s/<slug> request,
-        # or the synthetic "group:<name>" id for a /g/<name> request (see
-        # app.groups.hub.group_server). So a group-A token reaching group B — or any
-        # server — is rejected exactly like a wrong-server token, and a per-server token
-        # can't authorize a group bundle.
-        if scope != "all" and scope != server.id:
-            raise HTTPException(
-                status_code=403,
-                detail="token not authorized for this server",
-                headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'},
-            )
+        authenticate_data_token(request, server)
 
-        request.scope[VERIFIED_DATA_BEARER] = credential_id
+
+def authenticate_data_token(request: Request, server: Server) -> None:
+    """Validate only a native data-plane token and its target scope."""
+    with Session(get_engine()) as session:
+        token = _bearer_token(request)
+        if not token:
+            raise HTTPException(
+                status_code=401,
+                detail="missing bearer token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        record = repo.get_token_by_hash(session, hash_token(token))
+        if record is None:
+            raise HTTPException(
+                status_code=401,
+                detail="invalid token",
+                headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+            )
+        scope, credential_id = record.scope, record.id
+    # "all" (the default) authorizes every bearer-protected surface. Otherwise the
+    # scope must equal this surface's id: a real server id for a /s/<slug> request,
+    # or the synthetic "group:<name>" id for a /g/<name> request (see
+    # app.groups.hub.group_server). So a group-A token reaching group B — or any
+    # server — is rejected exactly like a wrong-server token, and a per-server token
+    # can't authorize a group bundle.
+    if scope != "all" and scope != server.id:
+        raise HTTPException(
+            status_code=403,
+            detail="token not authorized for this server",
+            headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'},
+        )
+
+    request.scope[VERIFIED_DATA_BEARER] = credential_id

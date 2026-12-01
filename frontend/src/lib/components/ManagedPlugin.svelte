@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PluginController from './PluginController.svelte';
 	import { request } from '#lib/api.js';
 	import { disablePackage, pluginPath, pluginPost, type Managed, type PluginReview, type RecoveryReport, type UpdateOption, type UpdateCheck } from '#lib/plugins.js';
 
@@ -35,6 +36,7 @@
 	{#if active}
 		<p>Selected {active.version} · {current?.enabled ? 'Approved' : 'Disabled or unavailable'}</p>
 		{#if current?.enabled}<button class={button} disabled={busy} onclick={() => update(() => disablePackage(item.id))}>Disable</button>{/if}
+		{#if current?.controller && current.enabled && !report.recovery_mode}<PluginController id={item.id} />{/if}
 	{/if}
 	{#if candidate && !report.recovery_mode}
 		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">

@@ -285,6 +285,15 @@ def write(
             raise ValueError(f"invalid docker_runner: {value!r}")
         if key == "groups":
             value = _normalize_groups(value)
+            # A newly created group must never inherit a deleted group's public route.
+            previous = groups(session)
+            if previous.keys() != value.keys():
+                from uuid import uuid4
+                generations = repo.setting_get(session, "group.generations", {})
+                pending["group.generations"] = {
+                    name: generations.get(name, "legacy") if name in previous else uuid4().hex
+                    for name in value
+                }
         if key == "oauth_config_url":
             if not isinstance(value, str):
                 raise ValueError(f"invalid oauth_config_url: {value!r}")

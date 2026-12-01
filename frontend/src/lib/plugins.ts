@@ -8,6 +8,7 @@ export function pluginPost<T>(path: string, body: unknown) {
 }
 
 export interface PluginReview {
+	controller?: boolean;
 	namespace: string;
 	name: string;
 	version: string;

@@ -178,6 +178,8 @@ async def invoke(
     request_id,
     require_config=False,
     before_write=None,
+    deadline=15,
+    feature=None,
     read_handle=None,
     fields=(),
 ):
@@ -205,8 +207,8 @@ async def invoke(
         try:
             offered = {"versions": [VERSION]}
             expected = {"version": VERSION}
-            if require_config:
-                offered["features"] = expected["features"] = [CONFIG_FEATURE]
+            if require_config or feature:
+                offered["features"] = expected["features"] = [feature or CONFIG_FEATURE]
             async with asyncio.timeout(5):
                 await send(
                     proc,
@@ -222,7 +224,7 @@ async def invoke(
                 pending = None
                 return
             pending = request_id
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(deadline):
                 await send(
                     proc,
                     {

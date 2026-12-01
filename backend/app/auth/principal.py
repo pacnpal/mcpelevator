@@ -136,6 +136,9 @@ def _resolve_uncached(request: Request, session: Session) -> Optional[Principal]
     # login token: after an admin turns enforcement off, a browser still sending
     # its member credential must get the documented zero-config local-admin
     # surface, not a member view it can only escape by clearing the token.
+    from app.plugins import endpoint_identity
+    if request.headers.get(endpoint_identity.HEADER):
+        return _endpoint_principal(request, session)
     if not enforcement_enabled(session):
         return LOCAL_ADMIN
 
@@ -151,7 +154,7 @@ def _resolve_uncached(request: Request, session: Session) -> Optional[Principal]
 
 
 def credential_principal(
-    request: Request, session: Session, *, cloudflare: bool, sign_in: bool = False,
+    request: Request, session: Session, *, cloudflare: bool = False, sign_in: bool = False,
     provider_jwt: bool = False,
 ) -> Optional[Principal]:
     """The principal the request's credential names, regardless of enforcement: the
@@ -189,6 +192,9 @@ def credential_principal(
                     token_id=row.id,
                 )
             # else: dangling credential or a Deactivated user — fail closed.
+    from app.plugins import endpoint_identity
+    if request.headers.get(endpoint_identity.HEADER):
+        return _endpoint_principal(request, session)
     if cloudflare:
         user = cf_access.user(session, request)
         if user is not None:
@@ -209,6 +215,16 @@ def credential_principal(
         if isinstance(caller, Principal):
             return caller  # UNKNOWN grants nothing here
     return None
+
+
+def _endpoint_principal(request, session):
+    from app.plugins import endpoint_identity
+
+    user = endpoint_identity.user(request, session)
+    if user is None:
+        return None
+    return Principal(user_id=user.id, name=user.name, role=user.role,
+                     local_runners=_effective_local_runners(user))
 
 
 def provider_jwt_principal(session: Session, token: str):

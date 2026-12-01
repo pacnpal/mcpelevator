@@ -1007,12 +1007,15 @@ def _authorize(request: Request, session: Session, *, edge: bool = False) -> Non
     if builtin is None or not builtin.enabled:
         raise HTTPException(status_code=404, detail="the mcpelevator MCP server is turned off")
     internal = _internal(request)
+    from app.plugins import endpoint_identity
+    verified_hop = request.headers.get(endpoint_identity.HEADER)
     credential = request.headers.get("authorization") or request.headers.get(cf_access.HEADER)
+    credential = credential or verified_hop
     if not edge and internal and not credential and not request.headers.get(GROUP_HEADER):
         # The supervisor's discovery probe listing tools; calls still authenticate
         # per route. A group request is a client's, so it never counts as one.
         return
-    if enforcement_enabled(session):
+    if verified_hop or enforcement_enabled(session):
         cloudflare = edge or internal
         caller = principal_mod.credential_principal(
             request, session, cloudflare=cloudflare, provider_jwt=True

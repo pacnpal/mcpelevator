@@ -163,3 +163,52 @@ export interface DashboardCommandContribution {
   id: string;
   operation: 'publication.resources';
 }
+
+/** Optional manifest declaration. Requires credentials.oauth and credentials.bind. */
+export interface ControllerOAuthBinding {
+  version: 1;
+  binding: string;
+  label: string;
+  issuer: string;
+  authorize: string;
+  token: string;
+  scopes: string[];
+  optionalScopes?: string[];
+}
+
+export interface ControllerRequest {
+  action: 'discover' | 'preview' | 'sync';
+  hostname: string;
+  config: Record<string, string>;
+  registry: Record<string, {name: string; path: string; generation: string; membership?: string}>;
+  targets: Record<string, string>;
+  state: Record<string, unknown>;
+  credentials: Record<string, string>;
+  approval: string;
+}
+
+export interface AssertionProfile {
+  header: string;
+  issuer: string;
+  jwks: string;
+  audience: string;
+  identities: Record<string, string[]>;
+  requiredClaims?: Record<string, string>;
+  userClaim?: string;
+}
+
+export type ControllerEndpoint = {target: string; path: string} & (
+  {auth: 'bearer'} | {auth: 'assertion'; assertion: AssertionProfile}
+);
+
+export interface ControllerOutcome {
+  status: 'ready' | 'progress' | 'review' | 'blocked' | 'retry' | 'discovered';
+  message: string;
+  state: Record<string, unknown>;
+  endpoints?: ControllerEndpoint[];
+  review?: string;
+  preview?: string[];
+  choices?: Record<string, Record<string, string>>;
+  recipes?: Record<string, Record<string, unknown>>;
+  outputs?: Record<string, string>;
+}
