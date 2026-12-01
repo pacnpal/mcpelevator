@@ -106,6 +106,7 @@ class ServerSummary(BaseModel):
     transports: Transports
     urls: Urls
     auth: EffectiveAuthProvider = "none"  # effective auth (per-server `inherit` resolved)
+    requires_owner_token: bool
     no_auth_when_exposed: bool = False
     accepts_unauthenticated_requests: bool = False
     last_error: Optional[str] = None

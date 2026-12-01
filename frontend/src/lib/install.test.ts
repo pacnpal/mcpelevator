@@ -210,3 +210,23 @@ describe('installOptions', () => {
 		expect(JSON.parse(byLabel(opts, 'mcpServers').value).mcpServers.memory.headers).toBeUndefined();
 	});
 });
+
+it('keeps two minted Codex configurations independent across similar server names', () => {
+	function codex(slug: string, serverId: string) {
+		const server = { ...base, slug, id: serverId, auth: 'bearer' as const };
+		const option = byLabel(installOptions(server, undefined, {token: 'fixture-token', serverId: server.id}), 'Codex');
+		const variable = /^export ([A-Za-z_][A-Za-z0-9_]*)=/.exec(option.value)?.[1];
+		return { option, variable };
+	}
+	const first = codex('lab-x', 'id-a');
+	const second = codex('lab_x', 'id_a');
+	expect(first.variable).toBeDefined();
+	expect(second.variable).toBeDefined();
+	expect(second.variable).not.toBe(first.variable);
+	expect(codex('renamed', 'id-a').variable).toBe(first.variable);
+	for (const {option, variable} of [first, second]) {
+		expect(option.value).toContain('export ' + variable + '=fixture-token\n');
+		expect(option.value.endsWith('--bearer-token-env-var ' + variable)).toBe(true);
+		expect(option.hint).toContain('Set ' + variable + ' to ');
+	}
+});

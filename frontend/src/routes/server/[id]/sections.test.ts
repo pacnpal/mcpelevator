@@ -2,6 +2,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import DetailTestHost from './DetailTestHost.svelte';
 import Detail from './+page.svelte';
+import { SLOW_POLL_MS } from '#lib/startup.js';
 import RouteHarness from '../../groups/RouteHarness.svelte';
 import { page } from '../../login/fakePage.svelte';
 
@@ -22,22 +23,31 @@ function render(
 	url: string, call?: () => Promise<Response>, auth = 'none',
 	fixture: {
 		mcp?: string | null; runner?: string; controlEnforced?: boolean;
+		owner?: string; requiresOwnerToken?: boolean | null; viewer?: () => { id: string; role: string };
+		mint?: (body: { name: string; scope: string }) => Response | Promise<Response>;
+		detail?: (id: string) => Response | Promise<Response> | undefined;
 		recipes?: (target: string) => Response | Promise<Response>
 	} = {}
 ) {
 	page.url = new URL(url, 'http://localhost');
-	vi.stubGlobal('fetch', async (url: string) => {
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/tokens' && init?.method === 'POST' && fixture.mint) return fixture.mint(JSON.parse(String(init.body)));
 		if (url.endsWith('/tools/forecast/call') && call) return call();
 		if (url === '/api/auth/status') return Response.json({
 			enforced: fixture.controlEnforced, authenticated: true,
-			user: { id: 'admin', name: 'Fixture', role: 'admin' }
+			user: fixture.viewer?.() ?? { id: 'admin', name: 'Fixture', role: 'admin' }
 		});
 		if (url === '/api/shell/summary') return Response.json({});
 		if (url === '/api/health') return Response.json({ status: 'ok' });
 		if (url.startsWith('/api/settings/plugins/recipes?') && fixture.recipes)
 			return fixture.recipes(new URL(url, 'http://localhost').searchParams.get('target')!);
+		if (url === '/api/servers/lab' || url === '/api/servers/other') {
+			const result = fixture.detail?.(url.split('/').at(-1)!);
+			if (result) return result;
+		}
 		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab' || url === '/api/servers/other') return Response.json({
-			id: url.endsWith('/other') ? 'other' : 'lab', slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: fixture.runner ?? 'command', command: 'weather',
+			requires_owner_token: fixture.requiresOwnerToken === null ? undefined : fixture.requiresOwnerToken ?? false,
+			id: url.endsWith('/other') ? 'other' : 'lab', owner_id: fixture.owner, slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: fixture.runner ?? 'command', command: 'weather',
 			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth,
 			tools, tools_count: 3, urls: { mcp: 'mcp' in fixture ? fixture.mcp : 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
 		});
@@ -53,6 +63,7 @@ afterEach(async () => {
 	document.body.replaceChildren();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	vi.useRealTimers();
 	router.beforeNavigate.mockClear();
 });
 
@@ -385,4 +396,184 @@ it('removes revoked recipes on window focus and keeps focus on a valid client', 
 	await vi.waitFor(() => expect(studio()).toBeUndefined());
 	expect(clientTab('Claude Code')!.getAttribute('aria-selected')).toBe('true');
 	await vi.waitFor(() => expect(document.activeElement).toBe(clientTab('Claude Code')));
+});
+
+const mintButton = () => [...(connectPanel()?.querySelectorAll('button') ?? [])]
+	.find(button => button.textContent.trim() === 'Create a token for this server');
+
+it('mints a scoped token for an owned server and fills the current client command', async () => {
+	const token = 'fixture-' + crypto.randomUUID();
+	const mint = vi.fn(() => Response.json({ scope: 'lab', token }));
+	render('/server/lab', undefined, 'bearer', { controlEnforced: true, owner: 'ada',
+		viewer: () => ({ id: 'ada', role: 'member' }), mint });
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	mintButton()!.click();
+	await vi.waitFor(() => expect(mint).toHaveBeenCalledWith({name: 'lab client', scope: 'lab'}));
+	await vi.waitFor(() => expect(clientContent().querySelector('pre')?.textContent?.includes('Bearer ' + token)).toBe(true));
+	expect(connectPanel()!.textContent).toContain('shown once');
+});
+
+it.each(['pending', 'revealed'])('discards a %s token when the viewer changes in the same server view', async stage => {
+	const token = 'fixture-' + crypto.randomUUID();
+	const response = Promise.withResolvers<Response>();
+	let viewer = {id: 'admin', role: 'admin'};
+	const mint = vi.fn(() => response.promise);
+	render('/server/lab', undefined, 'bearer', {controlEnforced:true, viewer:()=>viewer, owner:'ada', mint});
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	mintButton()!.click();
+	await vi.waitFor(() => expect(mint).toHaveBeenCalledTimes(1));
+	if (stage === 'revealed') {
+		response.resolve(Response.json({scope:'lab', token}));
+		await vi.waitFor(() => expect(clientContent().textContent?.includes(token)).toBe(true));
+	}
+	viewer = {id:'ada', role:'member'};
+	page.url = new URL('http://localhost/server/lab?tab=overview');
+	await vi.waitFor(() => expect(document.querySelector('a[href="/users"]')).toBeNull());
+	if (stage === 'pending') response.resolve(Response.json({scope:'lab', token}));
+	await new Promise(resolve => setTimeout(resolve, 0));
+	flushSync();
+	expect(connectPanel()?.textContent?.includes(token)).toBe(false);
+	expect(mintButton()).toBeDefined();
+});
+
+it('fills only the authored plugin credential and leaves Codex configured through its environment', async () => {
+	const token = 'fixture-' + crypto.randomUUID();
+	const writeText = vi.fn();
+	vi.stubGlobal('navigator', {clipboard: {writeText}});
+	const endpoint = 'https://inventory.example/s/lab/mcp';
+	render('/server/lab', undefined, 'bearer', {controlEnforced:true, mcp:endpoint,
+		mint: () => Response.json({scope:'lab', token}), recipes: () => Response.json([
+			{id:'example/studio', config:{endpoint, credential:'<YOUR_TOKEN>'}}
+		])});
+	await vi.waitFor(() => expect(clientTab('example/studio')).toBeDefined());
+	mintButton()!.click();
+	await vi.waitFor(() => expect(clientContent().textContent?.includes(token)).toBe(true));
+	clientTab('example/studio')!.click();
+	flushSync();
+	const json = clientContent().querySelector('pre')!.textContent;
+	const plugin = JSON.parse(json);
+	expect(plugin.credential === token).toBe(true);
+	expect(plugin.endpoint).toBe(endpoint);
+	clientContent().querySelector('button')!.click();
+	await vi.waitFor(() => expect(writeText.mock.calls.some(([value]) => value === json)).toBe(true));
+	clientTab('Codex')!.click();
+	flushSync();
+	expect(clientContent().textContent).toContain('--bearer-token-env-var MCPE_TOKEN');
+	expect(clientContent().textContent?.includes('export MCPE_TOKEN_lab=' + token)).toBe(true);
+	clientTab('MCP URL')!.click();
+	flushSync();
+	expect(clientContent().querySelector('pre')?.textContent).toBe(endpoint);
+});
+
+it.each([
+	['oauth', 'remote', true, 'ada', false], ['none', 'command', true, 'ada', false],
+	['bearer', 'command', true, 'another', false], ['bearer', 'mcpelevator', true, 'ada', false],
+	['bearer', 'mcpelevator', false, 'ada', true]
+] as const)('offers the right connection method for %s on %s (enforcement %s, owner %s)', async (auth,runner,controlEnforced,owner,allowed) => {
+	render('/server/lab', undefined, auth, {runner, controlEnforced, owner, viewer:()=>({id:'ada', role:'member'})});
+	await vi.waitFor(() => expect(clientTab('Claude Code')).toBeDefined());
+	expect(!!mintButton()).toBe(allowed);
+	if (auth === 'oauth') expect(connectPanel()!.textContent).toContain('sign in with your identity provider');
+});
+
+it('forgets the revealed token when the browser parks the page for Back navigation', async () => {
+	const token = 'fixture-' + crypto.randomUUID();
+	render('/server/lab', undefined, 'bearer', {controlEnforced:true, mint:() => Response.json({scope:'lab', token})});
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	mintButton()!.click();
+	await vi.waitFor(() => expect(clientContent().textContent?.includes(token)).toBe(true));
+	window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+	flushSync();
+	expect(connectPanel()?.textContent?.includes(token)).toBe(false);
+});
+
+it.each(['/server/other', '/server/lab?tab=tools'])('drops an unfinished mint after navigating to %s', async path => {
+	const response = Promise.withResolvers<Response>();
+	const token = 'fixture-' + crypto.randomUUID();
+	const mint = vi.fn(() => response.promise);
+	render('/server/lab', undefined, 'bearer', {controlEnforced:true, mint});
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	mintButton()!.click();
+	mintButton()?.click();
+	await vi.waitFor(() => expect(mint).toHaveBeenCalledTimes(1));
+	page.url = new URL(path, 'http://localhost');
+	await vi.waitFor(() => {
+		if (path === '/server/other') expect(document.body.textContent).toContain('Other lab');
+		else expect(connectPanel()).toBeUndefined();
+	});
+	response.resolve(Response.json({scope:'lab', token}));
+	await new Promise(resolve => setTimeout(resolve, 0));
+	page.url = new URL('http://localhost/server/lab');
+	await vi.waitFor(() => {
+		expect(document.querySelector('h1')?.textContent.trim()).toBe('Weather');
+		expect(mintButton()).toBeDefined();
+	});
+	expect(connectPanel()!.textContent?.includes(token)).toBe(false);
+	expect(clientContent().textContent).toContain('<YOUR_TOKEN>');
+});
+
+it('keeps placeholders when minting fails and allows the operator to retry', async () => {
+	const mint = vi.fn(() => new Response(null, {status:403}));
+	render('/server/lab', undefined, 'bearer', {controlEnforced:true, mint});
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	mintButton()!.click();
+	await vi.waitFor(() => expect(connectPanel()?.querySelector('[role="alert"] a')?.getAttribute('href')).toBe('/tokens'));
+	expect(clientContent().textContent).toContain('<YOUR_TOKEN>');
+	expect(mintButton()?.disabled).toBe(false);
+});
+
+it.each([
+	['ada', 'member', true, true], ['admin', 'admin', true, false],
+	['admin', 'admin', false, true], ['admin', 'admin', null, false]
+] as const)('respects the personal owner for %s (%s), binding %s', async (id, role, requiresOwnerToken, allowed) => {
+	render('/server/lab', undefined, 'bearer', {
+		controlEnforced: true, owner: 'ada', requiresOwnerToken, viewer: () => ({id, role})
+	});
+	await vi.waitFor(() => expect(clientTab('Claude Code')).toBeDefined());
+	expect(!!mintButton()).toBe(allowed);
+	if (requiresOwnerToken) expect(connectPanel()!.textContent).toContain('created by this server’s owner');
+});
+
+it.each([401, 403, 404])('removes the revealed token when a detail poll returns %i', async status => {
+	vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+	let pollStatus: number | undefined;
+	const token = 'fixture-' + crypto.randomUUID();
+	render('/server/lab', undefined, 'bearer', {
+		controlEnforced: true, mint: () => Response.json({scope: 'lab', token}),
+		detail: () => pollStatus ? new Response(null, {status: pollStatus}) : undefined
+	});
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	mintButton()!.click();
+	await vi.waitFor(() => expect(clientContent().textContent?.includes(token)).toBe(true));
+	pollStatus = 503;
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	expect(connectPanel()?.textContent?.includes(token)).toBe(true);
+	pollStatus = status;
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	expect(document.body.textContent?.includes(token)).toBe(false);
+	expect(connectPanel()).toBeUndefined();
+	expect(mintButton()).toBeUndefined();
+});
+
+it('keeps a newer access denial visible when an older successful detail poll arrives', async () => {
+	vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+	const pending = Promise.withResolvers<Response>();
+	let next: Promise<Response> | Response | undefined;
+	const detail = vi.fn((id: string) => id === 'lab' ? next : undefined);
+	render('/server/lab', undefined, 'bearer', {controlEnforced: true, detail});
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	const earlier = await fetch('/api/servers/lab');
+	next = pending.promise;
+	detail.mockClear();
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	expect(detail).toHaveBeenCalledWith('lab');
+	page.url = new URL('http://localhost/server/other');
+	await vi.waitFor(() => expect(document.querySelector('h1')?.textContent.trim()).toBe('Other lab'));
+	next = new Response(null, {status: 404});
+	page.url = new URL('http://localhost/server/lab');
+	await vi.waitFor(() => expect(document.body.textContent).toContain('404'));
+	pending.resolve(earlier);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(connectPanel()).toBeUndefined();
+	expect(mintButton()).toBeUndefined();
 });

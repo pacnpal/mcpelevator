@@ -11,7 +11,7 @@
 		value: string | null;
 		/** Which endpoint or client this is, for the accessible name. */
 		label: string;
-		kind?: 'URL' | 'command' | 'configuration';
+		kind?: 'URL' | 'command' | 'configuration' | 'token';
 		/** Visible button text; defaults to `label`. */
 		text?: string;
 		oncopied?: (value: string) => void;
