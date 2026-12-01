@@ -287,7 +287,7 @@
 
 	<!-- Heading -->
 	<div>
-		<h1 class="text-2xl font-semibold tracking-tight text-[var(--color-ink)]">Browse the registry</h1>
+		<h1 class="text-2xl font-semibold tracking-tight text-[var(--color-ink)]">Catalog</h1>
 		<p class="mt-1 text-sm text-[var(--color-ink-muted)]">
 			Search public MCP directories and install a server with one review.
 		</p>

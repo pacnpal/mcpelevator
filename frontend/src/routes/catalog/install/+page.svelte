@@ -18,7 +18,7 @@
 	});
 
 	// Where this hand-off came from (the catalog, or Add → From GitHub).
-	const back = $derived(pending?.back ?? { href: '/catalog', label: 'Back to catalog' });
+	const back = $derived(pending?.back ?? { href: '/catalog', label: 'Back to the catalog' });
 	const repoUrl = $derived(safeUrl(pending?.repositoryUrl ?? null));
 	const webUrl = $derived(safeUrl(pending?.webUrl ?? null));
 
