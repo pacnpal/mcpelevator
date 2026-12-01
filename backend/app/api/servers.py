@@ -366,8 +366,8 @@ async def shell_summary(
     session: Session = Depends(get_session),
     principal: Principal = Depends(current_principal),
 ):
-    """Configuration of direct /s URLs visible to this principal, independent of
-    group and controller routes. Enabled includes idle and recovering servers."""
+    """Direct /s exposure and attention for visible servers, plus the Admin's
+    group registry count. Enabled includes idle and recovering servers."""
     response.headers["Cache-Control"] = "private, no-store"
     managed_hosts = request.app.state.controllers.hosts
     off_host_allowed = runtime_settings.allow_private_lan(session) or any(
@@ -389,7 +389,10 @@ async def shell_summary(
             and not profile_key(server)
         ):
             no_auth += 1
-    return {"off_host_allowed": off_host_allowed, "attention": attention, "no_auth": no_auth}
+    summary = {"off_host_allowed": off_host_allowed, "attention": attention, "no_auth": no_auth}
+    if principal.is_admin:
+        summary["group_count"] = len(group_registry.read(session))
+    return summary
 
 
 @router.get("/servers", response_model=list[ServerSummary])

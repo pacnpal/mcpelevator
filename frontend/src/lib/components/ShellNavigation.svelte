@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { page } from '$app/state';
 
-	let { admin, attention, sso, onfollow }: {
-		admin: boolean; attention?: number; sso: boolean; onfollow?: () => void
+	let { admin, attention, groupCount, sso, onfollow }: {
+		admin: boolean; attention?: number; groupCount?: number; sso: boolean; onfollow?: () => void
 	} = $props();
 	type Link = { label: string; href: string; admin?: boolean };
 	const sections: { label: string; items: Link[] }[] = [
 		{ label: 'Workloads', items: [
 			{ label: 'Servers', href: '/' },
-			{ label: 'Groups', href: '/settings?tab=groups', admin: true },
+			{ label: 'Groups', href: '/groups', admin: true },
 			{ label: 'Catalog', href: '/catalog' }
 		] },
 		{ label: 'Access', items: [
@@ -53,6 +53,8 @@
 			<span>{link.label}</span>
 			{#if link.href === '/' && attention}
 				<span class="text-xs text-state-unhealthy">{attention} {attention === 1 ? 'needs' : 'need'} attention</span>
+			{:else if link.href === '/groups' && groupCount !== undefined}
+				<span class="font-mono text-xs text-ink-dim tabular-nums">{groupCount}</span>
 			{:else if link.href === '/settings?tab=sso' && !sso}
 				<span class="text-xs text-ink-dim">SSO Off</span>
 			{/if}
