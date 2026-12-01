@@ -29,7 +29,7 @@ export interface Release {
 	id: string; version: string; tag?: string; digest: string; repository: string;
 	host_api: string; runtime: string; contributions: string[]; grants: string[];
 	dependencies: Record<string, string>;
-	summary: string; reviewed_by: string; status: string; reason?: string; advisory?: string;
+	summary: string; reviewed_by: string; publisher_trusted?: boolean; status: string; reason?: string; advisory?: string;
 }
 
 export interface UpdateOption {

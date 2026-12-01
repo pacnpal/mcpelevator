@@ -37,6 +37,8 @@ WebLink = Annotated[str, Field(pattern=r"^https://[^\s]+$", max_length=2048)]
 ASSET = "plugin.mcpe.json"
 MAX_LISTINGS = 2048
 SOURCE_COMMITS_PATH = "v2/sources.json"
+TRUSTED_REPOSITORIES_PATH = "trusted-repositories.json"
+PUBLISHED_INDEX_PATH = "v3/index.json"
 
 
 class SourceCommits(RootModel):
@@ -132,6 +134,17 @@ class Index(WireModel):
 class RepositoryIndex(Index):
     schema_version: Literal[2]
     entries: list[RepositoryListing] = Field(max_length=MAX_LISTINGS)
+
+
+class PinnedListing(RepositoryListing):
+    commit: Commit
+    publisher_trusted: bool = False
+
+
+class PublishedIndex(RepositoryIndex):
+    schema_version: Literal[3]
+    registry_commit: Commit
+    entries: list[PinnedListing] = Field(max_length=MAX_LISTINGS)
 
 
 def inspect_package(data):

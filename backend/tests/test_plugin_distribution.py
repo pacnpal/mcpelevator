@@ -40,6 +40,7 @@ class Releases:
         self.manifests = {}
         self.folder_index = None
         self.source_commits = None
+        self.published_index = None
         self.trees = {}
 
     def publish(self, doc, *, scoped=False):
@@ -92,6 +93,9 @@ class Releases:
         return listing
 
     def respond(self, request):
+        if request.url.host == "mcpelevator.github.io":
+            assert request.url.path == "/plugin-registry/v3/index.json"
+            return httpx.Response(200, json=self.published_index)
         assert request.url.host == "api.github.com"
         if not self.online:
             raise httpx.ConnectError("offline")
@@ -122,6 +126,11 @@ class Releases:
         elif suffix.startswith("git/blobs/"):
             return httpx.Response(200, content=next(d for files in (self.manifests, *self.trees.values()) for d in files.values()
                                                     if suffix.endswith(hashlib.sha1(d).hexdigest())))
+        elif suffix == "contents/trusted-repositories.json":
+            assert request.url.params["ref"] == self.commit
+            if self.published_index is None:
+                return httpx.Response(404)
+            obj = {"repositories": []}
         elif suffix == "contents/v2/index.json":
             if self.folder_index is None:
                 return httpx.Response(404)
@@ -625,6 +634,14 @@ def test_reviewed_version_stages_after_publisher_changes(isolated, github):
         staged = state(client)
         assert staged["staged"] == row["digest"] and staged["selected"] is None
         assert staged["releases"][row["digest"]]["version"] == "0.3.0"
+
+        github.published_index = {"schema_version": 3, "registry_commit": github.commit,
+                                  "entries": [{**github.folder_index[0], "commit": commit}]}
+        github.source_commits = {}
+        client.post(API + "/stage", json=body).raise_for_status()
+        github.published_index["registry_commit"] = "d" * 40
+        assert client.post(API + "/stage", json=body).status_code == 503
+        github.published_index = None
 
         github.source_commits = {row["digest"]: "HEAD"}
         assert client.post(API + "/stage", json=body).status_code == 422

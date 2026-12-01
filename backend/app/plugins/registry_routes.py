@@ -322,7 +322,9 @@ def stage(body: Selection, session: Database, principal: Admin):
         else:
             if not body.id or not body.version:
                 raise HTTPException(422, "Select a plugin and version from the repository")
-            commit = github.reviewed_commit(snapshot, entry["digest"]) if entry else None
+            commit = None
+            if entry:
+                commit = entry.get("commit") or github.reviewed_commit(snapshot, entry["digest"])
             selected = github.folder_packages(repository, identity=body.id, commit=commit).get(body.id)
             if selected is None or selected[0].version != body.version:
                 if commit:
