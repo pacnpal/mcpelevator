@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -33,6 +34,7 @@ from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal, require_admin
 from app.db import get_engine, repo
 from app.db.models import Setting
+from app.lifecycle.activity import hourly_unhealthy_onsets
 from app.outcomes import recent, store
 from app.usage import exporter
 
@@ -121,7 +123,9 @@ def put_usage_export(
         old_token = existing.get("usage_export_token")
         if "bearer_token" in payload.model_fields_set:
             bearer = payload.bearer_token.get_secret_value() if payload.bearer_token else ""
-            token = sealed.seal(bearer) if bearer else None
+            token = None
+            if bearer:
+                token = old_token if sealed.unseal(old_token) == bearer else sealed.seal(bearer)
         else:
             token = old_token if old_url == payload.url else None
         values = {
@@ -132,6 +136,7 @@ def put_usage_export(
         def guard(s):
             if not principal_mod.admin_now(s, principal):
                 raise HTTPException(403, "admin role required")
+            repo.record_config_save(s, ("usage_export_url", "usage_export_token"))
 
         repo.setting_set_many(session, values, guard=guard)
     exporter.configuration_changed()
@@ -148,6 +153,7 @@ def delete_usage_export(principal: Principal = Depends(require_admin)):
         def guard(s):
             if not principal_mod.admin_now(s, principal):
                 raise HTTPException(403, "admin role required")
+            repo.record_config_save(s, ("usage_export_url", "usage_export_token"))
 
         repo.setting_set_many(session, {
             "usage_export_url": None,
@@ -196,7 +202,11 @@ async def get_instance_usage(
                     headers={"WWW-Authenticate": "Bearer"},
                 )
             servers = policy.visible_servers(fresh, repo.list_servers(session))
-            return usage.instance_usage(session, servers, days=days)
+            result = usage.instance_usage(session, servers, days=days)
+            if days == 1:
+                end = result["series"][-1]["bucket"] + timedelta(seconds=result["bucket_seconds"])
+                result["unhealthy_onsets"] = hourly_unhealthy_onsets(session, fresh, result["since"], end)
+            return result
 
     await usage.flush()
     payload = await asyncio.to_thread(_compute)

@@ -199,3 +199,25 @@ def test_deny_by_original_or_alias_wins_across_bound_policies(client, policy_pac
         for name in ("check", "write", "legacy"):
             called, _ = rpc(bridge, "/mcp", "tools/call", {"name": name, "arguments": {}}, session)
             assert called.get("result", {}).get("isError") or "error" in called, called
+
+
+def test_activity_records_only_changes_to_bound_policies(client, policy_package, server):
+    client.put(APPROVAL, json=policy_package).raise_for_status()
+    path = f"{server}/tool-policies"
+    for policies in (["org.example/review"], ["org.example/review"], []):
+        client.put(path, json={"policies": policies}).raise_for_status()
+    history = client.get("/api/activity", params={
+        "server_id": server.rsplit("/", 1)[-1], "category": "config",
+    }).json()
+    assert [row["label"] for row in history["events"]] == ["Configuration saved"] * 2
+
+
+def test_plugin_approval_config_activity_ignores_unchanged_pins(client, policy_package):
+    client.delete(APPROVAL).raise_for_status()
+    first = client.get("/api/activity", params={"limit": 1}).json()["events"]
+    cursor = first[0]["cursor"] if first else 0
+    for _ in range(2):
+        client.put(APPROVAL, json=policy_package).raise_for_status()
+    client.delete(APPROVAL).raise_for_status()
+    history = client.get("/api/activity", params={"category": "config", "after": cursor}).json()
+    assert [(e["label"], e["server_id"]) for e in history["events"]] == [("Configuration saved", None)] * 2

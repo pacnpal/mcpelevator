@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { revealFragment } from '#lib/revealFragment.js';
 	import PluginController from './PluginController.svelte';
 	import { request } from '#lib/api.js';
 	import { disablePackage, pluginPath, pluginPost, type Managed, type PluginReview, type RecoveryReport, type UpdateOption, type UpdateCheck } from '#lib/plugins.js';
@@ -31,7 +32,7 @@
 </script>
 
 <article class="space-y-2 border-t border-[var(--color-line)] pt-3 text-sm">
-	<h3 class="font-medium" id={'plugin-'+item.id} tabindex="-1">{item.id}</h3>
+	<h3 {@attach revealFragment} class="font-medium" id={'plugin-'+item.id} tabindex="-1">{item.id}</h3>
 	{@render children?.()}
 	{#if item.mount_conflict}<p role="alert">The operator mount also contains this ID. Resolve the conflict before approving a release.</p>{/if}
 	{#if active}

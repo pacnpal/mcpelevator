@@ -22,6 +22,7 @@ EffectiveAuthProvider = Literal["none", "bearer", "oauth"]
 StartupPhase = Literal[
     "queued", "checkout", "setup", "bridge", "readiness", "health", "retry_wait"
 ]
+StartupFloor = Literal["checkout", "setup", "bridge", "readiness", "health", "ready"]
 
 
 class Transports(BaseModel):
@@ -36,6 +37,7 @@ class Urls(BaseModel):
 
 class StartupStatus(BaseModel):
     phase: StartupPhase
+    floors: list[StartupFloor]
     attempt: int
     max_attempts: int
     activation_started_at: datetime
@@ -105,6 +107,7 @@ class ServerSummary(BaseModel):
     urls: Urls
     auth: EffectiveAuthProvider = "none"  # effective auth (per-server `inherit` resolved)
     no_auth_when_exposed: bool = False
+    accepts_unauthenticated_requests: bool = False
     last_error: Optional[str] = None
     pid: Optional[int] = None
     port: Optional[int] = None
@@ -244,6 +247,11 @@ class UsageHour(BaseModel):
     calls: int
 
 
+class UnhealthyOnset(BaseModel):
+    first_at: datetime
+    count: int
+
+
 class InstanceUsage(BaseModel):
     """Usage across every server the caller can see (admins: all of them).
 
@@ -258,6 +266,7 @@ class InstanceUsage(BaseModel):
     last_call_at: Optional[datetime] = None
     # Servers with any traffic at all in the window, out of len(servers).
     active_servers: int = 0
+    unhealthy_onsets: list[UnhealthyOnset] | None = None
     servers: list[UsageServerRow] = []
     tools: list[UsageToolRow] = []
     series: list[UsagePoint] = []

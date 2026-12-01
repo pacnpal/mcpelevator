@@ -141,7 +141,7 @@ it('copies the advertised MCP endpoint from its server row', async () => {
 	vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
 	servers[0].urls.mcp = 'https://edge.example:8443/install/s/files/mcp';
 	await render('http://localhost/');
-	const row = document.querySelector('a[href="/server/files"]')?.closest('tr');
+	const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')?.closest('tr');
 	expect(row?.textContent).toContain('https://edge.example:8443/install/s/files/mcp');
 	row!.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!.click();
 	await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('https://edge.example:8443/install/s/files/mcp'));
@@ -155,7 +155,7 @@ it('reports clipboard failure without claiming the endpoint was copied', async (
 	Object.defineProperty(document, 'execCommand', { configurable: true, value: legacyCopy });
 	try {
 		await render('http://localhost/');
-		const row = document.querySelector('a[href="/server/files"]')!.closest('tr')!;
+		const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')!.closest('tr')!;
 		const button = row.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!;
 		button.focus();
 		button.click();
@@ -175,7 +175,7 @@ it('reports clipboard failure without claiming the endpoint was copied', async (
 
 it('closes the client and row action menus one level at a time with Escape', async () => {
 	await render('http://localhost/');
-	const row = document.querySelector('a[href="/server/files"]')!.closest('tr')!;
+	const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')!.closest('tr')!;
 	const actions = row.querySelector<HTMLButtonElement>('button[aria-label="Server actions"]')!;
 	actions.click();
 	flushSync();
@@ -203,14 +203,14 @@ it('closes the client and row action menus one level at a time with Escape', asy
 });
 
 function cell(id: string, column: string) {
-	const index = [...document.querySelectorAll('th')].findIndex(th => th.textContent === column);
-	return document.querySelector(`a[href="/server/${id}"]`)!.closest('tr')!.cells[index];
+	const index = [...document.querySelectorAll('table[aria-label="Servers"] th')].findIndex(th => th.textContent === column);
+	return document.querySelector(`table[aria-label="Servers"] a[href="/server/${id}"]`)!.closest('tr')!.cells[index];
 }
 
 it('shows tools and one-day calls while sorting by seven-day usage', async () => {
 	servers[0].tools_count = 8;
 	await render('http://localhost/?sort=used');
-	const rows = [...document.querySelectorAll('tbody tr')];
+	const rows = [...document.querySelectorAll('table[aria-label="Servers"] tbody tr')];
 	expect(rows.map(row => row.querySelector('a')?.textContent)).toEqual(['fetch', 'files']);
 	const value = (id: string, column: string) => cell(id, column).textContent?.replace(column, '').trim();
 	expect(value('fetch', 'Calls · 24h')).toBe('0');
@@ -255,7 +255,7 @@ it('shows the parked glyph and wake explanation alongside the idle state', async
 	expect(state.textContent).toContain('Idle');
 	expect(state.textContent).toContain('parked · wakes on the next request');
 	expect(state.querySelector('svg')).toBeTruthy();
-	expect(document.querySelector('a[href="/server/fetch"]')!.closest('tr')!.textContent).not.toContain('parked');
+	expect(document.querySelector('table[aria-label="Servers"] a[href="/server/fetch"]')!.closest('tr')!.textContent).not.toContain('parked');
 });
 
 it('updates a stopped server to running while the operator stays on the page', async () => {

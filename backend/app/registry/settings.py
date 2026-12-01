@@ -361,6 +361,8 @@ def write(
                 raise ValueError("invalid oidc_client_secret")
             if value == sealed.HIDDEN:
                 continue  # keep what's stored
+            if value and sealed.unseal(repo.setting_get(session, key, "")) == value:
+                continue  # re-entering the same secret keeps its ciphertext
             value = sealed.seal(value) if value else ""
         if key == "oidc_identity_claim" and value not in _OIDC_IDENTITY_CLAIMS:
             raise ValueError(

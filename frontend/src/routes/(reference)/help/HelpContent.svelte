@@ -1,7 +1,5 @@
 <script lang="ts">
-	// The Settings page's Help section: how to connect a client, where common jobs live in
-	// the UI, first steps when something breaks, and the docs. Links into Settings use
-	// `?tab=`, and admin-only destinations are left out for members.
+	import { revealFragment } from '#lib/revealFragment.js';
 	let {
 		baseUrl,
 		isAdmin,
@@ -30,11 +28,11 @@
 		[
 			{ href: '/add', label: 'Add a server', hint: 'From a command, a URL, a JSON config or a GitHub repo', admin: false },
 			{ href: '/catalog', label: 'Install from the catalog', hint: 'Browse public MCP directories', admin: false },
-			{ href: '/settings', label: 'Create an access token', hint: 'For servers set to bearer auth', admin: false },
+			{ href: '/tokens#create-token', label: 'Create an access token', hint: 'For servers set to bearer auth', admin: false },
 			{ href: '/groups', label: 'Bundle servers into a group', hint: 'One URL for several servers', admin: true },
-			{ href: '/settings?tab=users', label: 'Invite a teammate', hint: 'Add a user and mint a login token', admin: true },
-			{ href: '/settings?tab=network', label: 'Reach this box from elsewhere', hint: 'Bind mode, LAN access, allowed hosts', admin: true },
-			{ href: '/settings?tab=sso', label: 'Sign in with your identity provider', hint: 'OpenID Connect and SCIM', admin: true },
+			{ href: '/users#create-user', label: 'Invite a teammate', hint: 'Add a user and mint a login token', admin: true },
+			{ href: '/instance/network#bind-mode', label: 'Reach this box from elsewhere', hint: 'Bind mode, LAN access, allowed hosts', admin: true },
+			{ href: '/sso#enable', label: 'Sign in with your identity provider', hint: 'OpenID Connect and SCIM', admin: true },
 			{ href: '/usage', label: 'See which tools get called', hint: 'Per-server and per-tool usage', admin: false }
 		].filter((t) => isAdmin || !t.admin)
 	);
@@ -76,7 +74,7 @@
 	<!-- Connect a client -->
 	<section class={CARD} aria-labelledby="help-connect">
 		<div class="flex flex-col gap-1">
-			<h3 id="help-connect" class={H3}>Connect a client</h3>
+			<h3 {@attach revealFragment} id="help-connect" class={H3}>Connect a client</h3>
 			<p class="max-w-prose text-xs leading-relaxed text-[var(--color-ink-dim)]">
 				Point any client that speaks Streamable HTTP at one of these URLs. A protected server
 				or group also needs
@@ -98,7 +96,7 @@
 
 	<!-- Common tasks -->
 	<section class="flex flex-col gap-3" aria-labelledby="help-tasks">
-		<h3 id="help-tasks" class={H3}>Common tasks</h3>
+		<h3 {@attach revealFragment} id="help-tasks" class={H3}>Common tasks</h3>
 		<ul class="grid gap-2 sm:grid-cols-2">
 			{#each tasks as t (t.href + t.label)}
 				<li>
@@ -116,7 +114,7 @@
 
 	<!-- Troubleshooting -->
 	<section class={CARD} aria-labelledby="help-trouble">
-		<h3 id="help-trouble" class={H3}>Troubleshooting</h3>
+		<h3 {@attach revealFragment} id="help-trouble" class={H3}>Troubleshooting</h3>
 		<div class="flex flex-col divide-y divide-[var(--color-line)]">
 			{#each troubleshooting as item (item.q)}
 				<details class="group py-2.5 first:pt-0 last:pb-0">
@@ -148,7 +146,7 @@
 	<!-- Documentation -->
 	<section class={CARD} aria-labelledby="help-docs">
 		<div class="flex items-baseline justify-between gap-3">
-			<h3 id="help-docs" class={H3}>Documentation</h3>
+			<h3 {@attach revealFragment} id="help-docs" class={H3}>Documentation</h3>
 			<a
 				href={README}
 				target="_blank"

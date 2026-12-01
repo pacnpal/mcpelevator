@@ -15,7 +15,7 @@
 	{#if role === 'admin'}
 		<p class="max-w-prose text-sm text-ink-muted">
 			Serve the tools of several servers at one MCP URL. Tool names start with the member's slug.
-			Groups use the default provider in <a href="/settings?tab=auth" class="underline underline-offset-2">Server auth</a>.
+			Groups use the default provider in <a href="/instance/server-auth#default-auth" class="underline underline-offset-2">Server auth</a>.
 			Protected members join only when they use that provider.
 		</p>
 		<GroupsEditor onRegistryChange={shell?.refreshSummary} />

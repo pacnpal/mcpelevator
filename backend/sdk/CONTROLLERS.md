@@ -1,6 +1,6 @@
 # Exposure controllers
 
-An independently installed controller reconciles an external HTTP ingress with the gateway registry. The extension point is `exposure.controller@1`. Install and approve the standard worker bundle under **Settings → Runtime → Plugins** from a verified GitHub release, a registry entry, or an operator mount. The controller uses the selected revision and its approved digest. **Manage integration** opens the same configuration for all three installation methods. The gateway requires one contribution, one worker, no package dependencies, and the following explicit grants.
+An independently installed controller reconciles an external HTTP ingress with the gateway registry. The extension point is `exposure.controller@1`. Install and approve the standard worker bundle under **Instance → Plugins** from a verified GitHub release, a registry entry, or an operator mount. The controller uses the selected revision and its approved digest. **Manage integration** opens the same configuration for all three installation methods. The gateway requires one contribution, one worker, no package dependencies, and the following explicit grants.
 
 | Grant | Contract |
 | --- | --- |

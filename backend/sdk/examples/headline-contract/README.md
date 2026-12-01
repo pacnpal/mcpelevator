@@ -13,7 +13,7 @@ cp headline-contract/manifest.json "$PLUGIN_DIR/org.editors/headlines.json"
 "$PY_CLI" pack-blueprint headline-desk/manifest.json headline-desk/plugin.py > "$PLUGIN_DIR/org.press/headline-desk.json"
 ```
 
-Approve the packages in that order under **Settings → Plugins**. In **Add Server → headline-desk**, enter a title and select `org.news/sentence`, or preview with an empty graph to use the first granted caption provider. Create the Server, enable it, and call `run_workflow` on its endpoint with a Server-scoped credential. Input `{"text":"  morning edition "}` returns `Morning edition`. Enter `Late` in the selected implementation’s **Edition** field to publish `Late: Morning edition`. To reverse the author languages, pack the style project with its Python file and the desk with its TypeScript file.
+Approve the packages in that order under **Instance → Plugins**. In **Add Server → headline-desk**, enter a title and select `org.news/sentence`, or preview with an empty graph to use the first granted caption provider. Create the Server, enable it, and call `run_workflow` on its endpoint with a Server-scoped credential. Input `{"text":"  morning edition "}` returns `Morning edition`. Enter `Late` in the selected implementation’s **Edition** field to publish `Late: Morning edition`. To reverse the author languages, pack the style project with its Python file and the desk with its TypeScript file.
 
 ## Declare another point
 
