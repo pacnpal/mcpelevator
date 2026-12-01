@@ -12,9 +12,9 @@
 	let source = $state('');
 	let sources = $state<{ repository: string }[]>([]);
 	let snapshot = $state<{ repository: string; synced_at: string | null; commit?: string; entries: Release[] }>();
-	type Choice = { tag: string; digest: string | null; id?: string; summary?: string; path?: string };
+	type Choice = { tag?: string; version?: string; digest: string; id?: string; summary?: string; path?: string };
 	let versions = $state<Choice[]>([]);
-	let chosen = $derived(versions.find(v => v.tag === tag));
+	let chosen = $derived(versions.find(v => (v.id ?? v.tag) === tag));
 	let tag = $state('');
 	const button = 'rounded border border-[var(--color-line)] px-3 py-1.5 disabled:opacity-50';
 	const field = 'rounded border border-[var(--color-line)] bg-[var(--color-surface)] px-2 py-1.5';
@@ -47,8 +47,8 @@
 
 	async function stage(release?: Release) {
 		await pluginPost('/stage', release ? {
-			registry: source, id: release.id, url: release.repository, tag: release.tag, digest: release.digest
-		} : { url, tag, id: chosen?.id, digest: chosen?.digest });
+			registry: source, id: release.id, url: release.repository, tag: release.tag, version: release.version, digest: release.digest
+		} : { url, tag: chosen?.tag, version: chosen?.version, id: chosen?.id, digest: chosen?.digest });
 		await staged();
 		message = 'Verified bytes are ready for local review.';
 	}
@@ -74,7 +74,7 @@
 			})}>Remove registry</button>
 		{/if}
 		{#if snapshot?.synced_at}
-			<p>Last successful sync {new Date(snapshot.synced_at).toLocaleString()} · <code>{snapshot.commit?.slice(0, 12)}</code></p>
+			<p>Last successful sync {new Date(snapshot.synced_at).toLocaleString()}</p>
 			<label>Search listings <input class={field} bind:value={search} type="search" /></label>
 			{#each snapshot.entries.filter(e => [e.id, e.summary, e.repository, e.version, ...e.contributions].join(' ').toLowerCase().includes(search.toLowerCase())) as entry}
 				<div class="space-y-1 border-t border-[var(--color-line)] py-2">
@@ -83,9 +83,9 @@
 					<p>Published by {entry.repository} · Reviewed by {entry.reviewed_by}</p>
 					<p>Host API {entry.host_api} · {entry.runtime === 'static' ? 'Static package' : entry.runtime + ' · runs with the gateway OS identity'}</p>
 					{#if entry.status === 'withdrawn'}<p>Withdrawn · {entry.reason} <a class="underline" href={entry.advisory}>Advisory</a></p>
-					{:else}<button class={button} disabled={busy} onclick={() => run(() => stage(entry))}>Stage {entry.tag}</button>{/if}
+					{:else}<button class={button} disabled={busy} onclick={() => run(() => stage(entry))}>Stage {entry.version}</button>{/if}
 				</div>
-			{:else}<p>No matching releases.</p>{/each}
+			{:else}<p>No matching plugins.</p>{/each}
 		{/if}
 	{:else if mode}
 		<form class="flex flex-wrap items-end gap-2" onsubmit={(event) => { event.preventDefault(); void run(async () => {
@@ -95,20 +95,19 @@
 				await staged();
 				snapshot = await request(pluginPath + '/registry?registry=' + encodeURIComponent(source));
 			} else {
-				versions = await pluginPost('/github/discover', {url}); tag = versions.find(v => v.digest)?.tag ?? versions[0]?.tag ?? '';
-				if (!tag) message = 'No plugin manifests or installable releases found.';
+				versions = await pluginPost('/github/discover', {url}); tag = versions[0]?.id ?? versions[0]?.tag ?? '';
+				if (!tag) message = 'No plugin YAML found in the repository’s top-level folders.';
 			}
 		}); }}>
-			<label>{mode === 'direct' ? 'Publisher repository or release URL' : 'GitHub registry repository'}
+			<label>{mode === 'direct' ? 'Publisher repository' : 'GitHub registry repository'}
 				<input class={field} required disabled={busy} bind:value={url} oninput={() => { versions = []; tag = ''; }} placeholder="owner/repository" />
 			</label>
 			<button class={button} disabled={busy}>{mode === 'direct' ? 'Find plugins' : 'Add registry source'}</button>
 		</form>
 		{#if mode === 'direct' && versions.length}
 			<p>Direct from publisher · {url}</p>
-			<label>Plugin and version <select class={field} bind:value={tag}>{#each versions as version}<option value={version.tag}>{version.tag}{version.digest ? '' : ' (unpublished)'}</option>{/each}</select></label>
+			<label>Plugin and version <select class={field} bind:value={tag}>{#each versions as version}<option value={version.id ?? version.tag}>{version.id ?? version.tag} {version.version ?? ''}</option>{/each}</select></label>
 			{#if chosen?.id}<p>{chosen.id} · {chosen.summary}</p>{/if}
-			{#if chosen && !chosen.digest}<p>The publisher has not attached a verified package to an immutable release for this version.</p>{/if}
 			<button class={button} disabled={busy || !chosen?.digest} onclick={() => run(() => stage())}>Stage for review</button>
 		{/if}
 	{/if}
@@ -116,5 +115,5 @@
 	{#if error}<p role="alert">{error}</p>{/if}
 	{#if message}<p role="status">{message}</p>{/if}
 	<p><a class="underline" href="https://mcpelevator.github.io/plugin-registry/">Community directory</a> ·
-		<a class="underline" href="https://github.com/mcpelevator/plugin-registry/blob/main/CONTRIBUTING.md">Submit a release</a></p>
+		<a class="underline" href="https://github.com/mcpelevator/plugin-registry/blob/main/CONTRIBUTING.md">Submit a repository</a></p>
 </section>

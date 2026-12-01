@@ -25,14 +25,14 @@ export interface ClientRecipe {
 export const inventory = () => request<PluginReview[]>(plugins);
 
 export interface Release {
-	id: string; version: string; tag: string; digest: string; repository: string;
+	id: string; version: string; tag?: string; digest: string; repository: string;
 	host_api: string; runtime: string; contributions: string[]; grants: string[];
 	dependencies: Record<string, string>;
 	summary: string; reviewed_by: string; status: string; reason?: string; advisory?: string;
 }
 
 export interface UpdateOption {
-	source: string | null; repository: string; tag: string; digest: string; reviewed_by: string | null;
+	source: string | null; repository: string; version?: string; tag?: string; digest: string; reviewed_by: string | null;
 }
 
 export interface UpdateCheck {

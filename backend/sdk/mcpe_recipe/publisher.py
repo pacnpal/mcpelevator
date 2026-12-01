@@ -5,16 +5,17 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 import tempfile
 
 import yaml
 
+from . import manifest as recipe_manifest
 from .package_check import check_package
 
 NAME = re.compile(r"[a-z][a-z0-9-]{0,79}")
 NAMESPACE = re.compile(r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+MANIFEST_PATH_PATTERN = r"^[^./][^/]*/[^./][^/]*\.[yY][aA]?[mM][lL]$"
 FIELDS = {
     "name",
     "namespace",
@@ -49,12 +50,7 @@ class ManifestLoader(yaml.SafeLoader):
 
 
 def manifest_path(path):
-    parts = path.split("/")
-    return (
-        len(parts) == 2
-        and all(p and not p.startswith(".") for p in parts)
-        and parts[-1].lower().endswith((".yml", ".yaml"))
-    )
+    return re.fullmatch(MANIFEST_PATH_PATTERN, path) is not None
 
 
 def descriptor(data):
@@ -120,37 +116,60 @@ def local_plugins():
     return plugins
 
 
-def package(path, doc):
-    manifest = dict(doc["manifest"])
-    manifest.update(name=doc["name"], version=doc["version"])
+def source_file(doc):
+    """A descriptor can reference one ordinary text file inside its own folder."""
+    field = "worker" if "worker" in doc else "guide" if "guide" in doc else None
+    if field is None:
+        return None
+    path = doc[field]
+    if (not isinstance(path, str) or not path or "\\" in path or
+            any(part in {"", ".", ".."} for part in path.split("/"))):
+        raise ValueError(f"{field} must be a relative path inside the plugin directory")
+    return path
+
+
+def pack_source(doc, source=None):
+    """Build SDK package bytes from YAML and UTF-8 source without running the plugin."""
+    manifest = {**doc["manifest"], "name": doc["name"], "version": doc["version"]}
     recipe = manifest.get("kind") == "client.recipe@1"
-    manifest[
-        "namespace" if recipe or manifest.get("point") == "server.setup@1" else "id"
-    ] = doc["namespace"]
-    args = []
-    cli = ["mcpe-recipe"]
-    for key, command in (("worker", "pack-blueprint"), ("guide", "pack-skills")):
-        if key in doc:
-            if recipe or not isinstance(doc[key], str):
-                raise ValueError(f"Unexpected {key} for this manifest")
-            base = path.parent.resolve()
-            source = (base / doc[key]).resolve()
-            if not source.is_relative_to(base) or not source.is_file():
-                raise ValueError(f"{key} must be a file in the plugin directory")
-            if key == "worker" and source.suffix == ".mts":
-                cli = ["node", "node_modules/@mcpelevator/recipe/cli.mjs"]
-            args = [command, str(source)]
-    if not args and not recipe:
-        # Static SDK wire manifests already contain their complete contribution data.
-        return (
-            json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            + "\n"
-        ).encode()
-    with tempfile.TemporaryDirectory() as temp:
-        src = Path(temp) / "manifest.json"
-        src.write_text(json.dumps(manifest, allow_nan=False), encoding="utf-8")
-        command = [args[0], str(src), args[1]] if args else ["pack", str(src)]
-        return subprocess.check_output([*cli, *command])
+    identifier = "namespace" if recipe or manifest.get("point") == "server.setup@1" else "id"
+    manifest[identifier] = doc["namespace"]
+    filename = source_file(doc)
+    if recipe:
+        if filename:
+            raise ValueError("A static client recipe cannot declare a worker or guide")
+        manifest = recipe_manifest(manifest)
+    elif filename is not None:
+        if source is None:
+            raise ValueError(f"Missing plugin file: {filename}")
+        contents = source.decode("utf-8")
+        if "worker" in doc:
+            runtime = {".py": "python", ".mts": "typescript"}.get(Path(filename).suffix)
+            if runtime is None:
+                raise ValueError("Expected a .py or .mts worker")
+            if runtime == "python":
+                contents = contents.replace("\r\n", "\n").replace("\r", "\n")
+                adapter = Path(__file__).with_name("worker.py").read_text(encoding="utf-8")
+                contents += "\n" + adapter + "\n_serve(globals().get('preview'), globals().get('invoke'))\n"
+            else:
+                contents += "\n" + Path(__file__).with_name("worker.mjs").read_text(encoding="utf-8")
+            manifest["worker"] = {"runtime": runtime, "source": contents}
+        else:
+            entry, = manifest["contributes"]
+            if entry.get("point") != "skill.pack@1":
+                raise ValueError("Expected one skill.pack@1 contribution")
+            manifest["contributes"] = [{**entry, "instructions": contents}]
+    return (json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
+
+
+def package(path, doc):
+    filename = source_file(doc)
+    if filename is None:
+        return pack_source(doc)
+    source = path.parent / filename
+    if any(part.is_symlink() for part in (source, *source.parents)) or not source.is_file():
+        raise ValueError(f"Expected an ordinary plugin file: {filename}")
+    return pack_source(doc, source.read_bytes())
 
 
 def main():
@@ -208,6 +227,5 @@ def main():
         OSError,
         RecursionError,
         yaml.YAMLError,
-        subprocess.CalledProcessError,
     ) as exc:
         cli.exit(1, f"{exc}\n")
