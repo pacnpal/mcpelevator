@@ -74,6 +74,32 @@ afterEach(() => {
 });
 
 describe('ServerRow startup actions', () => {
+	it('shows the current floor in the ordered route reported by the supervisor', () => {
+		const { target } = render(summary({ state: 'starting', startup_status: {
+			...startup, phase: 'bridge', floors: ['checkout', 'setup', 'bridge', 'readiness', 'health', 'ready']
+		} }));
+		const floors = [...target.querySelectorAll('ol[aria-label="Startup floors"] li')];
+		expect(floors.map(floor => floor.getAttribute('aria-label'))).toEqual([
+			'Checkout', 'Setup', 'Bridge', 'Readiness', 'Health', 'Ready'
+		]);
+		expect(floors.filter(floor => floor.getAttribute('aria-current') === 'step')).toEqual([floors[2]]);
+		expect(floors[2].textContent).toContain('▲');
+		expect(floors.at(-1)?.textContent).toContain('R');
+		expect(target.textContent).toContain('floor 3 of 6');
+	});
+
+	it('shows a retry between attempts without lighting a future floor', () => {
+		const { target } = render(summary({ state: 'starting', startup_status: {
+			...startup, phase: 'retry_wait', floors: ['bridge', 'readiness', 'ready'],
+			message: 'Bridge exited'
+		} }));
+		expect(target.textContent).toContain('Waiting to retry');
+		expect(target.textContent).toContain('Attempt 2 of 5 failed');
+		expect(target.textContent).toContain('Bridge exited');
+		expect(target.querySelector('[aria-current="step"]')).toBeNull();
+		expect(target.textContent).not.toContain('floor 0');
+	});
+
 	it('shows the active phase over stale runtime state and offers Stop', async () => {
 		const server = summary({
 			state: 'failed',

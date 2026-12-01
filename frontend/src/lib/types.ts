@@ -33,7 +33,11 @@ export type StartupPhase =
 	| 'health'
 	| 'retry_wait';
 
+export type StartupFloor = Exclude<StartupPhase, 'queued' | 'retry_wait'> | 'ready';
+
 export interface StartupStatus {
+	/** Absent from older supervisors. */
+	floors?: StartupFloor[];
 	phase: StartupPhase;
 	attempt: number;
 	max_attempts: number;
