@@ -167,7 +167,7 @@
 		<div class="ml-auto flex items-center gap-2">
 			{#if auth?.user}
 				<button class="nav-item top-bar-control hidden px-3 md:inline-flex" aria-label="Jump to page" onclick={openDrawer}>Jump to <kbd>⌘K</kbd></button>
-				<a href="/settings?tab=help" class="nav-item top-bar-control px-2.5" aria-label="Help">Help</a>
+				<a href="/help" class="nav-item top-bar-control px-2.5" aria-label="Help">Help</a>
 			{/if}
 			<UserMenu {loggedIn} {logout} />
 		</div>
