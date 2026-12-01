@@ -64,7 +64,8 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
     <td><img src="docs/screenshots/usage.png" alt="Usage dashboard — totals, calls over time, an activity grid, and a per-tool breakdown"><br><b>Usage</b> — what every server and tool is actually being called, and what never is.</td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/groups.png" alt="Groups page with a group endpoint, running-member count and member states"><br><b>Groups</b> — bundle servers under one MCP URL and manage their membership.</td>
+    <td><img src="docs/screenshots/groups.png" alt="Groups page with a group endpoint, running-member count and member states"><br><b>Groups</b> — bundle servers under one MCP URL and manage their membership.</td>
+    <td><img src="docs/screenshots/activity.png" alt="Activity showing timestamped server changes"><br><b>Activity</b> — recent lifecycle, health, configuration and access changes.</td>
   </tr>
 </table>
 
@@ -579,6 +580,19 @@ window never reaches further back than the retention. Over the API:
 `GET /api/servers/<id>/usage?days=7` for one server. Both are scoped to what the
 caller can see — a member's totals sum over the servers they own, never the whole box.
 
+### Activity
+
+Open **Observability → Activity** for timestamped server changes, configuration saves,
+and user or token changes. The category and server filters can be bookmarked.
+Each server detail page links to its filtered feed. Members see events recorded
+during their current ownership of a server. Admins can also see instance events,
+deleted servers and lifecycle records from before ownership tracking began.
+
+The feed reads locally recorded events through `GET /api/activity`. Use `category`,
+`server_id`, `before` and `after` to filter the newest-first cursor pages.
+Local-only records are pruned in batches around a 10,000-cursor window.
+Lifecycle events captured for a configured subscriber retain their replay history.
+
 ### Deliver lifecycle events to a subscriber
 
 Set `MCPE_LIFECYCLE_SUBSCRIBER_URL` to an HTTP(S) endpoint operated by a trusted
@@ -600,7 +614,7 @@ failed attempts on the next event. Once the receiver is healthy, send
 Use `{"after": 0}` to replay all retained events or supply an already acknowledged
 cursor to replay just the events after it. The outbox and cursor are stored in
 SQLite. Acked events are retained for replay, so its size grows with lifecycle activity.
-Unsetting the URL pauses capture and delivery while preserving the existing outbox.
+Unsetting the URL pauses subscriber capture and delivery while preserving its existing outbox. The local Activity feed continues recording.
 
 ### Per-server REST/OpenAPI surface
 

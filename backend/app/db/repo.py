@@ -11,11 +11,10 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import and_, case, delete, func, or_, text, update
+from sqlalchemy import and_, case, delete, func, inspect, or_, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
-from app.config import get_settings
 from app.db.models import (
     NOT_A_TOOL,
     OVERFLOW_TOOL,
@@ -29,7 +28,7 @@ from app.db.models import (
     User,
     utcnow,
 )
-from app.lifecycle.store import record_transition
+from app.lifecycle.store import record_change, record_transition
 
 # --------------------------------------------------------------------------- #
 # servers (desired state)
@@ -167,16 +166,14 @@ def upsert_runtime(session: Session, server_id: str, **fields: Any) -> ServerRun
 
 def reset_all_runtime(session: Session) -> None:
     """Reset stale runtime on boot and commit any lifecycle events with it."""
-    transitions = []
-    if get_settings().lifecycle_subscriber_url:
-        # The boot path passes a fresh session. Hold SQLite's write lock across
-        # the snapshot and update so each event names the state we actually reset.
-        session.execute(text("BEGIN IMMEDIATE"))
-        transitions = session.exec(
-            select(ServerRuntime.server_id, ServerRuntime.state)
-            .where(ServerRuntime.state != "stopped")
-            .order_by(ServerRuntime.server_id)
-        ).all()
+    # The boot path passes a fresh session. Hold SQLite's write lock across
+    # the snapshot and update so each event names the state we actually reset.
+    session.execute(text("BEGIN IMMEDIATE"))
+    transitions = session.exec(
+        select(ServerRuntime.server_id, ServerRuntime.state)
+        .where(ServerRuntime.state != "stopped")
+        .order_by(ServerRuntime.server_id)
+    ).all()
     reset_at = utcnow()
     session.execute(
         update(ServerRuntime).values(
@@ -506,6 +503,7 @@ def setting_set_many(
 
 def create_token(session: Session, token: Token) -> Token:
     session.add(token)
+    record_change(session, "token_created", subject_id=token.id)
     session.commit()
     session.refresh(token)
     return token
@@ -530,6 +528,7 @@ def delete_tokens_by_scope(session: Session, scope: str) -> int:
     for token in tokens:
         session.delete(token)
     if tokens:
+        record_change(session, "tokens_revoked")
         session.commit()
     return len(tokens)
 
@@ -545,6 +544,8 @@ def delete_tokens_by_ids(session: Session, token_ids: list[str], *, commit: bool
         if token is not None:
             session.delete(token)
             removed += 1
+    if removed:
+        record_change(session, "tokens_revoked")
     if removed and commit:
         session.commit()
     elif removed:
@@ -579,6 +580,7 @@ def delete_token(
         if protect_last_control(session) and not admin_credential_exists(session):
             session.rollback()
             return "last_control"
+    record_change(session, "token_revoked", subject_id=token_id)
     session.commit()
     return "deleted"
 
@@ -594,6 +596,7 @@ def control_token_exists(session: Session) -> bool:
 
 def create_user(session: Session, user: User) -> User:
     session.add(user)
+    record_change(session, "user_created", subject_id=user.id)
     session.commit()
     session.refresh(user)
     return user
@@ -624,8 +627,13 @@ def match_user_by_name(session: Session, name: str) -> Optional[User]:
 
 def save_user(session: Session, user: User, *, commit: bool = True) -> User:
     """``commit=False`` only flushes, for a caller that commits several writes as one."""
+    state = inspect(user)
+    created = state.transient or state.pending
+    changed = created or session.is_modified(user)
     user.updated_at = utcnow()
     session.add(user)
+    if changed:
+        record_change(session, "user_created" if created else "user_updated", subject_id=user.id)
     if not commit:
         session.flush()
         return user
@@ -649,6 +657,7 @@ def delete_user_and_tokens(session: Session, user_id: str, *, commit: bool = Tru
         return False
     revoke_user_credentials(session, user_id)
     session.delete(user)
+    record_change(session, "user_deleted", subject_id=user_id)
     if commit:
         session.commit()
     else:
@@ -659,7 +668,9 @@ def delete_user_and_tokens(session: Session, user_id: str, *, commit: bool = Tru
 def revoke_user_credentials(session: Session, user_id: str) -> None:
     """Delete every token bound to the user (login and data-plane alike) and end their
     Sign-in sessions. The caller commits."""
-    session.execute(delete(Token).where(Token.user_id == user_id))
+    removed = session.execute(delete(Token).where(Token.user_id == user_id))
+    if removed.rowcount:
+        record_change(session, "tokens_revoked")
     session.execute(delete(SignInSession).where(SignInSession.user_id == user_id))
 
 
@@ -675,8 +686,7 @@ def unlink_user_identity(session: Session, user_id: str, *, block: bool = False)
     if block and user.oidc_subject and pair not in blocked:
         user.oidc_blocked_identities = [*blocked, pair]  # a new list: JSON isn't tracked
     user.oidc_issuer = user.oidc_subject = None
-    user.updated_at = utcnow()
-    session.add(user)
+    save_user(session, user, commit=False)
     session.execute(delete(SignInSession).where(SignInSession.user_id == user_id))
     session.commit()
     return True
@@ -688,9 +698,7 @@ def clear_blocked_identities(session: Session, user_id: str) -> bool:
     if user is None:
         return False
     user.oidc_blocked_identities = []
-    user.updated_at = utcnow()
-    session.add(user)
-    session.commit()
+    save_user(session, user)
     return True
 
 

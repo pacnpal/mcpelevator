@@ -36,7 +36,7 @@ it('gives a signed-in member working navigation to their workloads, tokens and u
 		const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Main navigation"] a'));
 		expect(links.map(a => [a.querySelector('span')?.textContent.trim(), a.getAttribute('href')])).toEqual([
 			['Servers', '/'], ['Catalog', '/catalog'], ['Tokens', '/tokens'],
-			['Usage', '/usage'], ['Activity', '/usage#activity'], ['Help', '/settings?tab=help'], ['About', '/settings?tab=about']
+			['Usage', '/usage'], ['Activity', '/activity'], ['Help', '/settings?tab=help'], ['About', '/settings?tab=about']
 		]);
 		expect(links.find(a => a.getAttribute('aria-current') === 'page')?.textContent.trim()).toBe('Tokens 3');
 	});

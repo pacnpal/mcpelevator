@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func
+from sqlalchemy import delete, func
 from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Field, Session, SQLModel, select
 
@@ -13,6 +13,7 @@ from app.util import new_id
 
 MAX_ATTEMPTS = 3
 SUBSCRIBER_ID = 1
+LOCAL_HISTORY_LIMIT = 10_000
 
 
 class LifecycleEvent(SQLModel, table=True):
@@ -21,10 +22,16 @@ class LifecycleEvent(SQLModel, table=True):
 
     cursor: int | None = Field(default=None, primary_key=True)
     id: str = Field(default_factory=new_id)
-    server_id: str
+    server_id: str = Field(index=True)
     previous_state: str
     state: str
     occurred_at: datetime
+    # Pre-Activity rows are all externally replayable. Their ownership at the
+    # time of recording is unknown, so only admins can read them.
+    kind: str = "transition"
+    deliver: bool = Field(default=True, index=True)
+    owner_generation: int | None = None
+    subject_id: str | None = None
 
     def payload(self) -> dict:
         occurred_at = self.occurred_at.replace(tzinfo=UTC)
@@ -49,16 +56,40 @@ class SubscriberDelivery(SQLModel, table=True):
     last_failure: str | None = None
 
 
+def _append(session: Session, event: LifecycleEvent) -> None:
+    session.add(event)
+    session.flush()
+    # Bound local-only history without discarding the subscriber's replay log.
+    if event.cursor > LOCAL_HISTORY_LIMIT and event.cursor % 128 == 0:
+        session.execute(delete(LifecycleEvent).where(
+            LifecycleEvent.deliver.is_(False),
+            LifecycleEvent.cursor <= event.cursor - LOCAL_HISTORY_LIMIT,
+        ))
+
+
+def record_change(
+    session: Session, kind: str, server: Server | None = None, *, subject_id: str | None = None,
+) -> None:
+    """Only record the operation and its server identity, never request values."""
+    _append(session, LifecycleEvent(
+        kind=kind, deliver=False, subject_id=subject_id, server_id=server.id if server else "",
+        owner_generation=server.owner_generation if server else None,
+        previous_state="", state="", occurred_at=utcnow(),
+    ))
+
+
 def record_transition(
     session: Session, server_id: str, previous_state: str, state: str, at: datetime,
 ) -> None:
-    if previous_state == state or not get_settings().lifecycle_subscriber_url:
+    if previous_state == state:
         return
     # Flush the runtime write before reading the Server. This holds SQLite's
     # write lock so a stale reconcile cannot publish a transition after deletion.
     session.flush()
-    if session.get(Server, server_id) is not None:
-        session.add(LifecycleEvent(
+    generation = session.exec(select(Server.owner_generation).where(Server.id == server_id)).first()
+    if generation is not None:
+        _append(session, LifecycleEvent(
+            owner_generation=generation, deliver=bool(get_settings().lifecycle_subscriber_url),
             server_id=server_id, previous_state=previous_state, state=state, occurred_at=at,
         ))
 
@@ -71,7 +102,7 @@ def status(session: Session) -> dict:
     delivery = _delivery(session)
     pending, oldest = session.exec(
         select(func.count(LifecycleEvent.cursor), func.min(LifecycleEvent.occurred_at))
-        .where(LifecycleEvent.cursor > delivery.cursor)
+        .where(LifecycleEvent.deliver, LifecycleEvent.cursor > delivery.cursor)
     ).one()
     lag = (utcnow() - oldest.replace(tzinfo=UTC)).total_seconds() if oldest else 0
     return {
@@ -90,7 +121,7 @@ def next_event(now: float) -> tuple[SubscriberDelivery, LifecycleEvent] | None:
         if delivery.failed_attempts >= MAX_ATTEMPTS or delivery.next_attempt_at > now:
             return None
         event = session.exec(
-            select(LifecycleEvent).where(LifecycleEvent.cursor > delivery.cursor)
+            select(LifecycleEvent).where(LifecycleEvent.deliver, LifecycleEvent.cursor > delivery.cursor)
             .order_by(LifecycleEvent.cursor).limit(1)
         ).first()
         return (delivery, event) if event is not None else None

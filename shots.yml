@@ -66,6 +66,13 @@
       await new Promise(r => setTimeout(r, 800));
     })()
 
+# The serving fixture creates real lifecycle events during activation.
+- output: docs/screenshots/activity.png
+  url: http://localhost:8080/activity
+  width: 1440
+  wait_for: document.querySelector('ol[aria-label="Activity events"] time') !== null
+  wait: 400
+
 # Usage dashboard — totals, the series, the activity grid and the breakdown.
 # The demo traffic driven by screenshots-serve.sh is what fills it; wait for a
 # non-zero total so a capture can't land before the counters are read back.
