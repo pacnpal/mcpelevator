@@ -7,7 +7,7 @@
 		const fragment = window.location.hash;
 		window.history.replaceState(window.history.state, '', window.location.pathname);
 		void finishAccount(fragment)
-			.then(() => message = 'Account connected. The integration will synchronize automatically.')
+			.then(id => window.location.replace('/settings?tab=plugins&integration=' + encodeURIComponent(id)))
 			.catch(e => message = errorMessage(e));
 	});
 </script>
@@ -16,5 +16,5 @@
 <section class="space-y-4">
 	<h1 class="text-xl font-semibold">Account authorization</h1>
 	<p role="status">{message}</p>
-	<a class="underline" href="/settings?tab=runtime#plugins">Return to plugins</a>
+	<a class="underline" href="/settings?tab=plugins">Return to plugins</a>
 </section>

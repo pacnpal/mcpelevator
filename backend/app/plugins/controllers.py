@@ -164,7 +164,7 @@ async def dispatch(item, params):
         )
 
 
-async def run(identity, *, action="sync", approval="", force=False):
+async def run(identity, *, action="sync", approval="", force=False, draft_config=None):
     """One bounded pass. A generation check makes late worker results unusable."""
     with Session(get_engine()) as session:
         row = read(session, identity)
@@ -177,6 +177,10 @@ async def run(identity, *, action="sync", approval="", force=False):
             raise HTTPException(
                 409, "Review and save configuration for this package version"
             )
+        if not row.get("hostname") and action != "discover":
+            if force:
+                raise HTTPException(409, "Configure a hostname before reconciling")
+            return
         view = registry_view(session)
         version = signature(view)
         now = time.time()
@@ -205,8 +209,8 @@ async def run(identity, *, action="sync", approval="", force=False):
     try:
         params = dict(
             action="preview" if probe else action,
-            hostname=row["hostname"],
-            config=row["config"],
+            hostname=row["hostname"] or "",
+            config=row["config"] if draft_config is None else draft_config,
             targets={
                 k: v
                 for k, v in row["targets"].items()
@@ -250,6 +254,12 @@ async def run(identity, *, action="sync", approval="", force=False):
             outcome.outputs or outcome.state != params["state"]
         ):
             raise ValueError("Read-only operation returned changes")
+        if draft_config is not None:
+            with Session(get_engine()) as session:
+                current, _ = installed(session, identity)
+                if current.digest != item.digest or read(session, identity).get("revision") != revision:
+                    return
+            return {"choices": outcome.choices, "message": outcome.message, "status": outcome.status}
         if params["action"] == "sync":
             row.update(
                 sealedState=sealed.seal(json.dumps(outcome.state)),
@@ -288,6 +298,8 @@ async def run(identity, *, action="sync", approval="", force=False):
                    oauthGrant=None, routes={}, recipes={}, review="", next=time.time() + contribution.interval)
         row["oauthRequired"] = True
     except Exception:  # noqa: BLE001 - worker exceptions may contain credentials
+        if draft_config is not None:
+            return {"choices": {}, "status": "retry", "message": "Discovery failed. Check connectivity and credential access."}
         retry(
             row,
             "Controller call failed. Check connectivity, package compatibility and credential bindings.",
@@ -300,6 +312,8 @@ async def run(identity, *, action="sync", approval="", force=False):
         if current.digest != item.digest:
             return
         store(session, identity, row)
+        if draft_config is not None:
+            return {"choices": {}, "status": row["status"], "message": row["message"]}
 
 
 class ControllerRuntime:

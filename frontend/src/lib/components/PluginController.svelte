@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { connectAccount, callbackPath } from '#lib/pluginOAuth.js';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { request, errorMessage } from '#lib/api.js';
 
 	let { id }: { id: string } = $props();
-	type Field = { key: string; kind: 'text' | 'lines' | 'secret'; stage: string; label: string; hint: string };
+	type Field = { key: string; kind: 'text' | 'lines' | 'secret'; stage: string; label: string; hint: string; dependsOn?: string };
 	type Panel = {
 		form: { title: string; fields: Field[]; modes: Record<string, string>; oauth?: {label: string; scopes: string[]; optionalScopes: string[]} };
 		oauthConnected?: boolean;
@@ -15,6 +15,12 @@
 		choices?: Record<string, Record<string,string>>; recipes?: Record<string,unknown>;
 	};
 	let panel = $state<Panel>();
+	type Options = NonNullable<Panel['choices']>;
+	let options = $state<Options>({});
+	let manual = $state<Record<string, boolean>>({});
+	let discoveryMessage = $state('');
+	let progressive = $derived(panel?.form.fields.some(f => f.dependsOn));
+	let connected = $derived(!!(panel?.oauthConnected || panel?.bound?.length));
 	let hostname = $state('');
 	let config = $state<Record<string,string>>({});
 	let targets = $state<Record<string,string>>({});
@@ -52,7 +58,10 @@
 		if (ticket !== latest) return;
 		if (!panel || reset) {
 			hostname = current.hostname ?? '';
-			stage = current.revision ? 'status' : 'connection';
+			stage = current.hostname ? 'status' : 'connection';
+			options = {};
+			manual = {};
+			discoveryMessage = '';
 			revision = current.revision ?? '';
 			config = formConfig(current.form, current.config);
 			targets = currentTargets(current, current.targets);
@@ -60,6 +69,31 @@
 			conflict = false;
 		}
 		panel = current;
+	}
+
+	async function discover() {
+		if (!panel) return;
+		options = {};
+		discoveryMessage = '';
+		const result = await request<{choices: Options; message: string}>(
+			base+'/discovery/options', {method:'POST', headers:{'Content-Type':'application/json'},
+			body:JSON.stringify({revision, config:formConfig(panel.form, config)})});
+		options = result.choices;
+		discoveryMessage = result.message;
+	}
+
+	function choose(field: Field, value: string) {
+		if (!panel || config[field.key] === value) return;
+		config[field.key] = value;
+		const cleared = new Set([field.key]);
+		for (const key of cleared) {
+			for (const child of panel.form.fields.filter(f => f.dependsOn === key)) {
+				delete config[child.key];
+				delete manual[child.key];
+				cleared.add(child.key);
+			}
+		}
+		if (cleared.size > 1 && revision) void operate('options');
 	}
 
 	async function operate(action: string) {
@@ -70,17 +104,30 @@
 		try {
 			if (action === 'open') {
 				await refresh();
+				if (progressive && connected && (stage === 'connection' || new URLSearchParams(window.location.search).get('integration') === id)) {
+					stage = 'connection';
+					await discover();
+				}
 				timer ??= setInterval(() => { if (!busy) void refresh().catch(e => error = errorMessage(e)); }, 5000);
 			} else if (action === 'reload') {
 				await refresh(true);
-			} else if ((action === 'save' || action === 'connect') && panel) {
+			} else if (action === 'options') {
+				await discover();
+			} else if (['save','connect','credential'].includes(action) && panel) {
 				const selected = currentTargets(panel, targets);
+				const bindOnly = progressive && action !== 'save';
+				const setup = bindOnly
+					? {hostname:panel.hostname || null, config:formConfig(panel.form, panel.config),
+						credentials:action === 'credential' ? credentials : {}, targets:currentTargets(panel, panel.targets), revision}
+					: {hostname, config:formConfig(panel.form, config), credentials, targets:selected, revision};
 				panel = await request<Panel>(base, {method:'PUT', headers:{'Content-Type':'application/json'},
-					body:JSON.stringify({hostname, config:formConfig(panel.form, config), credentials, targets:selected, revision})});
+					body:JSON.stringify(setup)});
 				credentials = {};
 				revision = panel.revision ?? '';
 				if (action === 'connect') {
 					await connectAccount(id, revision, clientId.trim(), optionalScopes);
+				} else if (action === 'credential') {
+					await discover();
 				} else stage = 'status';
 			} else if (action.startsWith('outputs/')) {
 				const result = await request<{value:string}>(base+'/'+action, {method:'POST'});
@@ -92,7 +139,7 @@
 			}
 		} catch (e) {
 			error = errorMessage(e);
-			if ((action === 'save' || action === 'connect') && (e as {status?: number})?.status === 409) conflict = true;
+			if (['save','connect','credential','options'].includes(action) && (e as {status?: number})?.status === 409) conflict = true;
 		}
 		finally { busy = false; }
 	}
@@ -100,6 +147,9 @@
 		try { await navigator.clipboard.writeText(JSON.stringify(value, null, 2)); copied = name; }
 		catch { error = 'Select and copy the configuration shown below.'; }
 	}
+	onMount(() => {
+		if (new URLSearchParams(window.location.search).get('integration') === id) void operate('open');
+	});
 	onDestroy(() => { latest++; clearInterval(timer); });
 </script>
 
@@ -110,21 +160,36 @@
 		<h4 class="font-semibold">{panel.form.title}</h4>
 		<nav aria-label="Integration setup" class="flex flex-wrap gap-3">
 			{#each [['connection','Connection'],['policy','Identity policy'],['targets','Endpoints'],['status','Synchronization']] as [value,label]}
-				<button class:underline={stage === value} aria-current={stage === value ? 'step' : undefined} onclick={() => stage = value}>{label}</button>
+				<button class:underline={stage === value} aria-current={stage === value ? 'step' : undefined} onclick={() => { stage = value; if (progressive && connected && !busy && ['policy','connection'].includes(value) && !discoveryMessage) void operate('options'); }}>{label}</button>
 			{/each}
 		</nav>
 		{#if stage === 'connection' || stage === 'policy'}
 		<fieldset class="grid gap-3 sm:grid-cols-2" disabled={busy}>
 			<legend class="sr-only">{stage}</legend>
-			{#if stage === 'connection'}
+			{#if stage === 'connection' && (!progressive || connected || panel.hostname)}
 			<label>Public hostname<input class="block w-full rounded border p-2" bind:value={hostname} disabled={!!panel.hostname} placeholder="mcp.example.com" /></label>{/if}
-			{#each panel.form.fields.filter(f => f.stage === stage) as field (field.key)}
+			{#each panel.form.fields.filter(f => f.stage === stage && (!progressive || connected || panel?.hostname || f.kind === 'secret')) as field (field.key)}
 				<label>{field.label}
 					{#if field.kind === 'lines'}
 						<textarea class="block w-full rounded border p-2" bind:value={config[field.key]} rows="2"></textarea>
 					{:else if field.kind === 'secret'}
 						<input class="block w-full rounded border p-2" type="password" autocomplete="new-password"
 							bind:value={credentials[field.key]} placeholder={panel.bound?.includes(field.key) ? 'Credential saved' : ''} />
+					{:else if progressive && Object.keys(options[field.key] ?? {}).length && !manual[field.key]}
+						<select class="block w-full rounded border p-2" value={config[field.key] ?? ''}
+							onchange={e => choose(field, e.currentTarget.value)}>
+							<option value="">Select {field.label}</option>
+							{#if config[field.key] && !Object.hasOwn(options[field.key], config[field.key])}
+								<option value={config[field.key]}>{config[field.key]} (current value)</option>
+							{/if}
+							{#each Object.entries(options[field.key]) as [value,label]}
+								<option {value}>{label} · {value}</option>
+							{/each}
+						</select>
+					{:else if progressive}
+						<input class="block w-full rounded border p-2" value={config[field.key] ?? ''}
+							disabled={!!field.dependsOn && !config[field.dependsOn]}
+							onchange={e => choose(field, e.currentTarget.value.trim())} />
 					{:else}
 						<input class="block w-full rounded border p-2" list={'options-'+field.key} bind:value={config[field.key]} />
 						<datalist id={'options-'+field.key}>
@@ -135,8 +200,17 @@
 					{/if}
 					{#if field.hint}<span class="text-xs text-[var(--color-ink-muted)]">{field.hint}</span>{/if}
 				</label>
+				{#if progressive && Object.keys(options[field.key] ?? {}).length}
+					<button type="button" class="justify-self-start text-sm underline" onclick={() => manual[field.key] = !manual[field.key]}>
+						{manual[field.key] ? 'Choose from list' : 'Enter manually'} · {field.label}
+					</button>
+				{/if}
 			{/each}
 		</fieldset>
+		{#if progressive && stage === 'connection'}
+			<button class="rounded border px-3 py-1" disabled={busy || !Object.values(credentials).some(Boolean)}
+				onclick={() => operate('credential')}>Connect with credential</button>
+		{/if}
 		{#if stage === 'connection' && panel.form.oauth}
 			<fieldset class="space-y-2" disabled={busy}>
 				<legend class="font-medium">Account OAuth</legend>
@@ -148,7 +222,7 @@
 				{#each panel.form.oauth.optionalScopes as scope}
 					<label class="block"><input type="checkbox" value={scope} bind:group={optionalScopes} /> {scope}</label>
 				{/each}
-				<button class="rounded border px-3 py-1" disabled={!hostname || !clientId.trim()}
+				<button class="rounded border px-3 py-1" disabled={(!progressive && !hostname) || !clientId.trim()}
 					onclick={() => operate('connect')}>{panel.form.oauth.label}</button>
 			</fieldset>
 		{/if}
@@ -169,9 +243,10 @@
 			{#if stage === 'connection' || stage === 'policy'}<button class="rounded border px-3 py-1" onclick={() => stage = stage === 'connection' ? 'policy' : 'targets'}>Continue</button>{/if}
 			<button class="rounded border px-3 py-1" disabled={busy || !hostname} onclick={() => operate('save')}>Save and reconcile</button>
 			{#each [['discover','Discover resources'],['preview','Preview next change'],['sync','Resynchronize']] as [action,label]}
-				<button class="rounded border px-3 py-1" disabled={busy || !panel.revision} onclick={() => operate(action)}>{label}</button>
+				<button class="rounded border px-3 py-1" disabled={busy || !panel.revision || (!panel.hostname && action !== 'discover')} onclick={() => operate(progressive && action === 'discover' ? 'options' : action)}>{label}</button>
 			{/each}
 		</div>
+		{#if discoveryMessage && (stage === 'connection' || stage === 'policy')}<p role="status">{discoveryMessage}</p>{/if}
 		{#if panel.status}<p role="status"><strong>{panel.status}</strong> · {panel.message}</p>{/if}
 		{#if stage === 'status'}
 		{#if panel.preview?.length}

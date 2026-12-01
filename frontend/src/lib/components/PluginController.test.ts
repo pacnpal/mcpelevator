@@ -71,3 +71,47 @@ it('ignores a late poll and reloads a conflicting save using the current form sc
 		expect(submission.targets).toEqual({beta:'token'});
 	} finally { await unmount(instance); vi.useRealTimers(); }
 });
+
+it('connects before a hostname and scopes the unsaved choices to the selected parent', async () => {
+	const draft = {
+		form: {title:'Inventory', modes:{}, fields:[
+			{key:'token', kind:'secret', label:'API token', stage:'connection'},
+			{key:'workspace', kind:'text', label:'Workspace', stage:'connection'},
+			{key:'project', kind:'text', label:'Project', stage:'connection', dependsOn:'workspace'}]},
+		registry:{}, revision:'', bound:[], config:{}
+	};
+	const accountOptions = {a:'Alpha', b:'Beta'};
+	api.request.mockReset().mockResolvedValueOnce(draft)
+		.mockResolvedValueOnce({...draft, revision:'r1', bound:['token']})
+		.mockResolvedValueOnce({choices:{workspace:accountOptions}, message:'Choose a workspace'})
+		.mockResolvedValueOnce({choices:{workspace:accountOptions,project:{p:'Alpha project'}}, message:'Choose project'})
+		.mockResolvedValueOnce({choices:{workspace:accountOptions,project:{q:'Beta project'}}, message:'Choose project'});
+	const target = document.createElement('div');
+	const instance = mount(PluginController, {target, props:{id:'org.example/inventory'}});
+	try {
+		click(target, 'Manage integration');
+		await vi.waitFor(() => expect(target.querySelector('input[type=password]')).toBeTruthy());
+		expect(target.textContent).not.toContain('Public hostname');
+		const token = target.querySelector<HTMLInputElement>('input[type=password]')!;
+		token.value = 'local-credential';
+		token.dispatchEvent(new Event('input', {bubbles:true}));
+		flushSync();
+		click(target, 'Connect with credential');
+		await vi.waitFor(() => expect(target.textContent).toContain('Alpha'));
+		const setup = JSON.parse(api.request.mock.calls[1][1].body);
+		expect(setup).toMatchObject({hostname:null,credentials:{token:'local-credential'},targets:{}});
+		function select(index: number, value: string) {
+			const element = target.querySelectorAll('select')[index];
+			element.value = value;
+			element.dispatchEvent(new Event('change', {bubbles:true}));
+			flushSync();
+		}
+		select(0,'a');
+		await vi.waitFor(() => expect(target.textContent).toContain('Alpha project'));
+		select(1,'p');
+		select(0,'b');
+		await vi.waitFor(() => expect(target.textContent).toContain('Beta project'));
+		expect(target.textContent).not.toContain('Alpha project');
+		expect(JSON.parse(api.request.mock.lastCall?.[1].body)).toEqual({revision:'r1',config:{workspace:'b'}});
+	} finally { await unmount(instance); }
+});

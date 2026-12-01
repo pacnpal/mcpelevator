@@ -97,3 +97,18 @@ Version 1 supports a registered public client with authorization code, S256 PKCE
 The host keeps the verifier server-side and the refresh grant encrypted at rest. Refresh runs under the installation lock before every worker action when the access token is near expiry. The host commits rotation before dispatch. The worker and administration API receive no refresh token. A rejected refresh blocks reconciliation until a fresh grant or explicit static credential is saved. A gateway restart preserves completed grants and drops pending consent. Disabling suspends refresh. On upgrade, review the new digest, save, and authorize a fresh grant. Forgetting a disabled installation erases the local grant. Provider-side revocation follows the provider's authorization management process.
 
 Controllers omitting this capability keep their previous worker payload and static bindings. Hosts that do not implement this declaration reject the package during installation. New authorization flows or changes to credential delivery require another binding version.
+
+## Credential-first setup and draft discovery
+
+A controller can declare an optional `dependsOn` on a text field. Its value is the key of another text field in the same form. Dependencies must be acyclic. For example, an inventory plugin can declare the following fields.
+
+```json
+[{"key":"workspace","label":"Workspace","kind":"text"},
+ {"key":"project","label":"Project","kind":"text","dependsOn":"workspace"}]
+```
+
+These fields opt into credential-first setup in the dashboard. A revision-checked PUT with `hostname: null` and empty targets creates a draft for an approved controller. Protected bindings and OAuth use their existing grants. The draft reserves no hostname and does not schedule reconciliation. Saving a hostname activates normal scheduling. An existing hostname reservation cannot be cleared this way.
+
+An administrator can POST `discovery/options` with `{"revision":"<saved revision>","config":{"workspace":"w1"}}`. The host dispatches the existing `discover` action with the draft field values, saved credentials and an empty hostname during initial setup. The worker can return `{"workspace":{"w1":"Research"},"project":{"p3":"Reports"}}` in its existing `choices` mapping. The response contains status, message and choices for this request. Discovery leaves exposure, form edits, approvals and ownership checkpoints unchanged. The host persists a rotated OAuth grant. Changing a parent clears descendant selections before loading new options. Operators can enter IDs manually with restricted credentials.
+
+Existing controllers without dependencies retain their setup flow and worker signature. Packages declaring dependent fields require a host with this additive capability. Earlier strict manifest parsers reject the new field at review.
