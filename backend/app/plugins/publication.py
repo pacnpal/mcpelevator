@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from app.auth import policy
 from app.auth.principal import Principal, current_principal, refresh
 from app.db import get_session, repo
+from app.lifecycle.store import record_change
 from app.plugins import detached
 from app.plugins.blueprints import (
     Blueprint,
@@ -288,7 +289,10 @@ def commit_preview(key, preview_id, session, principal):
         if principal is None:
             raise HTTPException(401, "Credential expired")
         revision = reviewed_preview(session, principal, key, preview_id)
-        if revision.server_id is None and revision.edit:
+        if revision.server_id is not None:
+            server = policy.require_visible_server(principal, repo.get_server(session, revision.server_id))
+            return {"id": server.id, "slug": server.slug, "revision": revision.id}, False
+        if revision.edit:
             edit = revision.edit
             server = editable_server(
                 session,
@@ -307,22 +311,16 @@ def commit_preview(key, preview_id, session, principal):
             ):
                 raise HTTPException(409, "Reviewed tool names changed")
             require_passes(session, server, revision)
-            revision.server_id = server.id
             server.command = revision.id
             server.name = revision.title
             server.config_hash = service.compute_hash(server)
-            session.add(revision)
-            repo.save_server(session, server)
             activate = server.enabled
-        elif revision.server_id is None and revision.plan.get("detached") is not None:
+        elif revision.plan.get("detached") is not None:
             launch = detached.Launch.model_validate(revision.plan["detached"])
             server = detached.prepare(
                 session, principal, launch, name=revision.title, source=f"blueprint:{revision.blueprint}"
             )
-            revision.server_id = server.id
-            session.add(revision)
-            repo.create_server(session, server)
-        elif revision.server_id is None:
+        else:
             server = service.published_server(
                 session,
                 server_id=new_id(),
@@ -331,13 +329,14 @@ def commit_preview(key, preview_id, session, principal):
                 blueprint=revision.blueprint,
                 revision=revision.id,
             )
-            revision.server_id = server.id
-            session.add(revision)
-            repo.create_server(session, server)
+
+        revision.server_id = server.id
+        session.add(revision)
+        record_change(session, "config_saved", server)
+        if revision.edit:
+            repo.save_server(session, server)
         else:
-            server = policy.require_visible_server(
-                principal, repo.get_server(session, revision.server_id)
-            )
+            repo.create_server(session, server)
         return {"id": server.id, "slug": server.slug, "revision": revision.id}, activate
 
 

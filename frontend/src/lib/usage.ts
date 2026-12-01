@@ -63,14 +63,15 @@ export function facetPeak(bands: UsageBand[]): number {
  *
  * A DAILY bucket is anchored at UTC midnight and spans that whole UTC day, so it
  * is labelled in UTC. Rendered locally, every bucket west of UTC would show the
- * previous calendar day while holding the following day's counts. An HOURLY
- * bucket is a point on the reader's own timeline, so it stays local — 10:00Z
- * genuinely is 6 AM to a reader at UTC-4. */
-export function tickLabel(value: Date | string | number, hourly: boolean): string {
+ * previous calendar day while holding the following day's counts. Hourly
+ * buckets use the reader's clock unless the view explicitly labels its hours in UTC. */
+export function tickLabel(value: Date | string | number, hourly: boolean, timeZone?: 'UTC'): string {
 	const at = value instanceof Date ? value : new Date(value);
 	if (Number.isNaN(at.getTime())) return String(value);
 	return hourly
-		? at.toLocaleTimeString(undefined, { hour: 'numeric' })
+		? at.toLocaleTimeString(undefined, timeZone
+			? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }
+			: { hour: 'numeric' })
 		: at.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 

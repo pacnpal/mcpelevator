@@ -14,7 +14,7 @@ mcpe-recipe pack-blueprint notebook-studio/manifest.json notebook-studio/plugin.
 mcpe-recipe pack-blueprint notebook-procedure/manifest.json notebook-procedure/plugin.py > "$plugins/org.mcpelevator/notebook-procedure.json"
 ```
 
-In Settings → Plugins, review and approve Notebook Studio and the formatter, then the procedure. For an optional lab extension, pack and approve the TypeScript lab package after the procedure.
+In Instance → Plugins, review and approve Notebook Studio and the formatter, then the procedure. For an optional lab extension, pack and approve the TypeScript lab package after the procedure.
 
 ```sh
 "$NPM_RECIPE" pack-blueprint lab-units/manifest.json lab-units/plugin.mts > "$plugins/org.lab/lab-units.json"

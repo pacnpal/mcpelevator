@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { errorMessage, getAuthStatus, getInstanceUsage, listServers } from '#lib/api.js';
+	import { onDestroy } from 'svelte';
+	import { errorMessage, getInstanceUsage, listServers } from '#lib/api.js';
+	import { getConsoleUser } from '#lib/consoleAuth.js';
 	import {
 		PROBLEM_STATES,
 		RUNNER_LABEL,
@@ -19,9 +21,10 @@
 		type StateFilter
 	} from '#lib/serverFilter.js';
 	import { pollingInterval } from '#lib/startup.js';
-	import type { AuthUser, Runner, ServerSummary } from '#lib/types.js';
+	import type { InstanceUsage, Runner, ServerSummary } from '#lib/types.js';
 	import NotebookReview from '#lib/components/NotebookReview.svelte';
 	import ServerRow from '#lib/components/ServerRow.svelte';
+	import ServersOverview from '#lib/components/ServersOverview.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
 	import { exportFilename, exportServers, saveJson } from '#lib/serverExport.js';
 
@@ -44,7 +47,10 @@
 		const q = query.q;
 		if (ownNavigations === 0) search = q;
 	});
-	let me = $state<AuthUser | null>(null);
+	const readUser = getConsoleUser();
+	const me = $derived(readUser?.());
+	const lifetime = new AbortController();
+	onDestroy(() => lifetime.abort());
 	const isAdmin = $derived(me?.role === 'admin');
 	// Offered to admins only, and only when there's more than one owner to pick.
 	const owners = $derived(isAdmin ? ownerOptions(servers, me?.id ?? null) : []);
@@ -58,25 +64,30 @@
 	$effect(() => {
 		if (query.sort !== 'used' || weeklyCalls !== null) return;
 		weeklyCalls = {};
-		getInstanceUsage(7)
-			.then((u) => (weeklyCalls = Object.fromEntries(u.servers.map((r) => [r.server_id, r.tool_calls]))))
-			.catch(() => flashToast('Could not load usage, so most used falls back to name.'));
+		getInstanceUsage(7, lifetime.signal)
+			.then((u) => {
+				if (!lifetime.signal.aborted) weeklyCalls = Object.fromEntries(u.servers.map((r) => [r.server_id, r.tool_calls]));
+			})
+			.catch(() => {
+				if (!lifetime.signal.aborted) flashToast('Could not load usage, so most used falls back to name.');
+			});
 	});
 
 	// The one-day rollup is scoped to the viewer and includes quiet servers. Refresh
 	// it independently so an expensive aggregation cannot hold up lifecycle polling.
-	let dailyCalls = $state<Record<string, number>>({});
+	let dailyUsage = $state<InstanceUsage | null | undefined>(undefined);
+	const dailyCalls = $derived(Object.fromEntries((dailyUsage?.servers ?? []).map((s) => [s.server_id, s.tool_calls])));
 	const hasServers = $derived(servers.length > 0);
 	$effect(() => {
-		if (!hasServers) return;
+		if (loadState !== 'ready') return;
 		let cancelled = false;
 		let timer: ReturnType<typeof setTimeout>;
 		async function refresh() {
 			try {
-				const usage = await getInstanceUsage(1);
-				if (!cancelled) dailyCalls = Object.fromEntries(usage.servers.map((s) => [s.server_id, s.tool_calls]));
+				const usage = await getInstanceUsage(1, lifetime.signal);
+				if (!cancelled) dailyUsage = usage;
 			} catch {
-				if (!cancelled) dailyCalls = {};
+				if (!cancelled) dailyUsage = null;
 			} finally {
 				if (!cancelled) timer = setTimeout(refresh, 60_000);
 			}
@@ -184,12 +195,12 @@
 		const revision = mutationRevision;
 		if (!silent) loadState = 'loading';
 		try {
-			const result = await listServers();
-			if (revision !== mutationRevision) return;
+			const result = await listServers(lifetime.signal);
+			if (lifetime.signal.aborted || revision !== mutationRevision) return;
 			servers = result;
 			loadState = 'ready';
 		} catch (err) {
-			if (!silent) {
+			if (!silent && !lifetime.signal.aborted) {
 				loadState = 'error';
 				const detail = err instanceof Error ? err.message : 'Unknown error';
 				flashToast(`Could not reach the backend — ${detail}`);
@@ -223,12 +234,6 @@
 		flashToast(removed ? `Deleted ${removed.name}` : 'Server deleted');
 		schedulePoll();
 	}
-
-	$effect(() => {
-		getAuthStatus()
-			.then((status) => (me = status.user))
-			.catch(() => undefined);
-	});
 
 	$effect(() => {
 		pollingStopped = false;
@@ -317,6 +322,10 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if loadState === 'ready'}
+		<ServersOverview {servers} usage={dailyUsage} onupdated={applyUpdate} />
+	{/if}
 
 	<!-- Content states -->
 	{#if loadState === 'loading'}

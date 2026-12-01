@@ -9,7 +9,7 @@ mkdir -p "$PLUGIN_DIR/org.shift"
 cp manifest.json "$PLUGIN_DIR/org.shift/runbook-index.json"
 ```
 
-In **Settings → Plugins**, review the companion’s digest and approve its `publication.resources` grant. Open the published Server’s detail page. Each instance reads its own committed resource list. An empty filter lists every published URI. Matching ignores case.
+In **Instance → Plugins**, review the companion’s digest and approve its `publication.resources` grant. Open the published Server’s detail page. Each instance reads its own committed resource list. An empty filter lists every published URI. Matching ignores case.
 
 ## Author a panel
 
