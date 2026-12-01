@@ -13,19 +13,18 @@
 	let selectedOption = $state('');
 	const optionKey = (option: UpdateOption) => (option.source ?? 'direct') + '/' + option.digest;
 	let options = $derived((checkedUpdates && checkedUpdates.selected === item.selected ? checkedUpdates.options : item.updates ?? [])
-		.filter(option => option.digest !== item.staged && !report.withdrawals?.[option.digest])
-		.sort((a, b) => b.tag.localeCompare(a.tag, 'en', { numeric: true })));
+		.filter(option => option.digest !== item.staged && !report.withdrawals?.[option.digest]));
 	let candidate = $derived(options.find(option => optionKey(option) === selectedOption) ?? options[0]);
 
-	function approvalLabel(tag: string) {
+	function approvalLabel(version: string) {
 		if (report.recovery_mode) return 'Approve for next normal boot';
-		if (!active || !current?.enabled || active.tag === tag) return 'Approve and enable';
-		return tag.localeCompare(active.tag, 'en', { numeric: true }) < 0 ? 'Approve rollback' : 'Approve update';
+		if (!active || !current?.enabled || active.version === version) return 'Approve and enable';
+		return version.localeCompare(active.version, 'en', { numeric: true }) < 0 ? 'Approve rollback' : 'Approve update';
 	}
 
 	function reviewUpdate(option: UpdateOption) {
 		return update(() => pluginPost('/stage', { registry: option.source, url: option.repository,
-			id: item.id, tag: option.tag, digest: option.digest, update_from: item.selected }));
+			id: item.id, tag: option.tag, ...(option.version ? {version: option.version} : {}), digest: option.digest, update_from: item.selected }));
 	}
 	const button = 'rounded border border-[var(--color-line)] px-3 py-1.5 disabled:opacity-50';
 </script>
@@ -40,12 +39,12 @@
 	{/if}
 	{#if candidate && !report.recovery_mode}
 		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
-			<strong>Newer release · {candidate.tag}</strong>
+			<strong>Newer version · {candidate.version ?? candidate.tag}</strong>
 			{#if options.length > 1}
 				<label>Available versions <select class="rounded border bg-[var(--color-surface)] p-1"
 					value={optionKey(candidate)} onchange={event => selectedOption = event.currentTarget.value}>
 					{#each options as option (optionKey(option))}
-						<option value={optionKey(option)}>{option.tag} · {option.source ?? 'Direct from publisher'}</option>
+						<option value={optionKey(option)}>{option.version ?? option.tag} · {option.source ?? 'Direct from publisher'}</option>
 					{/each}
 				</select></label>
 			{/if}
@@ -55,8 +54,8 @@
 	{/if}
 	{#each approvals as release (release.digest)}
 		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
-			<strong>{release.tag} · {item.staged === release.digest ? 'Staged for review' : active?.digest === release.digest ? 'Selected release' : 'Retained for rollback'}</strong>
-			<p>Publisher <a class="underline" href={'https://github.com/' + release.repository + '/releases/tag/' + release.tag}>{release.repository}</a></p>
+			<strong>{release.version} · {item.staged === release.digest ? 'Staged for review' : active?.digest === release.digest ? 'Selected release' : 'Retained for rollback'}</strong>
+			<p>Publisher <a class="underline" href={'https://github.com/' + release.repository}>{release.repository}</a></p>
 			{#each Object.values(release.sources) as source}
 				<p>{source.reviewed_by ? 'Reviewed by ' + source.reviewed_by + ' · ' + source.repository : 'Direct from publisher'}</p>
 			{/each}
@@ -83,7 +82,7 @@
 				<button class={button} disabled={busy || item.mount_conflict} onclick={() => update(() => request(pluginPath + '/' + item.id + '/approval', {
 					method: 'PUT', headers: {'content-type':'application/json'},
 					body: JSON.stringify({ digest: release.digest, grants: release.grants, revision: item.revision })
-				}))}>{approvalLabel(release.tag)}</button>
+				}))}>{approvalLabel(release.version)}</button>
 			{/if}
 		</div>
 	{/each}

@@ -10,8 +10,8 @@ from app.auth.principal import Principal, require_admin
 from app.config import get_settings
 from app.db import get_session, repo
 from app.plugins import managed
-from app.plugins.blueprints import WireModel
-from app.plugins.distribution import Digest, Identity, Release
+from app.plugins.blueprints import Version, WireModel
+from app.plugins.distribution import Digest, Identity, Release, RepositoryPackage
 from app.plugins.github import COMMUNITY, GitHub, coordinates
 from app.plugins.inventory import save
 from app.registry.service import config_write_lock
@@ -31,7 +31,8 @@ class Location(WireModel):
 
 
 class Selection(Location):
-    tag: str = Field(max_length=50)
+    tag: str | None = Field(default=None, max_length=122)
+    version: Version | None = None
     registry: Input | None = None
     id: Identity | None = None
     digest: Digest | None = None
@@ -39,11 +40,11 @@ class Selection(Location):
 
 
 def sources(session):
-    return repo.setting_get(session, SOURCES, {COMMUNITY: None})
+    return {COMMUNITY: None, **repo.setting_get(session, SOURCES, {})}
 
 
 def version_key(tag):
-    return tuple(map(int, tag.removeprefix("v").split(".")))
+    return tuple(map(int, tag.rsplit("-v", 1)[-1].removeprefix("v").split(".")))
 
 
 def same_origin(first, second):
@@ -66,7 +67,7 @@ def release_notices(session, items):
             if (
                 release
                 and source not in release["sources"]
-                and all(release[k] == entry[k] for k in Release.model_fields)
+                and all(release.get(k) == entry[k] for k in (RepositoryPackage if "path" in entry else Release).model_fields)
             ):
                 release.setdefault("also_listed", {})[source] = entry["reviewed_by"]
             active = item["releases"].get(item["selected"])
@@ -75,19 +76,19 @@ def release_notices(session, items):
             origin = active["sources"].get(source)
             if not origin or not same_origin(origin, snapshot):
                 continue
-            if version_key(entry["tag"]) > version_key(active["tag"]):
+            if version_key(entry["version"]) > version_key(active["version"]):
                 item.setdefault("updates", []).append(
                     {
                         "source": source,
                         "repository": entry["repository"],
-                        "tag": entry["tag"],
+                        **({"tag": entry["tag"]} if "tag" in entry else {"version": entry["version"]}),
                         "digest": entry["digest"],
                         "reviewed_by": entry["reviewed_by"],
                     }
                 )
     for item in items:
         if "updates" in item:
-            item["updates"].sort(key=lambda opt: version_key(opt["tag"]), reverse=True)
+            item["updates"].sort(key=lambda opt: version_key(opt.get("tag") or opt["version"]), reverse=True)
 
 
 @contextmanager
@@ -191,10 +192,16 @@ def remove_registry(registry: str, session: Database, principal: Admin):
         save(session, principal, {SOURCES: current})
 
 
+@router.post("/github/discover")
+def discover_publisher(body: Location, principal: Admin):
+    with upstream() as github:
+        return github.discover(body.url)
+
+
 @router.post("/github/resolve")
 def versions(body: Location, principal: Admin):
     with upstream() as github:
-        return [option["tag"] for option in github.release_options(body.url)]
+        return [(option.get("tag") or option["version"]) for option in github.discover(body.url) if option["digest"]]
 
 
 @router.post("/updates")
@@ -253,7 +260,11 @@ def check_updates(session: Database, principal: Admin):
         try:
             with upstream() as github:
                 repo_info = github.repository(name)
-                candidates = github.release_options(name)
+                candidates = github.discover(name)
+                legacy_ids = {row["id"] for row in rows if row.get("tag") == "v" + row["version"]}
+                if legacy_ids:
+                    # release_options already validates tag syntax. A scoped tag contains "-v".
+                    candidates.extend(option for option in github.release_options(name) if "-v" not in option["tag"])
         except HTTPException as exc:
             errors[name] = exc.detail
             continue
@@ -267,12 +278,13 @@ def check_updates(session: Database, principal: Admin):
             results[row["id"]]["options"].extend(
                 {**candidate, "repository": name, "source": None, "reviewed_by": None}
                 for candidate in candidates
-                if version_key(candidate["tag"]) > version_key(row["tag"])
+                if (candidate.get("id") == row["id"] or row["id"] in legacy_ids and "id" not in candidate)
+                and version_key(candidate.get("tag") or candidate["version"]) > version_key(row["version"])
                 and candidate["digest"] not in withdrawn
             )
     for result in results.values():
         result["options"].sort(
-            key=lambda option: version_key(option["tag"]), reverse=True
+            key=lambda option: version_key(option.get("tag") or option["version"]), reverse=True
         )
     return {"packages": results, "errors": errors}
 
@@ -289,7 +301,8 @@ def stage(body: Selection, session: Database, principal: Admin):
                 r
                 for r in snapshot["entries"]
                 if r["id"] == body.id
-                and r["tag"] == body.tag
+                and r.get("tag") == body.tag
+                and (body.version is None or r["version"] == body.version)
                 and r["digest"] == body.digest
             ),
             None,
@@ -304,7 +317,15 @@ def stage(body: Selection, session: Database, principal: Admin):
             raise ValueError("Release URL does not match the selected tag")
         if entry and repository != entry["repository"].lower():
             raise ValueError("Listing publisher mismatch")
-        release, data = github.release(repository, body.tag)
+        if body.tag:
+            release, data = github.release(repository, body.tag)
+        else:
+            if not body.id or not body.version:
+                raise HTTPException(422, "Select a plugin and version from the repository")
+            selected = github.folder_packages(repository, identity=body.id).get(body.id)
+            if selected is None or selected[0].version != body.version:
+                raise HTTPException(409, "The publisher changed this version. Refresh the plugin list.")
+            release, data, _ = selected
     if (body.id is not None and body.id != release.id) or (
         body.digest is not None and body.digest != release.digest
     ):
@@ -313,13 +334,13 @@ def stage(body: Selection, session: Database, principal: Admin):
         )
     source = {"repository": "direct", "reviewed_by": None}
     if entry:
-        if release.model_dump() != {k: entry[k] for k in Release.model_fields}:
+        if release.model_dump() != {k: entry[k] for k in type(release).model_fields}:
             raise HTTPException(
                 409, "Downloaded release differs from reviewed metadata"
             )
         source = {
             k: snapshot[k]
-            for k in ("repository", "owner_id", "repository_id", "commit")
+            for k in ("repository", "owner_id", "repository_id", "revision")
         }
         source["reviewed_by"] = entry["reviewed_by"]
     with config_write_lock():
@@ -328,7 +349,7 @@ def stage(body: Selection, session: Database, principal: Admin):
             current = sources(session).get(name) or {}
             if any(
                 current.get(key) != snapshot[key]
-                for key in ("commit", "owner_id", "repository_id")
+                for key in ("revision", "owner_id", "repository_id")
             ):
                 raise HTTPException(409, "Registry changed during download")
         if body.update_from:
@@ -345,6 +366,6 @@ def stage(body: Selection, session: Database, principal: Admin):
                 raise HTTPException(
                     409, "Update source differs from the installed origin"
                 )
-            if version_key(release.tag) <= version_key(active["tag"]):
+            if version_key(release.version) <= version_key(active["version"]):
                 raise HTTPException(409, "Select a newer release for this update")
         managed.stage(session, principal, release, data, source)

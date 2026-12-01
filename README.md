@@ -49,7 +49,7 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
     <td><img src="docs/screenshots/settings-about.png" alt="Settings — About: version, signed-in user, instance URL and project links"><br><b>About</b> — the running version, who you're signed in as, and the instance URL.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/settings-plugins.png" alt="Plugins section with registry and GitHub installation options"><br><b>Plugins</b> — browse reviewed releases, install from GitHub, or add an independent registry.</td>
+    <td><img src="docs/screenshots/settings-plugins.png" alt="Plugins section with registry and GitHub installation options"><br><b>Plugins</b> — browse reviewed plugin versions, install from GitHub, or add an independent registry.</td>
     <td><img src="docs/screenshots/usage.png" alt="Usage dashboard — totals, calls over time, an activity grid, and a per-tool breakdown"><br><b>Usage</b> — what every server and tool is actually being called, and what never is.</td>
   </tr>
 </table>
@@ -837,15 +837,17 @@ Open **Settings → Plugins** as an administrator.
 | Entry point | How to use it |
 |---|---|
 | Browse registries | Choose the community registry, search for a package, compare its publisher and registry reviewer, and stage an exact version. |
-| Install from GitHub | Paste a public publisher repository or release URL, choose a tag and stage it. The gateway labels this acquisition **Direct from publisher**. |
-| Add registry | Enter a public GitHub repository that publishes a v1 index. The gateway verifies the repository identity on refresh. |
+| Install from GitHub | Paste a public publisher repository, choose **Find plugins**, then select a plugin and version. The gateway labels this acquisition **Direct from publisher**. |
+| Add registry | Enter a public GitHub repository that publishes a v2 index. The gateway verifies the repository identity on refresh. |
 | Offline mount | Place the SDK-packed file at `<data_dir>/plugins/<namespace>/<name>.json` and review it in Settings. |
 
-Staging verifies the immutable release, asset ID, SHA-256 and SDK package. Review its dependencies, grants, runtime and affected Servers before choosing **Approve and enable**. Executable workers run with the gateway OS identity. Staging an update keeps the selected revision running. Changing the selection commits its digest and grants together. Existing publications and bound tool policies retain their original pins. Use the Server upgrade preview for a publication or explicitly review a replacement tool-policy binding.
+Staging reads the publisher’s YAML and referenced files, validates the SDK package and computes its SHA-256. A registry install also checks the reviewed digest and publisher identity. Review its dependencies, grants, runtime and affected Servers before choosing **Approve and enable**. Executable workers run with the gateway OS identity. Staging an update keeps the selected revision running. Changing the selection commits its digest and grants together. Existing publications and bound tool policies retain their original pins. Use the Server upgrade preview for a publication or explicitly review a replacement tool-policy binding.
 
-Choose **Check for updates** to check selected plugins against their original registries and direct publishers. Choose a release, click **Review update**, compare the grants and affected Servers, then click **Approve update**. Direct checks read GitHub release metadata and verify the plugin ID and bytes when you stage the chosen version. Refreshing a registry also shows withdrawal advisories. A failed refresh leaves the last successful snapshot and sync time visible. To roll back, choose **Approve rollback** on a retained local release. The gateway rechecks the bytes, grants and dependencies. Disable revokes the saved approval. Removal requires resolving bound Servers and enabled dependents first. Removing a registry leaves local approvals and release provenance available.
+Choose **Check for updates → Review update** to compare the new version, permissions and affected Servers. Approve the change to activate it. An unreachable publisher or a changed package at the same version leaves the active installation in place. Local copies support rollback and offline recovery.
 
-Authors can start with the [publisher template](https://github.com/pacnpal/mcpelevator-plugin-template), keep source and issues in their own repositories, and publish the packed file as `plugin.mcpe.json` on an immutable GitHub Release. A direct install works as soon as the publisher releases it. Each community listing needs a separate review. [Community directory](https://pacnpal.github.io/mcpelevator-plugins/) · [Submission and ownership guide](https://github.com/pacnpal/mcpelevator-plugins/blob/main/CONTRIBUTING.md) · [Pilot release](https://github.com/pacnpal/mcpelevator-plugin-client-recipe/releases/tag/v0.1.0)
+Publish from any public GitHub repository. Put each plugin’s YAML in an immediate child directory, such as `cloudflare/plugin.yml` or `desktop/recipe.yml`. The YAML declares name, namespace, version, summary, license, support URL and the SDK install manifest. It can refer to a Python or TypeScript worker with `worker` or a skill guide with `guide`. File paths are relative to the YAML. A static client recipe can live entirely in YAML.
+
+Merge the YAML and its referenced files to the default branch. The plugin becomes available from the repository URL. To update it, change its files and increment its version. Submit the same repository URL for a reviewed listing. [Publisher template](https://github.com/mcpelevator/plugin-template) · [Official examples](https://github.com/mcpelevator/official-plugins) · [Community directory](https://mcpelevator.github.io/plugin-registry/) · [Submission guide](https://github.com/mcpelevator/plugin-registry/blob/main/CONTRIBUTING.md)
 
 ### Recover an interrupted plugin upgrade
 

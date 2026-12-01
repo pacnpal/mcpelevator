@@ -142,7 +142,7 @@ try {
   }
   else if (command === 'pack-blueprint' && arg && flag?.endsWith('.mts')) {
     const document = JSON.parse(readFileSync(arg, 'utf8'));
-    const adapter = readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8');
+    const adapter = readFileSync(new URL('./mcpe_recipe/worker.mjs', import.meta.url), 'utf8');
     document.worker = {runtime: 'typescript', source: readFileSync(flag, 'utf8') + '\n' + adapter};
     console.log(JSON.stringify(document));
   }

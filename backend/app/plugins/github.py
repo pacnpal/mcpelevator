@@ -7,16 +7,19 @@ from time import monotonic
 from urllib.parse import quote
 
 import httpx
-from app.plugins.distribution import ASSET, Index, Release, inspect_package
+import yaml
+from sdk.mcpe_recipe.publisher import descriptor, manifest_path, pack_source, source_file
+from app.plugins.distribution import ASSET, Index, Release, RepositoryIndex, RepositoryPackage, inspect_package
 from app.plugins.mount import MAX_PACKAGE_BYTES
 from fastapi import HTTPException
 
-COMMUNITY = "pacnpal/mcpelevator-plugins"
-COMMUNITY_IDS = (183241239, 1478158232)
+COMMUNITY = "mcpelevator/plugin-registry"
+COMMUNITY_IDS = (363257414, 1478158232)
 INDEX_LIMIT = 2 * 1024 * 1024
 VERSION = r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+RELEASE_TAG = rf"(?:[a-z][a-z0-9-]{{0,79}}-)?{VERSION}"
 COORDINATES = re.compile(
-    rf"(?:https://github\.com/)?([A-Za-z0-9-]{{1,39}}/[A-Za-z0-9_.-]{{1,100}})(?:/releases/tag/({VERSION}))?/?",
+    rf"(?:https://github\.com/)?([A-Za-z0-9-]{{1,39}}/[A-Za-z0-9_.-]{{1,100}})(?:/releases/tag/({RELEASE_TAG}))?/?",
     re.ASCII,
 )
 
@@ -25,7 +28,7 @@ def coordinates(value):
     match = COORDINATES.fullmatch(value.strip())
     if not match or match[1].split("/")[1] in (".", ".."):
         raise ValueError(
-            "Enter a public GitHub owner/repo or an exact vX.Y.Z release URL"
+            "Enter a public GitHub owner/repo or an exact plugin release URL"
         )
     return match[1].lower(), match[2]
 
@@ -42,6 +45,7 @@ class GitHub:
         accept="application/vnd.github+json",
         asset=False,
         etag=None,
+        optional=False,
     ):
         headers = {"Accept": accept, "Accept-Encoding": "identity"}
         if etag:
@@ -69,6 +73,8 @@ class GitHub:
                         raise ValueError("Unexpected release asset redirect")
                     url = str(dest)
                     continue
+                if res.status_code == 404 and optional:
+                    return None, None
                 if res.status_code != 200:
                     raise HTTPException(
                         502,
@@ -94,18 +100,82 @@ class GitHub:
             raise ValueError("Repository moved or is not public")
         return repo
 
+    def folder_packages(self, repository, *, identity=None):
+        repo = self.repository(repository)
+        tree = self.json(f"/repos/{repository}/git/trees/HEAD?recursive=1")
+        if tree["truncated"]:
+            raise ValueError("GitHub returned an incomplete repository tree")
+        files = {f["path"]: f for f in tree["tree"] if f["type"] == "blob" and f["mode"] in {"100644", "100755"}}
+        manifests = [p for p in sorted(files) if manifest_path(p)]
+        if len(manifests) > 64 or sum(files[p]["size"] for p in manifests) > INDEX_LIMIT:
+            raise ValueError("Repository exceeds the YAML discovery limit")
+        remaining = INDEX_LIMIT * 4
+
+        def blob(path, limit):
+            nonlocal remaining
+            file = files.get(path)
+            if not file or not re.fullmatch(r"[0-9a-f]{40}", file["sha"]) or file["size"] > min(limit, remaining):
+                raise ValueError(f"Expected a bounded ordinary file: {path}")
+            data, _ = self.read(f"/repos/{repository}/git/blobs/{file['sha']}",
+                                accept="application/vnd.github.raw+json", limit=min(limit, remaining))
+            remaining -= len(data)
+            return data
+
+        found = {}
+        names = set()
+        for path in manifests:
+            try:
+                doc = descriptor(blob(path, 131072))
+            except (yaml.YAMLError, RecursionError, ValueError) as exc:
+                raise ValueError(f"Invalid YAML at {path}") from exc
+            if doc is None:
+                continue
+            name = doc["name"]
+            if name in names:
+                raise ValueError(f"Duplicate plugin name {name}")
+            names.add(name)
+            package_id = f"{doc['namespace']}/{name}"
+            if identity is not None and identity != package_id:
+                continue
+            filename = source_file(doc)
+            source = blob(path.split("/")[0] + "/" + filename, MAX_PACKAGE_BYTES) if filename else None
+            data = pack_source(doc, source)
+            _, info = inspect_package(data)
+            if (info.id, info.version) != (package_id, doc["version"]):
+                raise ValueError("Package identity differs from its YAML")
+            package = RepositoryPackage(**info.model_dump(), repository=repo["full_name"],
+                owner_id=repo["owner"]["id"], repository_id=repo["id"], path=path,
+                size=len(data), digest=hashlib.sha256(data).hexdigest())
+            found[package_id] = (package, data, {k: doc[k] for k in ("summary", "license", "support")})
+        return found
+
+    def discover(self, url):
+        repository, tag = coordinates(url)
+        if tag:
+            return self.release_options(url)
+        return [{**package.model_dump(), **metadata, "name": package.id.split("/")[1]}
+                for package, _, metadata in self.folder_packages(repository).values()]
+
+    def releases(self, name, tag):
+        if tag:
+            yield self.json(f"/repos/{name}/releases/tags/{tag}")
+            return
+        for page in range(1, 42):
+            batch = self.json(f"/repos/{name}/releases?per_page=25&page={page}")
+            if page == 41 and batch:
+                raise ValueError("Repository release history exceeds 1000 releases")
+            yield from batch
+            if len(batch) < 25:
+                return
+
     def release_options(self, url):
         name, tag = coordinates(url)
-        if tag:
-            releases = [self.json(f"/repos/{name}/releases/tags/{tag}")]
-        else:
-            releases = self.json(f"/repos/{name}/releases?per_page=100")
         options = []
-        for release in releases:
+        for release in self.releases(name, tag):
             if (
                 release["draft"]
                 or release.get("immutable") is not True
-                or not re.fullmatch(VERSION, release["tag_name"], re.ASCII)
+                or not re.fullmatch(RELEASE_TAG, release["tag_name"], re.ASCII)
             ):
                 continue
             asset = self.package_asset(release)
@@ -134,8 +204,8 @@ class GitHub:
         return None
 
     def release(self, repository, tag):
-        if not re.fullmatch(VERSION, tag, re.ASCII):
-            raise ValueError("Select an exact vX.Y.Z release")
+        if not re.fullmatch(RELEASE_TAG, tag, re.ASCII):
+            raise ValueError("Select an exact plugin release tag")
         repo = self.repository(repository)
         path = "/repos/" + repo["full_name"]
         release = self.json(f"{path}/releases/tags/{tag}")
@@ -197,27 +267,29 @@ class GitHub:
             raise ValueError(
                 "Registry ownership changed. Review the source before adding it again."
             )
-        branch = quote(repo["default_branch"], safe="")
-        raw, etag = self.read(
-            f"/repos/{name}/branches/{branch}", etag=(previous or {}).get("etag")
-        )
-        if raw is None:
+        raw, etag = self.read(f"/repos/{name}/contents/v2/index.json",
+                              accept="application/vnd.github.raw+json", optional=True,
+                              etag=(previous or {}).get("etag") if (previous or {}).get("schema_version") == 2 else None)
+        if raw is None and etag:
             return previous.copy()
-        commit = json.loads(raw)["commit"]["sha"]
-        if not re.fullmatch("[0-9a-f]{40}", commit):
-            raise ValueError("Invalid registry snapshot commit")
-        if previous and previous["commit"] == commit:
-            return {**previous, "etag": etag}
-        raw, _ = self.read(
-            f"/repos/{name}/contents/v1/index.json?ref={commit}",
-            accept="application/vnd.github.raw+json",
-        )
-        index = Index.model_validate_json(raw)
+        if raw is not None:
+            index = RepositoryIndex.model_validate_json(raw)
+            revision = hashlib.sha256(raw).hexdigest()
+        else:
+            branch = quote(repo["default_branch"], safe="")
+            commit = self.json(f"/repos/{name}/branches/{branch}")["commit"]["sha"]
+            if not re.fullmatch("[0-9a-f]{40}", commit):
+                raise ValueError("Invalid registry snapshot commit")
+            raw, _ = self.read(f"/repos/{name}/contents/v1/index.json?ref={commit}",
+                               accept="application/vnd.github.raw+json")
+            index = Index.model_validate_json(raw)
+            revision = commit
         return {
             "repository": name,
             "owner_id": ids[0],
             "repository_id": ids[1],
-            "commit": commit,
+            "revision": revision,
+            "schema_version": index.schema_version,
             "etag": etag,
             "entries": [e.model_dump() for e in index.entries],
         }

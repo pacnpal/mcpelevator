@@ -102,11 +102,7 @@ def stage(session, principal, release, data, source):
             raise HTTPException(
                 409, "Publisher or repository differs from the installed origin"
             )
-        if old["version"] == release.version and (
-            old["digest"],
-            old["asset_id"],
-            old["commit"],
-        ) != (release.digest, release.asset_id, release.commit):
+        if old["version"] == release.version and old["digest"] != release.digest:
             raise HTTPException(
                 409, "Different release already recorded for this version"
             )

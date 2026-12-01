@@ -37,11 +37,15 @@ class Releases:
         self.commit = "a" * 40
         self.corrupt = False
         self.downloads = 0
+        self.manifests = {}
+        self.folder_index = None
 
-    def publish(self, doc):
+    def publish(self, doc, *, scoped=False):
         data = json.dumps(doc).encode()
         tag = "v" + doc["version"]
         _, info = inspect_package(data)
+        if scoped:
+            tag = info.id.split("/")[1] + "-" + tag
         asset_id = 100 + len(self.assets)
         listing = Listing(
             **info.model_dump(),
@@ -75,6 +79,12 @@ class Releases:
             "tag_name": tag,
             "assets": [asset],
         }
+        if scoped:
+            namespace, name = info.id.split("/")
+            self.manifests[name + "/info.yml"] = json.dumps(
+                dict(namespace=namespace, name=name, version=info.version, summary="Fixture",
+                     license="MIT", support="https://example.com", manifest={})
+            ).encode()
         self.assets[tag] = release, data
         self.index.append(listing.model_dump())
         return listing
@@ -100,13 +110,28 @@ class Releases:
             }
         elif suffix == "branches/main":
             obj = {"commit": {"sha": self.commit}}
+        elif suffix.startswith("git/trees/"):
+            obj = {"truncated": False, "tree": [
+                {"path": p, "mode": "100644", "type": "blob", "size": len(d),
+                 "sha": hashlib.sha1(d).hexdigest()} for p, d in self.manifests.items()
+            ]}
+        elif suffix.startswith("git/blobs/"):
+            return httpx.Response(200, content=next(d for d in self.manifests.values()
+                                                    if suffix.endswith(hashlib.sha1(d).hexdigest())))
+        elif suffix == "contents/v2/index.json":
+            if self.folder_index is None:
+                return httpx.Response(404)
+            obj = {"schema_version": 2, "entries": self.folder_index}
         elif suffix == "contents/v1/index.json":
             assert request.url.params["ref"] == self.commit
             obj = {"schema_version": 1, "entries": self.index}
         elif suffix.startswith("git/ref/tags/"):
             obj = {"object": {"type": "commit", "sha": "b" * 40}}
         elif suffix.startswith("releases/tags/"):
-            obj = self.assets[suffix.split("/")[-1]][0]
+            tag = suffix.split("/")[-1]
+            if tag not in self.assets:
+                return httpx.Response(404)
+            obj = self.assets[tag][0]
         elif suffix.startswith("releases/assets/"):
             self.downloads += 1
             assert request.headers["accept"] == "application/octet-stream"
@@ -390,6 +415,9 @@ def test_check_for_updates_then_review_the_selected_version(isolated, github, so
         )
         newest = github.publish({**MANIFEST, "version": "2.10.0"})
         github.publish({**MANIFEST, "version": "2.9.0"})
+        # A scoped tag whose plugin name starts with v belongs to a different plugin.
+        metadata, data = github.assets[newest.tag]
+        github.assets["vault-v9.0.0"] = {**metadata, "tag_name":"vault-v9.0.0"}, data
         github.commit = "c" * 40
         before = github.downloads
         checked = client.post(API + "/updates").raise_for_status().json()
@@ -510,3 +538,59 @@ def test_registry_managed_controller_uses_the_selected_release(isolated, github,
         assert client.get(control).status_code == 409
         client.delete(f"{API}/{release.id}/managed", params={"revision": state(client)["revision"]}).raise_for_status()
         assert client.get("/api/settings", headers={"host": "inventory.example"}).status_code == 404
+
+
+def test_yaml_repository_discovery_staging_updates_and_registry_review(isolated, github):
+    def publish(name, version):
+        doc = dict(namespace="org.example", name=name, version=version, summary="Client example",
+                   license="MIT", support="https://example.org/issues",
+                   manifest={"kind":"client.recipe@1", "urlField":"url", "credentialField":"token"})
+        github.manifests[name+"/plugin.yml"] = json.dumps(doc).encode()
+
+    publish("studio", "1.0.0")
+    publish("console", "1.0.0")
+    github.manifests["console/Plugin.YaML"] = github.manifests.pop("console/plugin.yml")
+    github.manifests["docs/options.yml"] = b"example: true"
+    github.manifests["deep/folder/ignored.yml"] = b"name: ignored"
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        def discover():
+            return client.post(API+"/github/discover", json={"url":PUBLISHER}).raise_for_status().json()
+        choices = discover()
+        assert {o["id"] for o in choices} == {"org.example/studio", "org.example/console"}
+        studio = next(o for o in choices if o["id"] == "org.example/studio")
+        body = {k:studio[k] for k in ("id","version","digest")} | {"url":PUBLISHER}
+        client.post(API+"/stage", json=body).raise_for_status()
+        assert state(client)["selected"] is None
+        listing = {k:v for k,v in studio.items() if k != "name"}
+        github.folder_index = [{**listing, "status":"listed", "reviewed_by":"Community maintainers"}]
+        client.post(API+"/stage",json={**body,"registry":COMMUNITY}).raise_for_status()
+        row = state(client)
+        assert set(row["releases"][studio["digest"]]["sources"]) == {"direct", COMMUNITY}
+        assert row["selected"] is None
+        approve(client, SimpleNamespace(**studio)).raise_for_status()
+        changed = json.loads(github.manifests["studio/plugin.yml"])
+        changed["manifest"]["urlField"] = "uri"
+        github.manifests["studio/plugin.yml"] = json.dumps(changed).encode()
+        assert client.post(API + "/stage", json={**body, "registry": COMMUNITY}).status_code == 409
+        changed_digest = next(o["digest"] for o in discover() if o["id"] == studio["id"])
+        assert changed_digest != studio["digest"]
+        assert client.post(API + "/stage", json={**body, "digest": changed_digest}).status_code == 409
+        assert state(client)["selected"] == studio["digest"]
+        publish("studio","1.1.0")
+        options = client.post(API+"/updates").raise_for_status().json()["packages"][studio["id"]]["options"]
+        assert len(options) == 1 and options[0]["version"] == "1.1.0"
+        assert client.post(API+"/stage",json={**body,"registry":COMMUNITY}).status_code == 409
+        next_version = {k:options[0][k] for k in ("version","digest")}
+        client.post(API+"/stage", json={**body, **next_version, "update_from":studio["digest"]}).raise_for_status()
+        assert state(client)["selected"] == studio["digest"] and state(client)["staged"] == next_version["digest"]
+        github.manifests["copy/info.yml"] = github.manifests["studio/plugin.yml"]
+        assert client.post(API+"/github/discover",json={"url":PUBLISHER}).status_code == 422
+        assert not github.assets
+        updated = SimpleNamespace(**{**studio, **next_version})
+        approve(client, updated).raise_for_status()
+        assert state(client)["selected"] == updated.digest
+        github.online = False
+    with TestClient(create_app(), headers=LOOPBACK) as offline:
+        assert state(offline)["selected"] == updated.digest
+        approve(offline, SimpleNamespace(**studio)).raise_for_status()
+        assert state(offline)["selected"] == studio["digest"]
