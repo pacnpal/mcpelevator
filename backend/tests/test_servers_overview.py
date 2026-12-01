@@ -149,3 +149,24 @@ def test_reviewed_token_action_preserves_a_newer_auth_policy(client):
     )
     assert response.status_code == 409
     assert client.get(path).json()["auth_provider"] == "oauth"
+
+
+def test_list_and_detail_report_personal_token_requirement(client):
+    expected = {}
+    for label in ("Ordinary", "Managed", "Legacy"):
+        server = client.post(
+            "/api/servers", json={"name": label, "runner": "command", "command": "echo", "enabled": False}
+        ).json()
+        with Session(db.get_engine()) as session:
+            row = session.get(Server, server["id"])
+            if label == "Managed":
+                row.account_profile_env = "ACCOUNT_REF"
+            elif label == "Legacy":
+                row.env = {"LAB_PROFILE": "mcpe-" + "1" * 32}
+            session.commit()
+        expected[server["id"]] = label != "Ordinary"
+
+    listing = {s["id"]: s for s in client.get("/api/servers").json()}
+    for server_id, required in expected.items():
+        assert listing[server_id]["requires_owner_token"] is required
+        assert client.get(f"/api/servers/{server_id}").json()["requires_owner_token"] is required

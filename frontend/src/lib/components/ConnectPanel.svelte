@@ -7,7 +7,7 @@
 	import type { ServerSummary } from '#lib/types.js';
 	import CopyButton from './CopyButton.svelte';
 
-	let { server }: { server: Pick<ServerSummary, 'id' | 'slug' | 'urls' | 'auth' | 'runner' | 'owner_id'> } = $props();
+	let { server }: { server: Pick<ServerSummary, 'id' | 'slug' | 'urls' | 'auth' | 'runner' | 'owner_id' | 'requires_owner_token'> } = $props();
 	const uid = $props.id();
 	const shell = getConsole();
 	const controlPlaneEnforced = $derived(shell?.readControlPlaneEnforced());
@@ -21,12 +21,13 @@
 	let pluginResult = $state.raw<RecipeResult>();
 	let pendingContext = $state.raw<typeof recipeContext>();
 	const viewer = $derived(shell?.readUser());
+	const isOwner = $derived(!!viewer?.id && viewer.id === server.owner_id);
 	const canMint = $derived(!!endpoint && auth === 'bearer' && !!viewer &&
-		(viewer.role === 'admin' || (!!viewer.id && viewer.id === server.owner_id)) &&
+		(isOwner || (viewer.role === 'admin' && server.requires_owner_token === false)) &&
 		(server.runner !== 'mcpelevator' || controlPlaneEnforced === false));
 	// A poll can replace the user or server object without changing this view.
 	const mintScope = $derived(canMint
-		? JSON.stringify([serverId, endpoint, server.owner_id, server.runner, viewer?.id, viewer?.role])
+		? JSON.stringify([serverId, endpoint, server.owner_id, server.requires_owner_token, server.runner, viewer?.id, viewer?.role])
 		: null);
 	let pendingMint = $state.raw<AbortController>();
 	let minted = $state('');
@@ -101,7 +102,7 @@
 
 	const builtIn = $derived.by(() => {
 		const grouped = new Map<string, InstallOption[]>();
-		for (const option of installOptions(server, controlPlaneEnforced, minted || undefined)) {
+		for (const option of installOptions(server, controlPlaneEnforced, minted ? {token: minted, serverId} : undefined)) {
 			const matched = grouped.get(option.label);
 			if (matched) matched.push(option);
 			else grouped.set(option.label, [option]);
@@ -187,7 +188,7 @@
 			</div>
 		{:else if auth === 'bearer'}
 			<p class="text-xs text-ink-muted">
-				Replace <code class="font-mono text-ink">{BEARER_TOKEN_PLACEHOLDER}</code> where shown with {bearerCredential(server.runner, controlPlaneEnforced)}.
+				Replace <code class="font-mono text-ink">{BEARER_TOKEN_PLACEHOLDER}</code> where shown with {bearerCredential(server.runner, controlPlaneEnforced, server.requires_owner_token)}.
 			</p>
 			{#if canMint}
 				<button type="button" class="nav-item self-start px-2.5 py-1.5 text-xs" disabled={!!pendingMint} onclick={mint}>

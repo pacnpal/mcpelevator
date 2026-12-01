@@ -67,7 +67,8 @@ function isLocalUrl(value: string): boolean {
 	);
 }
 
-export function bearerCredential(runner: ServerSummary['runner'] | undefined, controlPlaneEnforced?: boolean): string {
+export function bearerCredential(runner: ServerSummary['runner'] | undefined, controlPlaneEnforced?: boolean, requiresOwnerToken?: boolean): string {
+	if (requiresOwnerToken) return "a token created by this server’s owner and scoped to this server";
 	const serverToken = 'a token scoped to this server';
 	if (runner !== 'mcpelevator') return serverToken;
 	const loginToken = 'a login token with access to the built-in server';
@@ -75,9 +76,9 @@ export function bearerCredential(runner: ServerSummary['runner'] | undefined, co
 }
 
 export function installOptions(
-	server: Pick<ServerSummary, 'slug' | 'urls' | 'auth'> & Partial<Pick<ServerSummary, 'runner'>>,
+	server: Pick<ServerSummary, 'slug' | 'urls' | 'auth'> & Partial<Pick<ServerSummary, 'runner' | 'requires_owner_token'>>,
 	controlPlaneEnforced?: boolean,
-	bearerToken = BEARER_TOKEN_PLACEHOLDER
+	issued?: { token: string; serverId: string }
 ): InstallOption[] {
 	const { mcp } = server.urls;
 	const name = server.slug;
@@ -90,7 +91,7 @@ export function installOptions(
 		// Bearer-protected servers reject unauthenticated clients, so each snippet
 		// carries the Authorization header with a placeholder for the user's token
 		// (tokens are shown once at creation and can't be read back here).
-		const tokenHeader = `Bearer ${bearerToken}`;
+		const tokenHeader = `Bearer ${issued?.token ?? BEARER_TOKEN_PLACEHOLDER}`;
 		const claudeAuth = bearer ? ` --header "Authorization: ${tokenHeader}"` : '';
 		// Streamable-HTTP entry for clients that speak remote MCP natively
 		// (mcpServers, VS Code, Codex JSON, etc.).
@@ -155,10 +156,13 @@ export function installOptions(
 		});
 
 		// — OpenAI —
-		const codexTokenEnv = 'MCPE_TOKEN';
-		const codexEnvSetup = bearerToken === BEARER_TOKEN_PLACEHOLDER ? '' : `export ${codexTokenEnv}=${shellQuote(bearerToken)}\n`;
-		const codexCredential = server.runner === 'mcpelevator'
-			? bearerCredential(server.runner, controlPlaneEnforced)
+		// Keep ordinary UUIDs readable and encode other ID characters without collisions.
+		const codexTokenEnv = issued
+			? 'MCPE_TOKEN_' + issued.serverId.replace(/[^a-z0-9]/gu, c => '_' + c.codePointAt(0)!.toString(16) + '_')
+			: 'MCPE_TOKEN';
+		const codexEnvSetup = issued ? `export ${codexTokenEnv}=${shellQuote(issued.token)}\n` : '';
+		const codexCredential = (server.requires_owner_token || server.runner === 'mcpelevator')
+			? bearerCredential(server.runner, controlPlaneEnforced, server.requires_owner_token)
 			: 'your server token';
 		out.push({
 			kind: 'cmd',

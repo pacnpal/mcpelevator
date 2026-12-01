@@ -71,6 +71,8 @@ export interface ServerSummary {
 	auth: AuthProvider;
 	/** Whether this enabled server accepts unauthenticated requests in Expose mode. */
 	no_auth_when_exposed?: boolean;
+	/** Direct access to a managed personal account requires its named owner’s scoped token. */
+	requires_owner_token?: boolean;
 	/** Current direct request policy, including the built-in control-plane gate. */
 	accepts_unauthenticated_requests?: boolean;
 	last_error: string | null;

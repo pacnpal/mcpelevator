@@ -2,6 +2,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import DetailTestHost from './DetailTestHost.svelte';
 import Detail from './+page.svelte';
+import { SLOW_POLL_MS } from '#lib/startup.js';
 import RouteHarness from '../../groups/RouteHarness.svelte';
 import { page } from '../../login/fakePage.svelte';
 
@@ -22,8 +23,9 @@ function render(
 	url: string, call?: () => Promise<Response>, auth = 'none',
 	fixture: {
 		mcp?: string | null; runner?: string; controlEnforced?: boolean;
-		owner?: string; viewer?: () => { id: string; role: string };
+		owner?: string; requiresOwnerToken?: boolean | null; viewer?: () => { id: string; role: string };
 		mint?: (body: { name: string; scope: string }) => Response | Promise<Response>;
+		detail?: (id: string) => Response | Promise<Response> | undefined;
 		recipes?: (target: string) => Response | Promise<Response>
 	} = {}
 ) {
@@ -39,7 +41,12 @@ function render(
 		if (url === '/api/health') return Response.json({ status: 'ok' });
 		if (url.startsWith('/api/settings/plugins/recipes?') && fixture.recipes)
 			return fixture.recipes(new URL(url, 'http://localhost').searchParams.get('target')!);
+		if (url === '/api/servers/lab' || url === '/api/servers/other') {
+			const result = fixture.detail?.(url.split('/').at(-1)!);
+			if (result) return result;
+		}
 		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab' || url === '/api/servers/other') return Response.json({
+			requires_owner_token: fixture.requiresOwnerToken === null ? undefined : fixture.requiresOwnerToken ?? false,
 			id: url.endsWith('/other') ? 'other' : 'lab', owner_id: fixture.owner, slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: fixture.runner ?? 'command', command: 'weather',
 			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth,
 			tools, tools_count: 3, urls: { mcp: 'mcp' in fixture ? fixture.mcp : 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
@@ -56,6 +63,7 @@ afterEach(async () => {
 	document.body.replaceChildren();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	vi.useRealTimers();
 	router.beforeNavigate.mockClear();
 });
 
@@ -451,7 +459,7 @@ it('fills only the authored plugin credential and leaves Codex configured throug
 	clientTab('Codex')!.click();
 	flushSync();
 	expect(clientContent().textContent).toContain('--bearer-token-env-var MCPE_TOKEN');
-	expect(clientContent().textContent?.includes('export MCPE_TOKEN=' + token)).toBe(true);
+	expect(clientContent().textContent?.includes('export MCPE_TOKEN_lab=' + token)).toBe(true);
 	clientTab('MCP URL')!.click();
 	flushSync();
 	expect(clientContent().querySelector('pre')?.textContent).toBe(endpoint);
@@ -512,4 +520,60 @@ it('keeps placeholders when minting fails and allows the operator to retry', asy
 	await vi.waitFor(() => expect(connectPanel()?.querySelector('[role="alert"] a')?.getAttribute('href')).toBe('/tokens'));
 	expect(clientContent().textContent).toContain('<YOUR_TOKEN>');
 	expect(mintButton()?.disabled).toBe(false);
+});
+
+it.each([
+	['ada', 'member', true, true], ['admin', 'admin', true, false],
+	['admin', 'admin', false, true], ['admin', 'admin', null, false]
+] as const)('respects the personal owner for %s (%s), binding %s', async (id, role, requiresOwnerToken, allowed) => {
+	render('/server/lab', undefined, 'bearer', {
+		controlEnforced: true, owner: 'ada', requiresOwnerToken, viewer: () => ({id, role})
+	});
+	await vi.waitFor(() => expect(clientTab('Claude Code')).toBeDefined());
+	expect(!!mintButton()).toBe(allowed);
+	if (requiresOwnerToken) expect(connectPanel()!.textContent).toContain('created by this server’s owner');
+});
+
+it.each([401, 403, 404])('removes the revealed token when a detail poll returns %i', async status => {
+	vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+	let pollStatus: number | undefined;
+	const token = 'fixture-' + crypto.randomUUID();
+	render('/server/lab', undefined, 'bearer', {
+		controlEnforced: true, mint: () => Response.json({scope: 'lab', token}),
+		detail: () => pollStatus ? new Response(null, {status: pollStatus}) : undefined
+	});
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	mintButton()!.click();
+	await vi.waitFor(() => expect(clientContent().textContent?.includes(token)).toBe(true));
+	pollStatus = 503;
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	expect(connectPanel()?.textContent?.includes(token)).toBe(true);
+	pollStatus = status;
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	expect(document.body.textContent?.includes(token)).toBe(false);
+	expect(connectPanel()).toBeUndefined();
+	expect(mintButton()).toBeUndefined();
+});
+
+it('keeps a newer access denial visible when an older successful detail poll arrives', async () => {
+	vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+	const pending = Promise.withResolvers<Response>();
+	let next: Promise<Response> | Response | undefined;
+	const detail = vi.fn((id: string) => id === 'lab' ? next : undefined);
+	render('/server/lab', undefined, 'bearer', {controlEnforced: true, detail});
+	await vi.waitFor(() => expect(mintButton()).toBeDefined());
+	const earlier = await fetch('/api/servers/lab');
+	next = pending.promise;
+	detail.mockClear();
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	expect(detail).toHaveBeenCalledWith('lab');
+	page.url = new URL('http://localhost/server/other');
+	await vi.waitFor(() => expect(document.querySelector('h1')?.textContent.trim()).toBe('Other lab'));
+	next = new Response(null, {status: 404});
+	page.url = new URL('http://localhost/server/lab');
+	await vi.waitFor(() => expect(document.body.textContent).toContain('404'));
+	pending.resolve(earlier);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(connectPanel()).toBeUndefined();
+	expect(mintButton()).toBeUndefined();
 });

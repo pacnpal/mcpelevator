@@ -298,6 +298,7 @@ def _summary(server: Server, sup, session: Session, base: str, live=None) -> Ser
         auth=auth,
         no_auth_when_exposed=no_auth_when_exposed,
         accepts_unauthenticated_requests=current_no_auth,
+        requires_owner_token=bool(profile_key(server)),
         last_error=last_error,
         pid=pid,
         port=port,

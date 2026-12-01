@@ -4,6 +4,7 @@
 	import { guardServerDraft } from '#lib/serverEditGuard.js';
 	import { page } from '$app/state';
 	import {
+		ApiError,
 		clearServerCache,
 		cloneServer,
 		deleteServer,
@@ -102,7 +103,7 @@
 	let confirmClearCache = $state(false);
 	let cloning = $state(false);
 
-	let loadingId: string | null = null;
+	let pendingLoad: { id: string } | null = null;
 	let mutationRevision = 0;
 
 	async function load(silent = false) {
@@ -111,13 +112,14 @@
 		// the source page (initial load or silent poll) can resolve *after* the
 		// copy's load — drop it instead of clobbering `server` with the source.
 		const requestedId = id;
-		if (loadingId === requestedId) return;
-		loadingId = requestedId;
+		if (pendingLoad?.id === requestedId) return;
+		const request = {id: requestedId};
+		pendingLoad = request;
 		const revision = mutationRevision;
 		if (!silent) loadState = 'loading';
 		try {
 			const result = await getServer(requestedId);
-			if (requestedId !== id) return; // route changed mid-flight; stale response
+			if (requestedId !== id || pendingLoad !== request) return;
 			// An action returned newer state for THIS server; one for a server the page has
 			// since left is no reason to drop it (that would strand the spinner).
 			if (revision !== mutationRevision && server?.id === requestedId) {
@@ -134,13 +136,15 @@
 			loadState = 'ready';
 			loadError = null;
 		} catch (err) {
-			if (requestedId !== id) return;
-			if (!silent) {
+			if (requestedId !== id || pendingLoad !== request) return;
+			const lostAccess = err instanceof ApiError && [401, 403, 404].includes(err.status);
+			if (lostAccess) server = null;
+			if (!silent || lostAccess) {
 				loadState = 'error';
 				loadError = errorMessage(err);
 			}
 		} finally {
-			if (loadingId === requestedId) loadingId = null;
+			if (pendingLoad === request) pendingLoad = null;
 		}
 	}
 
