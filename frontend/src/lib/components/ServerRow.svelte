@@ -15,7 +15,8 @@
 	let {
 		server,
 		dailyCalls,
-		bulkPending = false,
+		lifecyclePending = false,
+		onLifecyclePending,
 		selection,
 		onchange,
 		ondelete,
@@ -23,7 +24,8 @@
 	}: {
 		server: ServerSummary;
 		dailyCalls?: number;
-		bulkPending?: boolean;
+		lifecyclePending?: boolean;
+		onLifecyclePending?: (busy: boolean) => void;
 		selection?: Snippet;
 		/** Called with the updated summary after a successful primary action. */
 		onchange?: (next: ServerSummary) => void;
@@ -37,6 +39,9 @@
 	let confirmDelete = $state(false);
 	let deleting = $state(false);
 	let cloning = $state(false);
+	let primaryBusy = $state(false);
+	let restartBusy = $state(false);
+	const lifecycleLocked = $derived(lifecyclePending || primaryBusy || restartBusy || deleting || cloning);
 	let menuEl = $state<HTMLElement>();
 	let menuButton = $state<HTMLButtonElement>();
 
@@ -98,8 +103,9 @@
 	}
 
 	async function doDelete() {
-		if (deleting) return;
+		if (lifecycleLocked) return;
 		deleting = true;
+		onLifecyclePending?.(true);
 		try {
 			await deleteServer(server.id);
 			ondelete?.(server.id);
@@ -107,8 +113,10 @@
 			const message =
 				err instanceof Error ? err.message : 'Failed to delete server';
 			onerror?.(message);
-			deleting = false;
 			closeMenu();
+		} finally {
+			deleting = false;
+			onLifecyclePending?.(false);
 		}
 	}
 </script>
@@ -187,7 +195,17 @@
 	</td>
 	<td class="row-actions">
 		<div class="flex items-center justify-end gap-1">
-			<ServerActionButton {server} disabled={bulkPending || deleting || cloning} size="sm" {onchange} {onerror} />
+			<ServerActionButton
+				{server}
+				bind:busy={() => primaryBusy, (busy) => {
+					primaryBusy = busy;
+					onLifecyclePending?.(busy);
+				}}
+				disabled={lifecycleLocked}
+				size="sm"
+				{onchange}
+				{onerror}
+			/>
 			<div bind:this={menuEl} class="relative">
 				<button
 					bind:this={menuButton}
@@ -264,7 +282,11 @@
 								<RestartButton
 									target={{ kind: 'server', id: server.id }}
 									variant="menuitem"
-									disabled={bulkPending || cloning || deleting}
+									bind:busy={() => restartBusy, (busy) => {
+										restartBusy = busy;
+										onLifecyclePending?.(busy);
+									}}
+									disabled={lifecycleLocked}
 									onrestarted={(next) => {
 										closeMenu();
 										if (next) onchange?.(next);
@@ -306,7 +328,8 @@
 									type="button"
 									role="menuitem"
 									onclick={() => (confirmDelete = true)}
-									class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition hover:bg-[color-mix(in_oklab,var(--color-state-failed)_12%,transparent)]"
+									disabled={lifecycleLocked}
+									class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition hover:bg-[color-mix(in_oklab,var(--color-state-failed)_12%,transparent)] disabled:cursor-wait disabled:opacity-70"
 									style="color: var(--color-state-failed);"
 								>
 									<svg
@@ -334,7 +357,7 @@
 									<button
 										type="button"
 										onclick={doDelete}
-										disabled={deleting}
+										disabled={lifecycleLocked}
 										aria-busy={deleting}
 										class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition disabled:cursor-wait disabled:opacity-70"
 										style="background-color: var(--color-state-failed);"

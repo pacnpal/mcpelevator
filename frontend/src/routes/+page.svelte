@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { SvelteSet } from 'svelte/reactivity';
 	import {
 		disableServer, enableServer, errorMessage, getAuthStatus, getInstanceUsage, listServers, restartServer
 	} from '#lib/api.js';
@@ -122,32 +123,51 @@
 		rows: { id: string; name: string; outcome: Outcome; detail?: string }[];
 	};
 
+	const rowPending = new SvelteSet<string>();
 	let pending = $state(new Set<string>());
 	const bulkBusy = $derived(pending.size > 0);
 	let report = $state<BatchReport>();
 	const visibleReport = $derived(report?.scope === scope ? report : undefined);
 
+	beforeNavigate((navigation) => {
+		if (!bulkBusy || !visibleReport) return;
+		// Same-page filters stay usable, and an expired session still reaches sign-in.
+		const destination = navigation.to?.url.pathname;
+		if (!navigation.willUnload && destination === page.url.pathname) return;
+		if (navigation.type === 'goto' && destination === '/login') return;
+		navigation.cancel();
+		if (navigation.type !== 'leave') {
+			flashToast('Wait for the bulk server actions to finish before leaving.', 'info');
+		}
+	});
+
 	async function runBulk(operation: Operation) {
 		if (bulkBusy || !scope || !available.includes(operation)) return;
 		const actor = scope;
-		const targets = selected.map((server) => ({
-			id: server.id, name: serverLabel(server, selectable), outcome: 'pending' as const
-		}));
+		const targets: BatchReport['rows'] = selected.map((server) => {
+			const name = serverLabel(server, selectable);
+			return rowPending.has(server.id)
+				? { id: server.id, name, outcome: 'skipped', detail: 'A server action is already in progress.' }
+				: { id: server.id, name, outcome: 'pending' };
+		});
 		report = { scope: actor, label: operation.label, rows: targets };
-		pending = new Set(targets.map(({ id }) => id));
+		pending = new Set(targets.filter(row => row.outcome === 'pending').map(row => row.id));
 		try {
-			for (const [index, target] of targets.entries()) {
-				if (pollingStopped || scope !== actor || !report) break;
-				const row = report.rows[index];
+			for (const row of report.rows) {
+				if (pollingStopped || scope !== actor) break;
+				if (row.outcome === 'skipped') continue;
 				// An earlier request may have waited while the view or the server changed.
-				const current = selectable.find((server) => server.id === target.id);
-				if (current?.enabled !== operation.enabled) {
+				const current = selectable.find((server) => server.id === row.id);
+				const checked = checkedIds.has(row.id);
+				if (!current || !checked || current.enabled !== operation.enabled) {
 					row.outcome = 'skipped';
-					row.detail = current ? 'Server state changed.' : 'Server left the current view.';
+					if (!current) row.detail = 'Server left the current view.';
+					else if (!checked) row.detail = 'Selection changed.';
+					else row.detail = 'Server state changed.';
 					continue;
 				}
 				try {
-					const next = await operation.request(target.id);
+					const next = await operation.request(row.id);
 					if (pollingStopped || scope !== actor) break;
 					applyUpdate(next);
 					row.outcome = 'accepted';
@@ -670,7 +690,11 @@
 							<ServerRow
 								{server}
 								dailyCalls={dailyCalls[server.id]}
-								bulkPending={pending.has(server.id)}
+								lifecyclePending={pending.has(server.id) || rowPending.has(server.id)}
+								onLifecyclePending={(busy) => {
+									if (busy) rowPending.add(server.id);
+									else rowPending.delete(server.id);
+								}}
 								onchange={applyUpdate}
 								ondelete={removeServer}
 								onerror={flashToast}

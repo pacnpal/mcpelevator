@@ -9,7 +9,7 @@ import RouteHarness from './groups/RouteHarness.svelte';
 const nav = vi.hoisted(() => ({ goto: vi.fn(), pending: [] as (() => void)[] }));
 
 vi.mock('$app/state', async () => ({ page: (await import('./login/fakePage.svelte')).page }));
-vi.mock('$app/navigation', () => ({ goto: nav.goto }));
+vi.mock('$app/navigation', () => ({ goto: nav.goto, beforeNavigate: vi.fn() }));
 const server = (name: string, state: ServerState): ServerSummary => ({
 	id: name,
 	slug: name,
@@ -448,4 +448,127 @@ it('reconciles selection on a live role change and dispatches only to currently 
 		expect(writes).toEqual(['/api/servers/alpha/enable', '/api/servers/alpha/enable']);
 		expect(document.querySelector('[aria-label="Server action results"]')?.textContent).toContain('Request accepted');
 	});
+});
+
+it('skips a queued row if filtering removed its selection before it returned', async () => {
+	user = admin;
+	servers = [server('alpha', 'stopped'), server('beta', 'stopped')];
+	const fetch = globalThis.fetch;
+	const writes: string[] = [];
+	let finishFirst!: (response: Response) => void;
+	const first = new Promise<Response>(resolve => (finishFirst = resolve));
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (init?.method !== 'POST') return fetch(url, init);
+		writes.push(url);
+		return url === '/api/servers/alpha/enable' ? first : Response.json(server('beta', 'running'));
+	});
+	await render('http://localhost/');
+	checkbox('alpha').click();
+	checkbox('beta').click();
+	flushSync();
+	bulkButtons().find(button => button.textContent?.trim() === 'Start')!.click();
+	await vi.waitFor(() => expect(writes).toEqual(['/api/servers/alpha/enable']));
+
+	page.url = new URL('http://localhost/?q=alpha');
+	flushSync();
+	expect(checkbox('beta')).toBeNull();
+	page.url = new URL('http://localhost/');
+	flushSync();
+	expect(checkbox('beta').checked).toBe(false);
+	finishFirst(Response.json(server('alpha', 'running')));
+
+	await vi.waitFor(() => {
+		const results = document.querySelector('[aria-label="Server action results"]');
+		expect(results?.textContent).toContain('All requests processed.');
+		expect(writes).toEqual(['/api/servers/alpha/enable']);
+		expect([...results!.querySelectorAll('li')].map(item => item.textContent)).toEqual([
+			expect.stringMatching(/alpha.*Request accepted/s),
+			expect.stringMatching(/beta.*Skipped.*Selection changed/s)
+		]);
+	});
+});
+
+it.each(['Restart', 'Stop', 'Delete'] as const)('skips a server with an individual %s pending and restarts the other selected row', async (action) => {
+	user = admin;
+	servers = [server('alpha', 'running'), server('beta', 'running')];
+	const fetch = globalThis.fetch;
+	const writes: string[] = [];
+	let finishFirst!: (response: Response) => void;
+	const first = new Promise<Response>(resolve => (finishFirst = resolve));
+	const alphaRequest = '/api/servers/alpha' + { Restart: '/restart', Stop: '/disable', Delete: '' }[action];
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (init?.method !== 'POST' && init?.method !== 'DELETE') return fetch(url, init);
+		writes.push(url);
+		return writes.length === 1 ? first : Response.json(server('beta', 'running'));
+	});
+	await render('http://localhost/');
+	const row = document.querySelector('a[href="/server/alpha"]')!.closest('tr')!;
+	if (action !== 'Stop') {
+		row.querySelector<HTMLButtonElement>('[aria-label="Server actions"]')!.click();
+		flushSync();
+	}
+	const rowButton = () => [...row.querySelectorAll('button')].find(button => button.textContent?.trim() === action)!;
+	rowButton().click();
+	if (action === 'Delete') {
+		flushSync();
+		expect(row.textContent).toContain('This stops');
+		rowButton().click();
+	}
+	await vi.waitFor(() => expect(writes).toEqual([alphaRequest]));
+
+	checkbox('alpha').click();
+	checkbox('beta').click();
+	flushSync();
+	bulkButtons().find(button => button.textContent?.trim() === 'Restart')!.click();
+
+	await vi.waitFor(() => {
+		expect(writes).toEqual([alphaRequest, '/api/servers/beta/restart']);
+		const report = document.querySelector('[aria-label="Server action results"]');
+		expect([...report!.querySelectorAll('li')].map(item => item.textContent)).toEqual([
+			expect.stringMatching(/alpha.*Skipped.*already in progress/s),
+			expect.stringMatching(/beta.*Request accepted/s)
+		]);
+	});
+	if (action === 'Delete') {
+		finishFirst(new Response(null, { status: 204 }));
+		await vi.waitFor(() => expect(row.isConnected).toBe(false));
+	} else {
+		finishFirst(Response.json(server('alpha', action === 'Stop' ? 'stopped' : 'running')));
+		const label = action === 'Stop' ? 'Start' : 'Stop';
+		await vi.waitFor(() => {
+			const primary = [...row.querySelectorAll('button')].find(button => button.textContent?.trim() === label);
+			expect(primary?.disabled).toBe(false);
+		});
+	}
+});
+
+it('disables single actions on a queued target while leaving other rows usable', async () => {
+	user = admin;
+	servers = [server('alpha', 'running'), server('beta', 'running'), server('gamma', 'running')];
+	const fetch = globalThis.fetch;
+	let finishFirst!: (response: Response) => void;
+	const first = new Promise<Response>(resolve => (finishFirst = resolve));
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (init?.method !== 'POST') return fetch(url, init);
+		return url === '/api/servers/alpha/restart' ? first : Response.json(server('beta', 'running'));
+	});
+
+	await render('http://localhost/');
+	checkbox('alpha').click();
+	checkbox('beta').click();
+	flushSync();
+	bulkButtons().find(button => button.textContent?.trim() === 'Restart')!.click();
+	flushSync();
+	const row = (id: string) => document.querySelector(`a[href="/server/${id}"]`)!.closest('tr')!;
+	const action = (id: string, label: string) =>
+		[...row(id).querySelectorAll('button')].find(button => button.textContent?.trim() === label);
+	row('beta').querySelector<HTMLButtonElement>('[aria-label="Server actions"]')!.click();
+	flushSync();
+
+	expect(action('beta', 'Stop')?.disabled).toBe(true);
+	expect(action('beta', 'Restart')?.disabled).toBe(true);
+	expect(action('beta', 'Delete')?.disabled).toBe(true);
+	expect(action('gamma', 'Stop')?.disabled).toBe(false);
+	finishFirst(Response.json(server('alpha', 'running')));
+	await vi.waitFor(() => expect(action('beta', 'Delete')?.disabled).toBe(false));
 });
