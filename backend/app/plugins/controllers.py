@@ -151,7 +151,7 @@ def visible_strings(value):
             yield from visible_strings(child)
 
 
-async def dispatch(item, params):
+async def dispatch(item, params, *, before_write=None):
     with capacity(item.id):
         return await invoke(
             item.package.worker,
@@ -160,7 +160,8 @@ async def dispatch(item, params):
             Outcome.model_validate,
             request_id="controller",
             deadline=90,
-            feature="exposure.controller@1",
+            feature="exposure.continuation@1" if "continuation" in params else "exposure.controller@1",
+            before_write=before_write,
         )
 
 
@@ -223,6 +224,15 @@ async def run(identity, *, action="sync", approval="", force=False, draft_config
             if "credentials.bind" in item.package.requests
             else {},
         )
+        stamp = [revision, item.digest, version]
+        pending = row.get("pendingDispatch")
+        if contribution.continuationVersion == 1:
+            params["continuation"] = ""
+            if pending and params["action"] == "sync":
+                if pending["stamp"] == stamp:
+                    params["continuation"] = sealed.unseal(pending["sealed"])
+                else:
+                    row.pop("pendingDispatch")
         if row.get("oauthRequired"):
             raise controller_oauth.ReconnectRequired
         if row.get("oauthGrant"):
@@ -238,7 +248,26 @@ async def run(identity, *, action="sync", approval="", force=False, draft_config
                     # Commit rotated tokens before any worker call, including preview or discovery.
                     store(session, identity, row)
             params["credentials"][contribution.oauth.binding] = token
-        outcome = await dispatch(item, params)
+        if params.get("continuation"):
+            def consume():
+                # The worker has negotiated the capability. Commit the claim
+                # immediately before writing its request to stdio.
+                with Session(get_engine()) as session:
+                    current, _ = installed(session, identity)
+                    stored = read(session, identity)
+                    if (stored.get("pendingDispatch") != pending
+                            or [stored["revision"], current.digest, signature(registry_view(session))] != stamp):
+                        raise ValueError("Prepared operation changed")
+                    stored.pop("pendingDispatch")
+                    store(session, identity, stored)
+                    row.pop("pendingDispatch")
+
+            outcome = await dispatch(item, params, before_write=consume)
+        else:
+            outcome = await dispatch(item, params)
+        if outcome.continuation and (contribution.continuationVersion != 1
+                                     or params["action"] != "sync" or outcome.status != "progress"):
+            raise ValueError("Invalid continuation")
         if outcome.outputs and "credentials.bind" not in item.package.requests:
             raise ValueError("Missing credentials grant")
         routes = validated_routes(outcome, params["targets"], view)
@@ -247,7 +276,8 @@ async def run(identity, *, action="sync", approval="", force=False, draft_config
         ):
             raise ValueError("Missing principal mapping grant")
         visible = [outcome.message, outcome.review, outcome.recipes, outcome.choices, outcome.preview]
-        secrets = {s for s in (*params["credentials"].values(), *outcome.outputs.values()) if s}
+        secrets = {s for s in (*params["credentials"].values(), *outcome.outputs.values(),
+                               params.get("continuation"), outcome.continuation) if s}
         if secrets and any(s in text for text in visible_strings(visible) for s in secrets):
             raise ValueError("Sensitive output")
         if params["action"] in {"discover", "preview"} and (
@@ -268,6 +298,8 @@ async def run(identity, *, action="sync", approval="", force=False, draft_config
                     **{k: sealed.seal(v) for k, v in outcome.outputs.items()},
                 },
             )
+            if outcome.continuation:
+                row["pendingDispatch"] = {"stamp": stamp, "sealed": sealed.seal(outcome.continuation)}
         if (probe or action == "preview") and outcome.status != "ready":
             row.update(routes={}, recipes={}, status=outcome.status, next=0)
         row["preview"] = outcome.preview
