@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { writeClipboard } from '#lib/clipboard.js';
 	import { installOptions, INSTALL_GROUP_ORDER, type InstallOption } from '#lib/install.js';
 	import RecipeMenu from './RecipeMenu.svelte';
 	import type { ServerSummary } from '#lib/types.js';
@@ -69,54 +70,37 @@
 	}
 
 	function toggle() {
-		if (!open) measure();
+		if (!open) {
+			measure();
+			trigger?.focus({ preventScroll: true });
+		}
 		open = !open;
 	}
 
-	async function writeClipboard(text: string): Promise<boolean> {
-		try {
-			if (navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(text);
-				return true;
-			}
-		} catch {
-			// fall through to the legacy path (non-secure contexts)
-		}
-		try {
-			const ta = document.createElement('textarea');
-			ta.value = text;
-			ta.style.position = 'fixed';
-			ta.style.opacity = '0';
-			document.body.appendChild(ta);
-			try {
-				ta.select();
-				return document.execCommand('copy');
-			} finally {
-				document.body.removeChild(ta); // always unmount, even if copy throws
-			}
-		} catch {
-			return false;
-		}
-	}
-
 	async function copy(opt: InstallOption) {
-		if (!(await writeClipboard(opt.value))) return;
+		const container = root?.closest<HTMLElement>('dialog[open]') ?? document.body;
+		if (!(await writeClipboard(opt.value, container))) return;
 		copied = opt.label;
 		clearTimeout(copiedTimer);
 		copiedTimer = setTimeout(() => (copied = null), 1600);
 	}
 
-	// Close on outside pointerdown / Escape (defer attaching so the opening
-	// click settles first).
+	// Keep Escape local so a surrounding menu stays open when this panel closes.
 	$effect(() => {
 		if (!open) return;
 		measure();
+		const menu = root;
 		const onPointer = (e: PointerEvent) => {
-			if (e.target instanceof Node && !root?.contains(e.target)) open = false;
+			if (e.target instanceof Node && !menu?.contains(e.target)) open = false;
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') open = false;
+			if (e.key !== 'Escape') return;
+			e.preventDefault();
+			e.stopPropagation();
+			open = false;
+			trigger?.focus({ preventScroll: true });
 		};
+		menu?.addEventListener('keydown', onKey);
 		// Keep the panel within the viewport as the page scrolls or resizes, but
 		// coalesce to one measure per frame: measure() reads getBoundingClientRect,
 		// so calling it on every scroll event would thrash layout.
@@ -131,7 +115,6 @@
 		};
 		const id = setTimeout(() => {
 			document.addEventListener('pointerdown', onPointer);
-			document.addEventListener('keydown', onKey);
 			window.addEventListener('resize', onReflow);
 			window.addEventListener('scroll', onReflow, true);
 		}, 0);
@@ -139,7 +122,7 @@
 			clearTimeout(id);
 			if (frameId !== null) cancelAnimationFrame(frameId);
 			document.removeEventListener('pointerdown', onPointer);
-			document.removeEventListener('keydown', onKey);
+			menu?.removeEventListener('keydown', onKey);
 			window.removeEventListener('resize', onReflow);
 			window.removeEventListener('scroll', onReflow, true);
 		};

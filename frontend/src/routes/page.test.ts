@@ -147,6 +147,61 @@ it('copies the advertised MCP endpoint from its server row', async () => {
 	await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('https://edge.example:8443/install/s/files/mcp'));
 });
 
+it('reports clipboard failure without claiming the endpoint was copied', async () => {
+	const copy = vi.fn().mockRejectedValueOnce(new Error('clipboard unavailable')).mockResolvedValue(undefined);
+	vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
+	const previous = Object.getOwnPropertyDescriptor(document, 'execCommand');
+	const legacyCopy = vi.fn(() => false);
+	Object.defineProperty(document, 'execCommand', { configurable: true, value: legacyCopy });
+	try {
+		await render('http://localhost/');
+		const row = document.querySelector('a[href="/server/files"]')!.closest('tr')!;
+		const button = row.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!;
+		button.focus();
+		button.click();
+		await vi.waitFor(() => expect(button.textContent).toContain('Copy failed'));
+		expect(legacyCopy).toHaveBeenCalledWith('copy');
+		expect(row.textContent).not.toContain('MCP URL copied');
+		expect(row.textContent).toContain('http://localhost/s/files/mcp');
+		expect(document.querySelector('textarea')).toBeNull();
+		expect(document.activeElement).toBe(button);
+		button.click();
+		await vi.waitFor(() => expect(row.textContent).toContain('MCP URL copied'));
+	} finally {
+		if (previous) Object.defineProperty(document, 'execCommand', previous);
+		else Reflect.deleteProperty(document, 'execCommand');
+	}
+});
+
+it('closes the client and row action menus one level at a time with Escape', async () => {
+	await render('http://localhost/');
+	const row = document.querySelector('a[href="/server/files"]')!.closest('tr')!;
+	const actions = row.querySelector<HTMLButtonElement>('button[aria-label="Server actions"]')!;
+	actions.click();
+	flushSync();
+	const client = [...row.querySelectorAll<HTMLButtonElement>('button')]
+		.find((button) => button.textContent?.includes('Add to client'))!;
+	client.click();
+	flushSync();
+	const panel = document.getElementById(client.getAttribute('aria-controls')!)!;
+	const option = panel.querySelector('button')!;
+	option.focus();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const escape = (target: HTMLElement) =>
+		target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+	escape(option);
+	flushSync();
+	expect(actions.getAttribute('aria-expanded')).toBe('true');
+	expect(client.getAttribute('aria-expanded')).toBe('false');
+	expect(document.activeElement).toBe(client);
+
+	escape(client);
+	flushSync();
+	expect(actions.getAttribute('aria-expanded')).toBe('false');
+	expect(document.activeElement).toBe(actions);
+});
+
 function cell(id: string, column: string) {
 	const index = [...document.querySelectorAll('th')].findIndex(th => th.textContent === column);
 	return document.querySelector(`a[href="/server/${id}"]`)!.closest('tr')!.cells[index];
