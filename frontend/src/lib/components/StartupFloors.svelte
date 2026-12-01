@@ -16,8 +16,7 @@
 		{#if progress.current >= 0}<span class="sr-only">, {progress.position}</span>{/if}
 		{#if progress.attempt}
 			<span class="attempt">
-				{#if retrying}Attempt {status.attempt} of {status.max_attempts} failed
-				{:else if compact}<span aria-hidden="true">attempt {status.attempt}/{status.max_attempts}</span><span class="sr-only">{progress.attempt}</span>
+				{#if compact && !retrying}<span aria-hidden="true">attempt {status.attempt}/{status.max_attempts}</span><span class="sr-only">{progress.attempt}</span>
 				{:else}Attempt {status.attempt} of {status.max_attempts}{/if}
 			</span>
 		{/if}

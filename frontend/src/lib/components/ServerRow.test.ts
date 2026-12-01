@@ -88,14 +88,15 @@ describe('ServerRow startup actions', () => {
 		expect(target.textContent).toContain('floor 3 of 6');
 	});
 
-	it('shows a retry between attempts without lighting a future floor', () => {
+	it('shows a retry after a stable bridge exit without calling the attempt a failure', () => {
 		const { target } = render(summary({ state: 'starting', startup_status: {
-			...startup, phase: 'retry_wait', floors: ['bridge', 'readiness', 'ready'],
-			message: 'Bridge exited'
+			...startup, phase: 'retry_wait', attempt: 1, floors: ['bridge', 'readiness', 'ready'],
+			message: 'bridge exited rc=0'
 		} }));
 		expect(target.textContent).toContain('Waiting to retry');
-		expect(target.textContent).toContain('Attempt 2 of 5 failed');
-		expect(target.textContent).toContain('Bridge exited');
+		expect(target.textContent).toContain('Attempt 1 of 5');
+		expect(target.textContent).not.toContain('failed');
+		expect(target.textContent).toContain('bridge exited rc=0');
 		expect(target.querySelector('[aria-current="step"]')).toBeNull();
 		expect(target.textContent).not.toContain('floor 0');
 	});
