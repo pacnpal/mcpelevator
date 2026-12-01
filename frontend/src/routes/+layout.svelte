@@ -11,7 +11,7 @@
 	import { completeOauthPopup } from '#lib/oauthPopup.js';
 	import favicon from '#lib/assets/favicon.svg';
 	import HealthDot from '#lib/components/HealthDot.svelte';
-	import { setConsoleUser } from '#lib/consoleAuth.js';
+	import { setConsole } from '#lib/consoleAuth.js';
 	import { build } from '#lib/build.svelte.js';
 	import UserMenu from '#lib/components/UserMenu.svelte';
 	import Logo from '#lib/components/Logo.svelte';
@@ -35,7 +35,11 @@
 
 	let auth = $state<AuthStatus | null>(null);
 	let summary = $state<ShellSummary | null>(null);
-	setConsoleUser(() => auth?.user ?? null);
+	let summaryRevision = $state(0);
+	setConsole({
+		readUser: () => auth?.user ?? null,
+		refreshSummary: () => { summaryRevision += 1; }
+	});
 	const loggedIn = $derived(auth?.authenticated ?? false);
 	const inConsole = $derived(page.url.pathname !== '/login');
 	let drawer = $state<HTMLDialogElement>();
@@ -46,6 +50,7 @@
 	}
 
 	$effect(() => {
+		void summaryRevision;
 		const { pathname, search } = page.url;
 		if (pathname === '/login') {
 			auth = null;
@@ -193,12 +198,12 @@
 	<div class="flex flex-1">
 		{#if auth?.user}
 			<aside class="hidden w-64 shrink-0 border-r border-line bg-surface md:block">
-				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} sso={Boolean(auth.sso?.enabled)} />
+				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} tokenCount={summary?.token_count} userCount={summary?.user_count} sso={Boolean(auth.sso?.enabled)} />
 			</aside>
 			<dialog bind:this={drawer} onclose={() => (drawerOpen = false)} aria-label="Jump to page" class="shell-drawer">
 				{#if drawerOpen}
 				<button type="button" class="m-3 rounded-lg border border-line px-3 py-1.5" onclick={() => drawer?.close()}>Close navigation</button>
-				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} sso={Boolean(auth.sso?.enabled)} onfollow={() => drawer?.close()} />
+				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} tokenCount={summary?.token_count} userCount={summary?.user_count} sso={Boolean(auth.sso?.enabled)} onfollow={() => drawer?.close()} />
 				{/if}
 			</dialog>
 		{/if}

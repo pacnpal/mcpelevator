@@ -39,14 +39,26 @@ def test_off_host_summary_requires_control_auth_and_only_counts_visible_servers(
         server = client.post("/api/servers", headers=admin, json={
             "name": "Admin shell fixture", "command": "echo", "enabled": True, "auth_provider": "none"
         }).json()
+        group_path = "/api/groups/shell-bundle"
         try:
+            assert client.put(group_path, headers=admin, json={"members": "*"}).status_code == 200
             cred = client.post(user_path + "/credentials", headers=admin).json()["token"]
             member = {**LOOPBACK, "authorization": f"Bearer {cred}"}
-            assert client.get(path, headers=admin).json()["no_auth"] >= 1
+            admin_token = client.post("/api/tokens", headers=admin, json={
+                "name": "Admin only", "scope": "all"
+            }).json()
+            summary = client.get(path, headers=admin).json()
+            assert summary["user_count"] == len(client.get("/api/users", headers=admin).json())
+            assert summary["token_count"] == len(client.get("/api/tokens", headers=admin).json())
+            assert summary["token_count"] >= 2
+            assert summary["no_auth"] >= 1
+            assert summary["group_count"] == 1
             scoped = client.get(path, headers=member)
-            assert scoped.json() == {"off_host_allowed": True, "no_auth": 0, "attention": 0}
+            assert scoped.json() == {"off_host_allowed": True, "no_auth": 0, "attention": 0, "token_count": 1}
             assert "no-store" in scoped.headers["Cache-Control"]
+            client.delete(f"/api/tokens/{admin_token['id']}", headers=admin)
         finally:
+            client.delete(group_path, headers=admin)
             client.delete(f"/api/servers/{server['id']}", headers=admin)
             client.delete(user_path, headers=admin)
 

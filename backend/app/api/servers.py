@@ -18,7 +18,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
-from sqlmodel import Session
+from sqlalchemy import func
+from sqlmodel import Session, select
 from starlette.responses import Response, StreamingResponse
 
 from app.account_setup.lifecycle import transferring
@@ -62,7 +63,7 @@ from app.auth.principal import Principal, current_principal
 from app.auth.oauth_store import ServerTokenStorage
 from app.config import get_settings
 from app.db import get_engine, get_session, repo
-from app.db.models import BUILTIN_RUNNER, Server
+from app.db.models import BUILTIN_RUNNER, Server, Token, User
 from app.runners import cache as server_cache
 from app.runners import repo as repo_checkout
 from app.groups import registry as group_registry
@@ -366,8 +367,7 @@ async def shell_summary(
     session: Session = Depends(get_session),
     principal: Principal = Depends(current_principal),
 ):
-    """Configuration of direct /s URLs visible to this principal, independent of
-    group and controller routes. Enabled includes idle and recovering servers."""
+    """Direct endpoint posture and navigation counts scoped to the current principal."""
     response.headers["Cache-Control"] = "private, no-store"
     managed_hosts = request.app.state.controllers.hosts
     off_host_allowed = runtime_settings.allow_private_lan(session) or any(
@@ -390,7 +390,15 @@ async def shell_summary(
             and not profile_key(server)
         ):
             no_auth += 1
-    return {"off_host_allowed": off_host_allowed, "attention": attention, "no_auth": no_auth}
+    summary = {"off_host_allowed": off_host_allowed, "attention": attention, "no_auth": no_auth}
+    if principal.is_admin:
+        summary["group_count"] = len(group_registry.read(session))
+        summary["user_count"] = session.exec(select(func.count()).select_from(User)).one()
+    token_count = select(func.count()).select_from(Token)
+    if not principal.is_admin:
+        token_count = token_count.where(Token.user_id.is_not(None), Token.user_id == principal.user_id)
+    summary["token_count"] = session.exec(token_count).one()
+    return summary
 
 
 @router.get("/servers", response_model=list[ServerSummary])

@@ -77,11 +77,51 @@
     !document.body.innerText.includes('Loading usage')
   wait: 600
 
-# Settings — opens on Access tokens, with the section nav beside it.
-- output: docs/screenshots/settings.png
-  url: http://localhost:8080/settings
+# Groups — bundled endpoints, live members, and the membership editor.
+- output: docs/screenshots/groups.png
+  url: http://localhost:8080/groups
   width: 1440
-  wait_for: document.body.innerText.includes('Access tokens')
+  wait_for: |
+    document.querySelector('main h1')?.textContent === 'Groups' &&
+    document.querySelector('main')?.innerText.includes('4 running')
+  javascript: |
+    (async () => {
+      for (let i = 0; i < 100; i++) {
+        const members = document.querySelector('main details');
+        if (members) {
+          members.open = true;
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('group members did not load');
+    })()
+  wait: 400
+
+# Access pages, after the operator's scoped data has loaded.
+- output: docs/screenshots/tokens.png
+  url: http://localhost:8080/tokens
+  width: 1440
+  wait_for: document.querySelector('#create-token')
+  wait: 400
+
+- output: docs/screenshots/users.png
+  url: http://localhost:8080/users
+  width: 1440
+  wait_for: document.querySelector('#create-user')
+  wait: 400
+
+- output: docs/screenshots/sso.png
+  url: http://localhost:8080/sso
+  width: 1440
+  wait_for: document.querySelector('#register')
+  wait: 400
+
+# Network and the remaining Settings sections.
+- output: docs/screenshots/settings.png
+  url: http://localhost:8080/settings?tab=network
+  width: 1440
+  wait_for: document.body.innerText.includes('Bind mode')
   wait: 400
 
 # Settings → Plugins — all three acquisition paths, available before a first sync.
