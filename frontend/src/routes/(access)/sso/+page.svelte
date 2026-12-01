@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { beforeNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { createToken, errorMessage, getSettings, updateSettings } from '#lib/api.js';
 	import type { OidcIdentityClaim, SettingsInfo } from '#lib/types.js';
 	import { fromLines, toLines } from '#lib/lines.js';
@@ -12,7 +14,7 @@
 	const postLogoutUri = $derived(settings?.oidc_redirect_uri.replace(/\/api\/auth\/oidc\/callback$/, '/login') ?? '');
 	async function load() {
 		settings = await getSettings();
-		fillOidc(settings);
+		draft = oidcDraft(settings);
 	}
 	let pending = $state.raw(load());
 
@@ -23,52 +25,57 @@
 		{ value: 'sub', hint: 'The stable subject id' }
 	];
 	let savingOidc = $state(false);
-	let oidcEnabled = $state(false);
-	let oidcDiscoveryUrl = $state('');
-	let oidcClientId = $state('');
-	// Empty unless the admin types a new secret; the stored one is never sent to the SPA.
-	let oidcClientSecret = $state('');
-	let oidcLabel = $state('');
-	let oidcScopes = $state('');
-	let oidcIdentityClaim = $state<OidcIdentityClaim>('email');
-	let oidcAllowedTenants = $state('');
-	let oidcRequireVerifiedEmail = $state(true);
-	let oidcProvisioning = $state(false);
-	let oidcSessionMaxAge = $state<number | null>(43200);
-	let oidcGroupsClaim = $state('groups');
-	let oidcAllowedGroups = $state('');
-	let oidcAdminGroups = $state('');
-	let oidcLocalRunnerGroups = $state('');
-	let oidcAllowedDomains = $state('');
+	let draft = $state<ReturnType<typeof oidcDraft>>();
+	const baseline = $derived(settings && oidcDraft(settings));
+	const dirty = $derived(draft !== undefined && JSON.stringify(draft) !== JSON.stringify(baseline));
 	const oidcSecretStored = $derived(settings?.oidc_client_secret === HIDDEN);
 
-	function fillOidc(s: SettingsInfo) {
-		oidcEnabled = s.oidc_enabled;
-		oidcDiscoveryUrl = s.oidc_discovery_url;
-		oidcClientId = s.oidc_client_id;
-		oidcClientSecret = '';
-		oidcLabel = s.oidc_label;
-		oidcScopes = s.oidc_scopes.join(', ');
-		oidcIdentityClaim = s.oidc_identity_claim;
-		oidcAllowedTenants = toLines(s.oidc_allowed_tenants);
-		oidcRequireVerifiedEmail = s.oidc_require_verified_email;
-		oidcProvisioning = s.oidc_provisioning;
-		oidcSessionMaxAge = s.oidc_session_max_age_s;
-		oidcGroupsClaim = s.oidc_groups_claim;
-		oidcAllowedGroups = toLines(s.oidc_allowed_groups);
-		oidcAdminGroups = toLines(s.oidc_admin_groups);
-		oidcLocalRunnerGroups = toLines(s.oidc_local_runner_groups);
-		oidcAllowedDomains = toLines(s.oidc_allowed_domains);
+	beforeNavigate(navigation => {
+		if (!dirty || (!navigation.willUnload && navigation.to?.url.pathname === page.url.pathname)) return;
+		if (navigation.type === 'leave' || !window.confirm('Discard unsaved changes and leave this page?')) {
+			navigation.cancel();
+		}
+	});
+
+	function discard() {
+		if (settings) draft = oidcDraft(settings);
 	}
 
-	async function saveOidc(patch: Partial<SettingsInfo>, message: string) {
-		if (!settings || savingOidc) return;
+	function oidcDraft(s: SettingsInfo) {
+		return {
+			enabled: s.oidc_enabled,
+			discoveryUrl: s.oidc_discovery_url,
+			clientId: s.oidc_client_id,
+			clientSecret: '',
+			label: s.oidc_label,
+			scopes: s.oidc_scopes.join(', '),
+			identityClaim: s.oidc_identity_claim,
+			allowedTenants: toLines(s.oidc_allowed_tenants),
+			requireVerifiedEmail: s.oidc_require_verified_email,
+			provisioning: s.oidc_provisioning,
+			sessionMaxAge: s.oidc_session_max_age_s,
+			groupsClaim: s.oidc_groups_claim,
+			allowedGroups: toLines(s.oidc_allowed_groups),
+			adminGroups: toLines(s.oidc_admin_groups),
+			localRunnerGroups: toLines(s.oidc_local_runner_groups),
+			allowedDomains: toLines(s.oidc_allowed_domains)
+		};
+	}
+
+	async function saveOidc(patch: Partial<SettingsInfo>, action: 'save' | 'remove-secret') {
+		if (!settings || !draft || !baseline || savingOidc) return;
+		// Removing the stored credential saves just that field. Carry local edits over
+		// the fresh response so other settings can still reflect an external change.
+		const original = baseline;
+		const edits = action === 'remove-secret'
+			? Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== original[key as keyof typeof original]))
+			: {};
 		savingOidc = true;
 		try {
 			settings = await updateSettings(patch);
-			fillOidc(settings);
+			draft = { ...oidcDraft(settings), ...edits };
 			shell?.refreshSummary();
-			flashToast(message, 'info');
+			flashToast(action === 'save' ? 'SSO settings saved' : 'Client secret removed', 'info');
 		} catch (err) {
 			flashToast(errorMessage(err));
 		} finally {
@@ -78,27 +85,28 @@
 
 	function saveOidcSettings(e: SubmitEvent) {
 		e.preventDefault();
+		if (!draft) return;
 		saveOidc(
 			{
-				oidc_enabled: oidcEnabled,
-				oidc_discovery_url: oidcDiscoveryUrl.trim(),
-				oidc_client_id: oidcClientId.trim(),
+				oidc_enabled: draft.enabled,
+				oidc_discovery_url: draft.discoveryUrl.trim(),
+				oidc_client_id: draft.clientId.trim(),
 				// A typed value replaces the secret; nothing typed keeps the stored one.
-				oidc_client_secret: oidcClientSecret || (oidcSecretStored ? HIDDEN : ''),
-				oidc_label: oidcLabel.trim(),
-				oidc_scopes: splitCommaList(oidcScopes),
-				oidc_identity_claim: oidcIdentityClaim,
-				oidc_allowed_tenants: fromLines(oidcAllowedTenants),
-				oidc_require_verified_email: oidcRequireVerifiedEmail,
-				oidc_provisioning: oidcProvisioning,
-				oidc_session_max_age_s: oidcSessionMaxAge ?? settings?.oidc_session_max_age_s ?? 43200,
-				oidc_groups_claim: oidcGroupsClaim.trim() || 'groups',
-				oidc_allowed_groups: fromLines(oidcAllowedGroups),
-				oidc_admin_groups: fromLines(oidcAdminGroups),
-				oidc_local_runner_groups: fromLines(oidcLocalRunnerGroups),
-				oidc_allowed_domains: fromLines(oidcAllowedDomains)
+				oidc_client_secret: draft.clientSecret || (oidcSecretStored ? HIDDEN : ''),
+				oidc_label: draft.label.trim(),
+				oidc_scopes: splitCommaList(draft.scopes),
+				oidc_identity_claim: draft.identityClaim,
+				oidc_allowed_tenants: fromLines(draft.allowedTenants),
+				oidc_require_verified_email: draft.requireVerifiedEmail,
+				oidc_provisioning: draft.provisioning,
+				oidc_session_max_age_s: draft.sessionMaxAge ?? settings?.oidc_session_max_age_s ?? 43200,
+				oidc_groups_claim: draft.groupsClaim.trim() || 'groups',
+				oidc_allowed_groups: fromLines(draft.allowedGroups),
+				oidc_admin_groups: fromLines(draft.adminGroups),
+				oidc_local_runner_groups: fromLines(draft.localRunnerGroups),
+				oidc_allowed_domains: fromLines(draft.allowedDomains)
 			},
-			'SSO settings saved'
+			'save'
 		);
 	}
 
@@ -130,7 +138,8 @@
 <svelte:head><title>Single sign-on — mcpelevator</title></svelte:head>
 
 <AccessPanel {pending} retry={() => pending = load()}>
-	{#if settings}
+	{#if settings && draft}
+		{@const fields = draft}
 		<div class="flex flex-col gap-1">
 			<h1 class="text-2xl font-semibold tracking-tight text-ink">Single sign-on</h1>
 			<p class="max-w-prose text-sm text-[var(--color-ink-muted)]">
@@ -138,20 +147,20 @@
 			</p>
 		</div>
 		<form id="enable"
-			class="scroll-mt-20 flex flex-col divide-y divide-[var(--color-line)] rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)]"
+			class="flex flex-col divide-y divide-[var(--color-line)] rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)]"
 			onsubmit={saveOidcSettings}
 		>
 			<!-- On/off first: it decides whether anything below is live. -->
 			<div class="p-5">
 				<label
 					class="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition focus-within:ring-2 focus-within:ring-[var(--color-accent)]"
-					style={oidcEnabled
+					style={fields.enabled
 						? 'border-color: color-mix(in oklab, var(--color-accent) 50%, transparent); background-color: color-mix(in oklab, var(--color-accent) 8%, transparent);'
 						: 'border-color: var(--color-line); background-color: var(--color-surface-2);'}
 				>
 					<input
 						type="checkbox"
-						bind:checked={oidcEnabled}
+						bind:checked={fields.enabled}
 						disabled={savingOidc}
 						class="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
 					/>
@@ -169,7 +178,7 @@
 			<!-- What to register at the provider -->
 			<div class="flex flex-col gap-3 p-5">
 				<div class="flex flex-col gap-1">
-					<h3 id="register" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">Register at the provider</h3>
+					<h3 id="register" class="text-sm font-semibold text-[var(--color-ink)]">Register at the provider</h3>
 					<p class="max-w-prose text-xs leading-relaxed text-[var(--color-ink-dim)]">
 						Add both to the provider's application. Log out also ends the provider session
 						when its discovery document lists an <code class="font-mono">end_session_endpoint</code>,
@@ -202,12 +211,12 @@
 
 			<!-- Provider connection -->
 			<div class="flex flex-col gap-3 p-5">
-				<h3 id="provider" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">Provider</h3>
+				<h3 id="provider" class="text-sm font-semibold text-[var(--color-ink)]">Provider</h3>
 				<label class="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-[var(--color-ink-muted)]">
 					Discovery URL or issuer
 					<input
 						type="url"
-						bind:value={oidcDiscoveryUrl}
+						bind:value={fields.discoveryUrl}
 						disabled={savingOidc}
 						placeholder="https://idp.example.com"
 						class="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-xs text-[var(--color-ink)] outline-hidden transition placeholder:text-[var(--color-ink-dim)] focus:border-[var(--color-line-strong)] font-mono "
@@ -218,7 +227,7 @@
 						Client id
 						<input
 							type="text"
-							bind:value={oidcClientId}
+							bind:value={fields.clientId}
 							disabled={savingOidc}
 							autocomplete="off"
 							class="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-xs text-[var(--color-ink)] outline-hidden transition placeholder:text-[var(--color-ink-dim)] focus:border-[var(--color-line-strong)] font-mono "
@@ -229,7 +238,7 @@
 							Client secret
 							<input
 								type="password"
-								bind:value={oidcClientSecret}
+								bind:value={fields.clientSecret}
 								disabled={savingOidc}
 								autocomplete="new-password"
 								placeholder={oidcSecretStored ? `${HIDDEN} (type to replace)` : 'Not set'}
@@ -242,7 +251,7 @@
 								<button
 									type="button"
 									disabled={savingOidc}
-									onclick={() => saveOidc({ oidc_client_secret: '' }, 'Client secret removed')}
+									onclick={() => saveOidc({ oidc_client_secret: '' }, 'remove-secret')}
 									class="font-medium text-[var(--color-ink-muted)] underline transition hover:text-[var(--color-ink)] disabled:opacity-50"
 								>
 									Remove
@@ -254,7 +263,7 @@
 						Extra scopes
 						<input
 							type="text"
-							bind:value={oidcScopes}
+							bind:value={fields.scopes}
 							disabled={savingOidc}
 							placeholder="groups"
 							class="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-xs text-[var(--color-ink)] outline-hidden transition placeholder:text-[var(--color-ink-dim)] focus:border-[var(--color-line-strong)]"
@@ -265,7 +274,7 @@
 						Allowed tenants
 						<textarea
 							rows="2"
-							bind:value={oidcAllowedTenants}
+							bind:value={fields.allowedTenants}
 							disabled={savingOidc}
 							placeholder="9188040d-6c67-4c5b-b112-36a304b66dad"
 							class="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-xs text-[var(--color-ink)] outline-hidden transition placeholder:text-[var(--color-ink-dim)] focus:border-[var(--color-line-strong)] font-mono "
@@ -277,12 +286,12 @@
 
 			<!-- Who a sign-in becomes, and for how long -->
 			<div class="flex flex-col gap-3 p-5">
-				<h3 id="sign-in" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">Sign-in</h3>
+				<h3 id="sign-in" class="text-sm font-semibold text-[var(--color-ink)]">Sign-in</h3>
 				<div class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
 					<label class="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-[var(--color-ink-muted)]">
 						Identity claim
 						<select
-							bind:value={oidcIdentityClaim}
+							bind:value={fields.identityClaim}
 							disabled={savingOidc}
 							class="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 font-mono text-xs text-[var(--color-ink)] outline-hidden transition focus:border-[var(--color-line-strong)]"
 						>
@@ -296,7 +305,7 @@
 						Button label
 						<input
 							type="text"
-							bind:value={oidcLabel}
+							bind:value={fields.label}
 							disabled={savingOidc}
 							placeholder="Company SSO"
 							class="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-xs text-[var(--color-ink)] outline-hidden transition placeholder:text-[var(--color-ink-dim)] focus:border-[var(--color-line-strong)]"
@@ -310,7 +319,7 @@
 								min="300"
 								max="2592000"
 								step="1"
-								bind:value={oidcSessionMaxAge}
+								bind:value={fields.sessionMaxAge}
 								disabled={savingOidc}
 								class="w-32 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 font-mono text-xs text-[var(--color-ink)] outline-hidden transition focus:border-[var(--color-line-strong)]"
 							/>
@@ -325,7 +334,7 @@
 				<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2.5">
 					<input
 						type="checkbox"
-						bind:checked={oidcRequireVerifiedEmail}
+						bind:checked={fields.requireVerifiedEmail}
 						disabled={savingOidc}
 						class="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
 					/>
@@ -339,7 +348,7 @@
 				<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2.5">
 					<input
 						type="checkbox"
-						bind:checked={oidcProvisioning}
+						bind:checked={fields.provisioning}
 						disabled={savingOidc}
 						class="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
 					/>
@@ -355,7 +364,7 @@
 			<!-- Group mapping -->
 			<div class="flex flex-col gap-3 p-5">
 				<div class="flex flex-col gap-1">
-					<h3 id="access-rules" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">Access rules</h3>
+					<h3 id="access-rules" class="text-sm font-semibold text-[var(--color-ink)]">Access rules</h3>
 					<p class="max-w-prose text-xs leading-relaxed text-[var(--color-ink-dim)]">
 						Applied at every sign-in. Leave a list empty to keep that field manual. A filled admin
 						or local-runner list sets the field for everyone who signs in and locks it on the
@@ -364,11 +373,11 @@
 				</div>
 				<div class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
 					{#each [
-						{ label: 'Groups claim', hint: 'Literal name first, then a dotted path such as realm_access.roles.', placeholder: 'groups', lines: false, get: () => oidcGroupsClaim, set: (v: string) => (oidcGroupsClaim = v) },
-						{ label: 'Allowed groups', hint: 'One per line; anyone in none of them is refused.', placeholder: 'staff', lines: true, get: () => oidcAllowedGroups, set: (v: string) => (oidcAllowedGroups = v) },
-						{ label: 'Admin groups', hint: 'One per line; Admin when in one, else Member.', placeholder: 'mcp-admins', lines: true, get: () => oidcAdminGroups, set: (v: string) => (oidcAdminGroups = v) },
-						{ label: 'Local runner groups', hint: 'One per line; grants the local-runner permission.', placeholder: 'mcp-builders', lines: true, get: () => oidcLocalRunnerGroups, set: (v: string) => (oidcLocalRunnerGroups = v) },
-						{ label: 'Allowed email domains', hint: "One per line; a verified email's domain or Google's hd must be listed.", placeholder: 'example.com', lines: true, get: () => oidcAllowedDomains, set: (v: string) => (oidcAllowedDomains = v) }
+						{ label: 'Groups claim', hint: 'Literal name first, then a dotted path such as realm_access.roles.', placeholder: 'groups', lines: false, get: () => fields.groupsClaim, set: (v: string) => (fields.groupsClaim = v) },
+						{ label: 'Allowed groups', hint: 'One per line; anyone in none of them is refused.', placeholder: 'staff', lines: true, get: () => fields.allowedGroups, set: (v: string) => (fields.allowedGroups = v) },
+						{ label: 'Admin groups', hint: 'One per line; Admin when in one, else Member.', placeholder: 'mcp-admins', lines: true, get: () => fields.adminGroups, set: (v: string) => (fields.adminGroups = v) },
+						{ label: 'Local runner groups', hint: 'One per line; grants the local-runner permission.', placeholder: 'mcp-builders', lines: true, get: () => fields.localRunnerGroups, set: (v: string) => (fields.localRunnerGroups = v) },
+						{ label: 'Allowed email domains', hint: "One per line; a verified email's domain or Google's hd must be listed.", placeholder: 'example.com', lines: true, get: () => fields.allowedDomains, set: (v: string) => (fields.allowedDomains = v) }
 					] as field (field.label)}
 						<label class="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-[var(--color-ink-muted)]">
 							{field.label}
@@ -397,8 +406,13 @@
 
 			<!-- Save: pinned to the bottom of the viewport while the form is on screen. -->
 			<div
-				class="sticky bottom-0 flex items-center justify-end gap-3 rounded-b-[var(--radius-card)] bg-[color-mix(in_oklab,var(--color-surface)_92%,transparent)] px-5 py-3 backdrop-blur-md"
+				class="sticky bottom-0 flex flex-wrap items-center justify-end gap-3 rounded-b-[var(--radius-card)] bg-[color-mix(in_oklab,var(--color-surface)_92%,transparent)] px-5 py-3 backdrop-blur-md"
 			>
+				{#if dirty}
+					<p role="status" class="mr-auto text-sm font-medium text-ink">Unsaved changes</p>
+					<button type="button" disabled={savingOidc} onclick={discard}
+						class="rounded-lg border border-line px-3 py-2 text-sm">Discard</button>
+				{/if}
 				<button
 					type="submit"
 					disabled={savingOidc}
@@ -411,7 +425,7 @@
 		</form>
 		<div class="flex flex-col gap-4 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
 			<div class="flex flex-col gap-1">
-				<h3 id="scim" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">SCIM provisioning</h3>
+				<h3 id="scim" class="text-sm font-semibold text-[var(--color-ink)]">SCIM provisioning</h3>
 				<p class="max-w-prose text-xs leading-relaxed text-[var(--color-ink-dim)]">
 					Let the identity provider create, update and deactivate users. Give its SCIM client
 					this URL and a SCIM token as the Bearer secret. The token opens SCIM and nothing else.
