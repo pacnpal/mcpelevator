@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import Detail from './+page.svelte';
 
 vi.mock('$app/state', () => ({
-	page: { url: new URL('http://localhost/server/lab'), params: { id: 'lab' } }
+	page: { url: new URL('http://localhost/server/lab?tab=skills'), params: { id: 'lab' } }
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
@@ -42,8 +42,6 @@ async function openSkills(contents: { text?: string; blob?: string } = { text: '
 	});
 	document.body.append(target);
 	detail = mount(Detail, { target });
-	await vi.waitFor(() => expect(button('Skills')).toBeDefined());
-	button('Skills')!.click();
 	await vi.waitFor(() => expect(button(root)).toBeDefined());
 	button(root)!.click();
 }

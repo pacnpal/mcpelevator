@@ -31,7 +31,7 @@
 	];
 
 	// Per-server auth options. `inherit` defers to the global default set on
-	// the Settings page.
+	// the Server auth page.
 	const AUTH_OPTIONS: { value: ServerAuthProvider; label: string }[] = [
 		{ value: 'inherit', label: 'inherit' },
 		{ value: 'none', label: 'none' },
@@ -362,6 +362,24 @@
 	let accessOpen = $state(seed.runner === 'mcpelevator');
 
 	let envRows = $state<EnvRow[]>(seed.envRows);
+
+	// Compare editable values only, across all form tabs. A reverted change is clean.
+	export function draftSnapshot() {
+		return JSON.stringify([
+			name, slug, runner, command, argsText, runArgsText, pkg, extraArgsText,
+			transport, baseUrl, openapiDocument, specPasted, schemaSource, graphqlSchema, schemaUrl,
+			setupScript, oauth, oauthScopes, oauthClientId, oauthClientSecret, oauthClientMode,
+			oauthRemoveSecret, cwd, repoUrl, repoRef, postCloneScript, pinMcp1, mcpHttp,
+			restOpenapi, normalizeSchemaDialect, serializeClientRequests, attachStderrOnError,
+			idleTimeoutText, startTimeoutText, repoBuildTimeoutText, healthMode, healthTool,
+			healthArgsText, healthCommand, healthIntervalText, authProvider,
+			envRows.map(row => [row.key, submittedEnvValue(row), row.secret])
+		]);
+	}
+	let baseline = untrack(draftSnapshot);
+	export function hasUnsavedChanges() { return draftSnapshot() !== baseline; }
+	export function markSaved(snapshot: string) { baseline = snapshot; }
+
 	let envSeq = seed.envRows.length;
 
 	// ---- Sync helpers ---------------------------------------------------------
@@ -691,7 +709,7 @@
 			mcpHttp && restOpenapi ? 'MCP + REST' : mcpHttp ? 'MCP' : restOpenapi ? 'REST only' : 'not exposed';
 		const auth =
 			authProvider === 'inherit'
-				? `auth: ${defaults ? `${defaults.auth} (default)` : 'Settings default'}`
+				? `auth: ${defaults ? `${defaults.auth} (default)` : 'instance default'}`
 				: `auth: ${authProvider}`;
 		const idle = idleTimeoutText.trim();
 		const idleSecs = idle === '' ? (defaults?.idle ?? null) : Number(idle);
@@ -800,11 +818,15 @@
 		document.getElementById(`srv-tab-${tab}`)?.focus();
 	}
 
+	function submittedEnvValue(row: EnvRow) {
+		return row.hidden && row.value === '' ? HIDDEN_ENV : row.value;
+	}
+
 	function buildEnv(): Record<string, string> {
 		const out: Record<string, string> = {};
 		for (const row of envRows) {
 			const k = row.key.trim();
-			if (k) out[k] = row.hidden && row.value === '' ? HIDDEN_ENV : row.value;
+			if (k) out[k] = submittedEnvValue(row);
 		}
 		return out;
 	}
@@ -1037,8 +1059,9 @@
 		>
 			The built-in <span class="font-mono">mcpelevator</span> server is the control plane
 			itself, so it has no launch command. Each tool call runs with the caller's own
-			permissions; turn it off for everyone, or per user, in
-			<a href="/settings?tab=runtime" class="underline decoration-dotted underline-offset-2">Settings</a>.
+			permissions. Turn it off for everyone in
+			<a href="/instance/runtime#control-mcp" class="underline decoration-dotted underline-offset-2">Runtime</a>,
+			or for individual accounts in <a href="/users" class="underline decoration-dotted underline-offset-2">Users</a>.
 		</p>
 	{/if}
 	{@render generalExtra?.()}
@@ -1337,7 +1360,7 @@
 											aria-label="OAuth client identity mode"
 											class="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-2 py-1.5 font-mono text-xs text-[var(--color-ink)] outline-none transition focus:border-[var(--color-line-strong)]"
 										>
-											<option value="inherit">inherit (Settings)</option>
+											<option value="inherit">inherit (Server auth)</option>
 											<option value="auto">auto — probe, fall back to DCR</option>
 											<option value="cimd">CIMD — always offer the URL client id</option>
 											<option value="dcr">DCR — always register a client</option>
@@ -1346,7 +1369,7 @@
 									<p class="text-xs text-[var(--color-ink-dim)]">
 										How the sign-in identifies this instance when no client ID is set above.
 										<span class="font-mono">inherit</span> follows the instance-wide choice on the
-										Settings page; pick one here to override it for this server only.
+										Server auth page. Pick one here to override it for this server only.
 									</p>
 									{#if mode === 'edit' && oauthHasSecret}
 										<label class="flex items-center gap-2 text-xs text-[var(--color-ink-muted)]">
@@ -1606,7 +1629,7 @@
 							The Docker runner is disabled (it's root-equivalent). You can still
 							{mode === 'create' ? 'save this server disabled' : 'edit and save it'} for review — but
 							enable the runner on the
-							<a href="/settings?tab=runtime" class="font-medium text-[var(--color-ink)] underline decoration-dotted underline-offset-2">Settings</a>
+							<a href="/instance/runtime#docker-runner" class="font-medium text-[var(--color-ink)] underline decoration-dotted underline-offset-2">Runtime</a>
 							page before starting it.
 							{#if dockerBlocked}
 								<span class="font-medium text-[var(--color-ink)]">Turn off “Start after creating” below to save it now.</span>
@@ -2351,7 +2374,7 @@
 			{/if}
 			<p class="text-xs leading-relaxed text-[var(--color-ink-dim)]">
 				Overrides the global idle setting in
-				<a href="/settings?tab=runtime" class="text-[var(--color-ink-muted)] underline decoration-dotted underline-offset-2 transition hover:text-[var(--color-ink)]">Settings</a>.
+				<a href="/instance/runtime#idle-shutdown" class="text-[var(--color-ink-muted)] underline decoration-dotted underline-offset-2 transition hover:text-[var(--color-ink)]">Runtime</a>.
 				The server becomes idle after this many seconds without traffic and loses anything it
 				held in memory. The next request to its endpoint wakes it. Leave blank to inherit the
 				global value. Enter <code class="font-mono text-[var(--color-ink-muted)]">0</code> to disable idle shutdown.
@@ -2573,10 +2596,10 @@
 			<code class="font-mono">inherit</code> = use the global default. Configure bearer or
 			OAuth resource-server settings on the
 			<a
-				href="/settings?tab=auth"
+				href="/instance/server-auth#default-auth"
 				class="text-[var(--color-ink-muted)] underline decoration-dotted underline-offset-2 transition hover:text-[var(--color-ink)]"
 			>
-				Settings
+				Server auth
 			</a> page.
 		</p>
 	</fieldset>

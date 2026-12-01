@@ -48,16 +48,20 @@
 	function measure() {
 		if (!trigger || typeof window === 'undefined') return;
 		const rect = trigger.getBoundingClientRect();
-		const spaceAbove = rect.top - viewportMargin;
+		// The app header stays above page menus as the page scrolls. A modal
+		// lives in the browser's top layer and can use the whole viewport.
+		const header = trigger.closest('dialog[open]') ? null : document.querySelector('header.sticky');
+		const visibleTop = Math.max(0, header?.getBoundingClientRect().bottom ?? 0);
+		const spaceAbove = rect.top - visibleTop - viewportMargin;
 		const spaceBelow = window.innerHeight - rect.bottom - viewportMargin;
 		// Prefer opening upward (the trigger usually sits at a card's bottom), but
 		// flip down when there's meaningfully more room below.
 		if (spaceAbove >= spaceBelow) {
 			placement = 'up';
-			maxH = Math.max(160, Math.min(448, spaceAbove));
+			maxH = Math.max(0, Math.min(448, spaceAbove));
 		} else {
 			placement = 'down';
-			maxH = Math.max(160, Math.min(448, spaceBelow));
+			maxH = Math.max(0, Math.min(448, spaceBelow));
 		}
 
 		if (root && panel) {
