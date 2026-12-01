@@ -296,3 +296,19 @@ it('shows the account observation beside its own time and serving references', a
 	expect(section.textContent).toContain(observation.machine_ref);
 	expect(section.textContent).toContain(observation.profile_ref);
 });
+
+it('retains the checked report and its actions when returning from Logs', async () => {
+	const download = captureDownload();
+	const target = showDetail();
+	await clickButton(target,'Check connection');
+	await findButton(target,'Download report');
+	location.url = new URL('/server/fixture?tab=logs', location.url.href);
+	await vi.waitFor(() => expect(target.querySelector('nav a[aria-current="page"]')?.textContent.trim()).toBe('Logs'));
+	location.url = new URL('/server/fixture', location.url.href);
+	await findButton(target,'Copy client check');
+	await clickButton(target,'Download report');
+	expect(JSON.parse(await download()).generation).toBe(report.generation);
+	location.url = new URL('/server/other',location.url.href);
+	await vi.waitFor(() => expect(target.querySelector('h1')?.textContent.trim()).toBe('Other Server'));
+	expect(target.textContent).not.toContain('Download report');
+});

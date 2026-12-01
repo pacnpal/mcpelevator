@@ -65,8 +65,10 @@ WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock* ./
 RUN uv sync --no-dev --frozen 2>/dev/null || uv sync --no-dev
 
-# App code + built SPA
-COPY backend/ ./
+# App code + built SPA. Copy only the runtime package so a host-side backend/.venv
+# cannot overwrite the Linux virtual environment created by uv sync above.
+COPY backend/app/ ./app/
+COPY backend/sdk/ ./sdk/
 COPY --from=frontend /fe/build /app/frontend/build
 
 # Derive the running version from the GitHub release tag: CI passes the tag as APP_VERSION

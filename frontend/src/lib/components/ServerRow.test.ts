@@ -2,7 +2,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ServerSummary, StartupStatus } from '#lib/types.js';
-import ServerCard from './ServerCard.svelte';
+import ServerRow from './ServerRow.svelte';
 
 const api = vi.hoisted(() => ({
 	cloneServer: vi.fn(),
@@ -49,9 +49,10 @@ function summary(overrides: Partial<ServerSummary> = {}): ServerSummary {
 let dispose: (() => void) | undefined;
 
 function render(server: ServerSummary, onchange = vi.fn()) {
-	const target = document.createElement('div');
-	document.body.append(target);
-	const component = mount(ServerCard, { target, props: { server, onchange } });
+	const table = document.createElement('table');
+	const target = table.createTBody();
+	document.body.append(table);
+	const component = mount(ServerRow, { target, props: { server, onchange } });
 	flushSync();
 	dispose = () => void unmount(component);
 	return { target, onchange };
@@ -72,7 +73,34 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-describe('ServerCard startup actions', () => {
+describe('ServerRow startup actions', () => {
+	it('shows the current floor in the ordered route reported by the supervisor', () => {
+		const { target } = render(summary({ state: 'starting', startup_status: {
+			...startup, phase: 'bridge', floors: ['checkout', 'setup', 'bridge', 'readiness', 'health', 'ready']
+		} }));
+		const floors = [...target.querySelectorAll('ol[aria-label="Startup floors"] li')];
+		expect(floors.map(floor => floor.getAttribute('aria-label'))).toEqual([
+			'Checkout', 'Setup', 'Bridge', 'Readiness', 'Health', 'Ready'
+		]);
+		expect(floors.filter(floor => floor.getAttribute('aria-current') === 'step')).toEqual([floors[2]]);
+		expect(floors[2].textContent).toContain('▲');
+		expect(floors.at(-1)?.textContent).toContain('R');
+		expect(target.textContent).toContain('floor 3 of 6');
+	});
+
+	it('shows a retry after a stable bridge exit without calling the attempt a failure', () => {
+		const { target } = render(summary({ state: 'starting', startup_status: {
+			...startup, phase: 'retry_wait', attempt: 1, floors: ['bridge', 'readiness', 'ready'],
+			message: 'bridge exited rc=0'
+		} }));
+		expect(target.textContent).toContain('Waiting to retry');
+		expect(target.textContent).toContain('Attempt 1 of 5');
+		expect(target.textContent).not.toContain('failed');
+		expect(target.textContent).toContain('bridge exited rc=0');
+		expect(target.querySelector('[aria-current="step"]')).toBeNull();
+		expect(target.textContent).not.toContain('floor 0');
+	});
+
 	it('shows the active phase over stale runtime state and offers Stop', async () => {
 		const server = summary({
 			state: 'failed',

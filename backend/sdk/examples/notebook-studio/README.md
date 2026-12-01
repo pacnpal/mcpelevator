@@ -16,7 +16,7 @@ mkdir -p "$workspace"
 sqlite3 "$workspace/notebook.sqlite" < workspace.sql
 ```
 
-Generation 0 applies to a Server whose ownership has never changed. Each transfer selects a new workspace directory. Use a fresh database for the seed. In **Settings → Plugins**, review the digest and approve the `workspace.change` grant.
+Generation 0 applies to a Server whose ownership has never changed. Each transfer selects a new workspace directory. Use a fresh database for the seed. In **Instance → Plugins**, review the digest and approve the `workspace.change` grant.
 
 ## Preview and apply
 

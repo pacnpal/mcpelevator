@@ -2,9 +2,11 @@
 	import { goto } from '$app/navigation';
 
 	import { cloneServer, deleteServer, errorMessage } from '#lib/api.js';
-	import { formatCountdown, formatElapsed, startupPhaseLabel } from '#lib/startup.js';
+	import { formatCountdown, formatElapsed } from '#lib/startup.js';
 	import type { ServerSummary } from '#lib/types.js';
+	import CopyButton from './CopyButton.svelte';
 	import CopyMenu from './CopyMenu.svelte';
+	import StartupFloors from './StartupFloors.svelte';
 	import RestartButton from './RestartButton.svelte';
 	import ServerActionButton from './ServerActionButton.svelte';
 	import RunnerBadge from './RunnerBadge.svelte';
@@ -12,11 +14,13 @@
 
 	let {
 		server,
+		dailyCalls,
 		onchange,
 		ondelete,
 		onerror
 	}: {
 		server: ServerSummary;
+		dailyCalls?: number;
 		/** Called with the updated summary after a successful primary action. */
 		onchange?: (next: ServerSummary) => void;
 		/** Called with the deleted server's id after a successful delete. */
@@ -29,7 +33,8 @@
 	let confirmDelete = $state(false);
 	let deleting = $state(false);
 	let cloning = $state(false);
-	let cardEl = $state<HTMLElement>();
+	let menuEl = $state<HTMLElement>();
+	let menuButton = $state<HTMLButtonElement>();
 
 	const startup = $derived(server.startup_status);
 	const startupElapsed = $derived(startup ? formatElapsed(startup.activation_started_at) : null);
@@ -51,10 +56,13 @@
 	$effect(() => {
 		if (!menuOpen) return;
 		const onPointer = (e: PointerEvent) => {
-			if (e.target instanceof Node && !cardEl?.contains(e.target)) closeMenu();
+			if (e.target instanceof Node && !menuEl?.contains(e.target)) closeMenu();
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') closeMenu();
+			if (e.key === 'Escape') {
+				closeMenu();
+				menuButton?.focus();
+			}
 		};
 		// Defer attaching until after the opening click has fully settled.
 		const id = setTimeout(() => {
@@ -108,27 +116,73 @@
 	</svg>
 {/snippet}
 
-<article
-	bind:this={cardEl}
-	class="group relative flex flex-col gap-4 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5 transition-colors hover:border-[var(--color-line-strong)]"
->
-	<!-- Header: identity (link to detail) + state + menu -->
-	<header class="flex items-start justify-between gap-3">
-		<a
-			href={detailHref}
-			class="min-w-0 rounded-md outline-offset-4 transition-opacity hover:opacity-80"
-		>
-			<h3 class="truncate text-[15px] font-semibold text-[var(--color-ink)]">
-				{server.name}
-			</h3>
-			<p class="mt-0.5 truncate font-mono text-xs text-[var(--color-ink-dim)]">
-				{server.slug}
-			</p>
-		</a>
-		<div class="flex shrink-0 items-center gap-1.5">
-			<StatePill state={server.state} startupStatus={startup} />
-			<div class="relative">
+<tr class="server-row border-t border-line align-top text-sm text-ink-muted">
+	<td class="identity">
+		<a href={detailHref} class="block break-words font-semibold text-ink hover:underline">{server.name}</a>
+		{#if server.urls.mcp}
+			<div class="mt-1 flex min-w-0 items-center gap-2">
+				<code class="min-w-0 break-all text-xs" title={server.urls.mcp}>{server.urls.mcp}</code>
+				<CopyButton value={server.urls.mcp} label="MCP" text="Copy" />
+			</div>
+		{:else}
+			<span class="text-xs">MCP off</span>
+		{/if}
+		{#if server.transports.rest_openapi}<span class="text-xs">+ REST</span>{/if}
+	</td>
+	<td>
+		<StatePill state={startup ? 'starting' : server.state} />
+		{#if server.state === 'idle' && !startup}
+			<span class="mt-1 flex items-start gap-1 text-xs text-ink-muted">
+				<svg class="size-4 shrink-0 text-state-idle" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+					<path d="M3 1v17h14V1M10 1v8" /><rect x="6" y="9" width="8" height="7" rx="1" /><path d="M10 11v5" />
+				</svg>
+				parked · wakes on the next request
+			</span>
+		{/if}
+		{#if startup}
+			<StartupFloors status={startup} compact />
+			{#if startupElapsed || startupCountdown}
+				<p class="mt-1 text-xs">{startupElapsed ? `${startupElapsed} elapsed` : ''}
+					{#if startupCountdown} {startup.next_retry_at ? `retry in ${startupCountdown}` : `${startupCountdown} until timeout`}{/if}
+				</p>
+			{/if}
+			{#if startup.message}<p class="mt-1 break-words text-xs">{startup.message}</p>{/if}
+		{:else if server.last_error}
+			<p class="mt-1 break-words text-xs text-state-failed">{server.last_error}</p>
+		{/if}
+	</td>
+	<td><span class="mobile-label">Runner</span><RunnerBadge runner={server.runner} /></td>
+	<td class="tabular-nums"><span class="mobile-label">Tools</span>{server.tools_count}</td>
+	<td class="tabular-nums">
+		<span class="mobile-label">Calls · 24h</span>
+		{#if dailyCalls === undefined}
+			<span title="Usage unavailable"><span aria-hidden="true">—</span><span class="sr-only">Usage unavailable</span></span>
+		{:else}
+			{dailyCalls}
+		{/if}
+	</td>
+	<td>
+		<span class="mobile-label">Auth</span>
+		{#if server.auth === 'none' && server.enabled && server.no_auth_when_exposed === false}
+			<span>No auth provider</span>
+			<span class="block text-xs">Restricted in Expose mode</span>
+		{:else if server.auth === 'none'}
+			<span class="inline-flex items-center gap-1 whitespace-nowrap">
+				<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+					<rect x="3" y="10" width="15" height="11" rx="2" /><path d="M10 10V6a5 5 0 0 1 10 0" />
+				</svg>
+				No auth
+			</span>
+		{:else}
+			{server.auth === 'bearer' ? 'Bearer' : 'OAuth'}
+		{/if}
+	</td>
+	<td class="row-actions">
+		<div class="flex items-center justify-end gap-1">
+			<ServerActionButton {server} disabled={deleting || cloning} size="sm" {onchange} {onerror} />
+			<div bind:this={menuEl} class="relative">
 				<button
+					bind:this={menuButton}
 					type="button"
 					onclick={() => {
 						menuOpen = !menuOpen;
@@ -149,7 +203,7 @@
 				{#if menuOpen}
 					<div
 						role="menu"
-						class="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-elevated)] py-1"
+						class="absolute right-0 top-full z-20 mt-1 w-44 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-elevated)] py-1"
 					>
 						{#if !confirmDelete}
 							<a
@@ -192,6 +246,9 @@
 								</svg>
 								Edit
 							</a>
+							<div class="px-3 py-1">
+								<CopyMenu {server} align="end" />
+							</div>
 							{#if server.enabled}
 								<!-- Same restart as the detail page — one component, so the action means
 								     the same thing here. Only for a DESIRED server: a stopped one has no
@@ -296,70 +353,20 @@
 				{/if}
 			</div>
 		</div>
-	</header>
+	</td>
+</tr>
 
-	<!-- Meta row: runner, plus exposure only where it differs from the default (MCP on,
-	     REST off). An always-true green "MCP" on every card was decoration, not signal. -->
-	<div class="flex flex-wrap items-center gap-1.5">
-		<RunnerBadge runner={server.runner} />
-		{#if server.transports.rest_openapi}
-			<span
-				class="inline-flex items-center rounded-md border border-[var(--color-line)] bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-ink-muted)]"
-				>+ REST</span
-			>
-		{/if}
-		{#if !server.transports.mcp_http}
-			<span
-				class="inline-flex items-center rounded-md border border-dashed border-[var(--color-line-strong)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-ink-muted)]"
-				>MCP off</span
-			>
-		{/if}
-	</div>
-
-	{#if startup}
-		<div
-			class="flex flex-col gap-1 rounded-lg border px-3 py-2.5"
-			style="border-color: color-mix(in oklab, var(--color-state-starting) 30%, transparent); background-color: color-mix(in oklab, var(--color-state-starting) 8%, transparent);"
-		>
-			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-				<span class="text-xs font-medium text-[var(--color-ink)]">
-					{startupPhaseLabel(startup.phase)}
-				</span>
-				<span class="font-mono text-[11px] text-[var(--color-ink-dim)]">
-					attempt {startup.attempt}/{startup.max_attempts}
-				</span>
-			</div>
-			<p class="text-[11px] text-[var(--color-ink-dim)]">
-				{#if startupElapsed}{startupElapsed} elapsed{/if}
-				{#if startupElapsed && startupCountdown} · {/if}
-				{#if startupCountdown}
-					{startup.next_retry_at ? `retry in ${startupCountdown}` : `${startupCountdown} until timeout`}
-				{/if}
-			</p>
-			{#if startup.message}
-				<p class="font-mono text-[11px] leading-relaxed text-[var(--color-ink-muted)]">
-					{startup.message}
-				</p>
-			{/if}
-		</div>
-	{/if}
-
-	<!-- Error surface -->
-	{#if !startup && server.last_error}
-		<p
-			class="rounded-lg border border-[color-mix(in_oklab,var(--color-state-failed)_30%,transparent)] bg-[color-mix(in_oklab,var(--color-state-failed)_10%,transparent)] px-3 py-2 font-mono text-[11px] leading-relaxed text-[var(--color-state-failed)]"
-			title={server.last_error}
-		>
-			{server.last_error}
-		</p>
-	{/if}
-
-	<!-- Footer: the endpoint (raw URL, or a client's snippet) + start/stop -->
-	<footer
-		class="mt-auto flex items-center justify-between gap-2 border-t border-[var(--color-line)] pt-4"
-	>
-		<CopyMenu {server} />
-
-		<ServerActionButton {server} disabled={deleting || cloning} size="sm" {onchange} {onerror} />
-	</footer>
-</article>
+<style>
+	td { padding: 0.75rem 0.5rem; overflow-wrap: anywhere; }
+	td:first-child { padding-inline-start: 1rem; }
+	td:last-child { padding-inline-end: 1rem; }
+	.identity { width: 34%; max-width: 0; }
+	.mobile-label { display: none; }
+	@container servers (max-width: 54rem) {
+		.server-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem 1rem; padding: 1rem; }
+		td, td:first-child, td:last-child { padding: 0; }
+		.identity { grid-column: 1 / -1; width: auto; max-width: none; }
+		.mobile-label { display: inline; margin-right: 0.4rem; font-size: 0.75rem; }
+		.row-actions { grid-column: 1 / -1; }
+	}
+</style>
