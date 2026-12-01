@@ -18,7 +18,7 @@
 		] },
 		{ label: 'Observability', items: [
 			{ label: 'Usage', href: '/usage' },
-			{ label: 'Activity', href: '/usage#activity' }
+			{ label: 'Activity', href: '/activity' }
 		] },
 		{ label: 'Instance', items: [
 			{ label: 'Network', href: '/instance/network', admin: true },
@@ -33,8 +33,7 @@
 	const reference = [{ label: 'Help', href: '/help' }, { label: 'About', href: '/about' }];
 
 	function active(href: string) {
-		const { pathname, hash } = page.url;
-		if (pathname === '/usage') return href === (hash === '#activity' ? '/usage#activity' : '/usage');
+		const { pathname } = page.url;
 		if (pathname === '/settings/plugin-oauth') return href === '/instance/plugins';
 		if (pathname.startsWith('/catalog')) return href === '/catalog';
 		if (pathname.startsWith('/server/') || pathname === '/add') return href === '/';

@@ -51,6 +51,7 @@ from app.db import get_engine, init_db, repo
 from app.groups import registry as group_registry
 from app.groups.hub import GroupHub
 from app.groups.route import GroupDispatch
+from app.lifecycle import activity
 from app.lifecycle import delivery as lifecycle_delivery
 from app.lifecycle.router import router as lifecycle_router
 from app.plugins import controllers, controller_routes
@@ -369,6 +370,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_api.router, prefix="/api", dependencies=gated)
     app.include_router(controller_routes.router, prefix="/api", dependencies=gated)
     app.include_router(usage_api.router, prefix="/api", dependencies=gated)
+    app.include_router(activity.router, prefix="/api", dependencies=gated)
     app.include_router(lifecycle_router, prefix="/api", dependencies=gated)
     # Groups and user management are global, admin-owned surfaces (their routers
     # also declare require_admin themselves — defense in depth at include time).

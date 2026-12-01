@@ -1050,9 +1050,10 @@
 					<StatePill state={startup ? 'starting' : server.state} />
 					<RunnerBadge runner={server.runner} />
 				</div>
-				<p class="mt-1 truncate font-mono text-sm text-[var(--color-ink-dim)]">
-					{server.slug} · {server.owner_id ? `Owner ${server.owner_name || server.owner_id}` : 'Admin-owned'}
-				</p>
+				<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+					<span class="truncate font-mono text-ink-dim">{server.slug} · {server.owner_id ? `Owner ${server.owner_name || server.owner_id}` : 'Admin-owned'}</span>
+					<a href={'/activity?server=' + encodeURIComponent(server.id)} class="text-accent underline">Activity</a>
+				</div>
 			</div>
 
 			<div
