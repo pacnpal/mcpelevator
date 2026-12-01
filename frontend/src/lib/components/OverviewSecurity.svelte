@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { errorMessage, request, requireServerToken } from '#lib/api.js';
+	import { onDestroy } from 'svelte';
+	import { serverLabel } from '#lib/serverLabel.js';
 	import type { ServerSummary } from '#lib/types.js';
 
 	let { servers, onupdated }: {
@@ -18,12 +20,14 @@
 		};
 	}
 
+	const lifetime = new AbortController();
+	onDestroy(() => lifetime.abort());
 	let summary = $state<Summary | null | undefined>(undefined);
-	const affected = $derived(servers.filter(s =>
-		s.state === 'running' && !s.startup_status && s.accepts_unauthenticated_requests
-	));
+	const affected = $derived(servers
+		.filter(s => s.state === 'running' && !s.startup_status && s.accepts_unauthenticated_requests)
+		.map(s => ({ id: s.id, label: serverLabel(s, servers) })));
 	const unknown = $derived(servers.some(s => s.state === 'running' && s.accepts_unauthenticated_requests == null));
-	let reviewed = $state<Pick<ServerSummary, 'id' | 'name'>[] | null>(null);
+	let reviewed = $state<{ id: string; label: string }[] | null>(null);
 	let busy = $state(false);
 	let result = $state('');
 	let failures = $state<string[]>([]);
@@ -33,7 +37,7 @@
 		let timer: ReturnType<typeof setTimeout>;
 		async function refresh() {
 			try {
-				const next = await request<Summary>('/shell/summary?overview=true');
+				const next = await request<Summary>('/shell/summary?overview=true', { signal: lifetime.signal });
 				if (!cancelled) summary = next;
 			} catch {
 				if (!cancelled) summary = null;
@@ -46,7 +50,7 @@
 	});
 
 	function review() {
-		reviewed = affected.map(({ id, name }) => ({ id, name }));
+		reviewed = affected;
 		result = '';
 		failures = [];
 	}
@@ -57,10 +61,14 @@
 		busy = true;
 		const errors: string[] = [];
 		for (const server of targets) {
+			if (lifetime.signal.aborted) return;
 			try {
-				onupdated(await requireServerToken(server.id));
+				const updated = await requireServerToken(server.id, lifetime.signal);
+				if (lifetime.signal.aborted) return;
+				onupdated(updated);
 			} catch (error) {
-				errors.push(server.name + ': ' + errorMessage(error));
+				if (lifetime.signal.aborted) return;
+				errors.push(server.label + ': ' + errorMessage(error));
 			}
 		}
 		result = 'Protected ' + (targets.length - errors.length) + ' of ' + targets.length + (targets.length === 1 ? ' server.' : ' servers.');
@@ -84,7 +92,7 @@
 
 <div class="mt-3 border-t border-line pt-2">
 	{#if reviewed}
-		<p class="font-medium text-ink">Require a bearer token for {reviewed.map(s => s.name).join(', ')}?</p>
+		<p class="font-medium text-ink">Require a bearer token for {reviewed.map(s => s.label).join(', ')}?</p>
 		<p>Clients will need a valid token for these servers.</p>
 		<div class="mt-2 flex flex-wrap gap-2">
 			<button class="confirm" disabled={busy} onclick={protect}>{busy ? 'Applying…' : 'Confirm for ' + reviewed.length + (reviewed.length === 1 ? ' server' : ' servers')}</button>
@@ -92,7 +100,7 @@
 		</div>
 	{:else if affected.length}
 		<p class="font-medium text-state-unhealthy">Running without authentication</p>
-		<p class="break-words">{affected.map(s => s.name).join(', ')}</p>
+		<p class="break-words">{affected.map(s => s.label).join(', ')}</p>
 		<button class="mt-2" onclick={review}>Require a token</button>
 	{:else if unknown}
 		<p>Current server protection unavailable.</p>

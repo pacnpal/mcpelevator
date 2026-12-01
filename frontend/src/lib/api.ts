@@ -167,10 +167,12 @@ export async function request<T>(path: string, init?: RequestInit, withToken = t
 function jsonRequest<T>(
 	path: string,
 	method: string,
-	body: unknown
+	body: unknown,
+	signal?: AbortSignal
 ): Promise<T> {
 	return request<T>(path, {
 		method,
+		signal,
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify(body)
 	});
@@ -180,8 +182,8 @@ export function getHealth(): Promise<HealthResponse> {
 	return request<HealthResponse>('/health');
 }
 
-export function listServers(): Promise<ServerSummary[]> {
-	return request<ServerSummary[]>('/servers');
+export function listServers(signal?: AbortSignal): Promise<ServerSummary[]> {
+	return request<ServerSummary[]>('/servers', { signal });
 }
 
 /** `includeDocument`: also return an openapi server's stored document or a graphql
@@ -212,9 +214,9 @@ export function getServerUsage(id: string, days = 7): Promise<ServerUsage> {
  * @param days - Trailing window in days.
  * @returns Usage for the whole instance over that window.
  */
-export function getInstanceUsage(days = 7): Promise<InstanceUsage> {
+export function getInstanceUsage(days = 7, signal?: AbortSignal): Promise<InstanceUsage> {
 	const q = new URLSearchParams({ days: String(days) });
-	return request<InstanceUsage>(`/usage?${q.toString()}`);
+	return request<InstanceUsage>(`/usage?${q.toString()}`, { signal });
 }
 
 export function createServer(body: ServerCreate): Promise<ServerSummary> {
@@ -343,9 +345,9 @@ export function updateServer(
 }
 
 /** Apply the Overview confirmation only while the reviewed state still holds. */
-export function requireServerToken(id: string): Promise<ServerSummary> {
+export function requireServerToken(id: string, signal: AbortSignal): Promise<ServerSummary> {
 	return jsonRequest<ServerSummary>(
-		`/servers/${encodeURIComponent(id)}?if_unprotected_running=true`, 'PATCH', { auth_provider: 'bearer' }
+		`/servers/${encodeURIComponent(id)}?if_unprotected_running=true`, 'PATCH', { auth_provider: 'bearer' }, signal
 	);
 }
 

@@ -41,6 +41,7 @@
 		refreshSummary: () => { summaryRevision += 1; }
 	});
 	const loggedIn = $derived(auth?.authenticated ?? false);
+	const homeViewer = $derived(auth?.user ? JSON.stringify([auth.user.id, auth.user.role]) : null);
 	const inConsole = $derived(page.url.pathname !== '/login');
 	let drawer = $state<HTMLDialogElement>();
 	let drawerOpen = $state(false);
@@ -208,7 +209,15 @@
 			</dialog>
 		{/if}
 		<main class="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
-			{@render children()}
+			{#if page.url.pathname === '/'}
+				{#if homeViewer}
+					{#key homeViewer}{@render children()}{/key}
+				{:else}
+					<p role="status" class="text-sm text-ink-muted">Waiting for account information…</p>
+				{/if}
+			{:else}
+				{@render children()}
+			{/if}
 		</main>
 	</div>
 

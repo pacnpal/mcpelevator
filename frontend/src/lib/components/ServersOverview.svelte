@@ -55,7 +55,8 @@
 			{#each groups as group (group.state)}
 				<details>
 					<summary class="cursor-pointer rounded py-0.5">
-						<span>{labels[group.state]}</span> <strong class="float-right tabular-nums">{group.rows.length}</strong>
+						<span aria-hidden="true" class="mr-1.5 inline-block size-2 rounded-sm" style:background={group.color}></span>{labels[group.state]}
+						<strong class="float-right tabular-nums">{group.rows.length}</strong>
 					</summary>
 					<ul class="max-h-36 space-y-1 overflow-auto py-1 pl-4">
 						{#each group.rows as row (row.id)}
@@ -79,7 +80,7 @@
 			<p class="mt-1 font-semibold text-ink">{usage.tool_calls} {usage.tool_calls === 1 ? 'call' : 'calls'}</p>
 			{#if hours.length}
 				<div class="mt-3 border-b border-line-strong">
-					<UsageChart series={usage.series} bucketSeconds={usage.bucket_seconds} callsOnly {onsetBuckets} axis={false} height="h-16" />
+					<UsageChart series={usage.series} bucketSeconds={usage.bucket_seconds} timeZone="UTC" callsOnly {onsetBuckets} axis={false} height="h-16" />
 				</div>
 				<div class="flex justify-between pt-1 text-xs"><span>{utcTime(hours[0].bucket)} UTC</span><span>{utcTime(hours[hours.length - 1].bucket)} UTC</span></div>
 			{/if}
