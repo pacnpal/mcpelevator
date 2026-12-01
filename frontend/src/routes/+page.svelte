@@ -1,8 +1,10 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy } from 'svelte';
-	import { errorMessage, getInstanceUsage, listServers } from '#lib/api.js';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { serverLabel } from '#lib/serverLabel.js';
+	import { disableServer, enableServer, errorMessage, getInstanceUsage, listServers, restartServer } from '#lib/api.js';
 	import { getConsole } from '#lib/consoleAuth.js';
 	import {
 		PROBLEM_STATES,
@@ -20,8 +22,8 @@
 		type SortKey,
 		type StateFilter
 	} from '#lib/serverFilter.js';
-	import { pollingInterval } from '#lib/startup.js';
-	import type { InstanceUsage, Runner, ServerSummary } from '#lib/types.js';
+	import { pollingInterval, primaryServerAction } from '#lib/startup.js';
+	import type { InstanceUsage, ListedServer, Runner, ServerSummary } from '#lib/types.js';
 	import NotebookReview from '#lib/components/NotebookReview.svelte';
 	import ServerRow from '#lib/components/ServerRow.svelte';
 	import FirstClientChecklist from '#lib/components/FirstClientChecklist.svelte';
@@ -32,7 +34,7 @@
 	type LoadState = 'loading' | 'ready' | 'error';
 
 	const reviewId = $derived(page.url.searchParams.get('review'));
-	let servers = $state<ServerSummary[]>([]);
+	let servers = $state<ListedServer[]>([]);
 	let loadState = $state<LoadState>('loading');
 
 	// Search, filter and sort live in the URL query, so a filtered view can be
@@ -104,6 +106,130 @@
 	const visible = $derived(
 		sortServers(filterServers(servers, effective, me?.id ?? null), query.sort, weeklyCalls ?? {})
 	);
+	const scope = $derived(me ? JSON.stringify([me.id, me.role]) : null);
+	const selectable = $derived(visible.filter((server) =>
+		isAdmin || (me?.id != null && server.owner_id === me.id)
+	));
+	const selectableIds = $derived(new Set(selectable.map((server) => server.id)));
+	let selection = $state<{ scope: string | null; ids: string[]; anchor: string | null }>({
+		scope: null, ids: [], anchor: null
+	});
+	const checkedIds = $derived(new Set(selection.scope === scope ? selection.ids : []));
+	const selected = $derived(selectable.filter((server) => checkedIds.has(server.id)));
+	const operations = [
+		{ label: 'Start', enabled: false, request: enableServer },
+		{ label: 'Stop', enabled: true, request: disableServer },
+		{ label: 'Restart', enabled: true, request: restartServer }
+	] as const;
+	const available = $derived(selected.length
+		? operations.filter(operation => selected.every(server => canApply(operation, server)))
+		: []);
+	type Operation = (typeof operations)[number];
+	function canApply(operation: Operation, server: ListedServer) {
+		if (operation.enabled) return server.enabled;
+		return server.can_start === true && primaryServerAction(server) === 'start' && server.state !== 'running';
+	}
+	type Outcome = 'pending' | 'accepted' | 'failed' | 'skipped';
+	type BatchReport = {
+		scope: string;
+		label: Operation['label'];
+		rows: { id: string; name: string; outcome: Outcome; detail?: string }[];
+	};
+
+	const pendingServerActions = shell?.pendingServerActions ?? new SvelteSet<string>();
+	let bulkBusy = $state(false);
+	const pendingClones = new SvelteSet<string>();
+	let report = $state<BatchReport>();
+	const visibleReport = $derived(report?.scope === scope ? report : undefined);
+
+	beforeNavigate((navigation) => {
+		if (!bulkBusy || !visibleReport) return;
+		// Same-page filters stay usable, and an expired session still reaches sign-in.
+		const destination = navigation.to?.url.pathname;
+		if (!navigation.willUnload && destination === page.url.pathname) return;
+		if (navigation.type === 'goto' && destination === '/login') return;
+		navigation.cancel();
+		if (navigation.type !== 'leave') {
+			flashToast('Wait for the bulk server actions to finish before leaving.', 'info');
+		}
+	});
+
+	async function runBulk(operation: Operation) {
+		if (bulkBusy || pendingClones.size || !scope || !available.includes(operation)) return;
+		const actor = scope;
+		const targets: BatchReport['rows'] = selected.map((server) => {
+			const name = serverLabel(server, selectable);
+			return pendingServerActions.has(server.id)
+				? { id: server.id, name, outcome: 'skipped', detail: 'A server action is already in progress.' }
+				: { id: server.id, name, outcome: 'pending' };
+		});
+		report = { scope: actor, label: operation.label, rows: targets };
+		const reserved = targets.filter(row => row.outcome === 'pending');
+		for (const row of reserved) pendingServerActions.add(row.id);
+		bulkBusy = true;
+		try {
+			for (const row of report.rows) {
+				if (pollingStopped || scope !== actor) break;
+				if (row.outcome === 'skipped') continue;
+				// An earlier request may have waited while the view or the server changed.
+				const current = selectable.find((server) => server.id === row.id);
+				const checked = checkedIds.has(row.id);
+				if (!current || !checked || !canApply(operation, current)) {
+					row.outcome = 'skipped';
+					if (!current) row.detail = 'Server left the current view.';
+					else if (!checked) row.detail = 'Selection changed.';
+					else row.detail = 'This action is no longer available.';
+					continue;
+				}
+				try {
+					const next = await operation.request(row.id);
+					if (pollingStopped || scope !== actor) break;
+					applyUpdate(next);
+					row.outcome = 'accepted';
+				} catch (error) {
+					if (pollingStopped || scope !== actor) break;
+					row.outcome = 'failed';
+					row.detail = errorMessage(error);
+				}
+			}
+		} finally {
+			for (const row of reserved) pendingServerActions.delete(row.id);
+			bulkBusy = false;
+		}
+	}
+
+	function clearSelection() {
+		selection = { scope, ids: [], anchor: null };
+	}
+
+	$effect(() => {
+		if (selection.scope !== scope) {
+			report = undefined;
+			clearSelection();
+			return;
+		}
+		const ids = selection.ids.filter((id) => selectableIds.has(id));
+		const anchor = selection.anchor && selectableIds.has(selection.anchor) ? selection.anchor : null;
+		if (ids.length !== selection.ids.length || anchor !== selection.anchor) {
+			selection = { scope, ids, anchor };
+		}
+	});
+
+	function selectRow(id: string, checked: boolean, range: boolean) {
+		const end = selectable.findIndex((server) => server.id === id);
+		if (end < 0) return;
+		const anchor = selection.scope === scope ? selection.anchor : null;
+		const start = range ? selectable.findIndex((server) => server.id === anchor) : -1;
+		const from = start < 0 ? end : Math.min(start, end);
+		const until = start < 0 ? end : Math.max(start, end);
+		const ids = new Set(checkedIds);
+		for (const server of selectable.slice(from, until + 1)) {
+			if (checked) ids.add(server.id);
+			else ids.delete(server.id);
+		}
+		selection = { scope, ids: [...ids], anchor: start < 0 ? id : anchor };
+	}
+
 	// Each state's count under every other filter, so a chip says what picking it shows.
 	const stateCounts = $derived.by(() => {
 		const counts = Object.fromEntries(STATE_FILTERS.map((st) => [st, 0])) as Record<
@@ -224,8 +350,9 @@
 
 	// Replace a single server in-place after a toggle returns its fresh state.
 	function applyUpdate(next: ServerSummary) {
+		// Mutation responses omit the viewer’s Start decision. The next list poll supplies it.
 		mutationRevision += 1;
-		servers = servers.map((s) => (s.id === next.id ? next : s));
+		servers = servers.map((s) => (s.id === next.id ? { ...next, can_start: false } : s));
 		schedulePoll();
 	}
 
@@ -549,6 +676,50 @@
 			{/if}
 		</div>
 
+		<p class="sr-only" role="status">{selected.length ? `${selected.length} selected` : ''}</p>
+		{#if selected.length}
+			<div role="group" aria-label="Server selection" aria-busy={bulkBusy}
+				class="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface p-3">
+				<p class="text-sm font-semibold tabular-nums">{selected.length} selected</p>
+				{#each available as operation (operation.label)}
+					<button type="button" class="nav-item px-2.5 py-1.5 text-xs disabled:opacity-50"
+						disabled={bulkBusy || pendingClones.size > 0} onclick={() => runBulk(operation)}>{operation.label}</button>
+				{:else}
+					{#if !bulkBusy}
+						<p class="text-xs text-ink-muted">No action is available for every selected server.</p>
+					{/if}
+				{/each}
+				<button type="button" class="nav-item px-2.5 py-1.5 text-xs disabled:opacity-50"
+					disabled={bulkBusy} onclick={clearSelection}>Clear selection</button>
+			</div>
+		{/if}
+
+		{#if visibleReport}
+			<section aria-label="Server action results" class="rounded-xl border border-line bg-surface">
+				<div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+					<h2 class="text-sm font-semibold">{visibleReport.label} results</h2>
+					<p role="status" class="text-xs text-ink-muted">
+						{bulkBusy ? 'Applying requests…' : 'All requests processed.'}
+					</p>
+					<button type="button" class="nav-item px-2.5 py-1.5 text-xs disabled:opacity-50"
+						disabled={bulkBusy} onclick={() => (report = undefined)}>Dismiss results</button>
+				</div>
+				<ul class="divide-y divide-line">
+					{#each visibleReport.rows as row (row.id)}
+						<li class="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 py-2 text-xs">
+							<span class="break-all font-semibold">{row.name}</span>
+							{#if row.outcome === 'pending'}<span class="text-ink-muted">Pending</span>
+							{:else if row.outcome === 'accepted'}<span class="text-state-running">Request accepted</span>
+							{:else if row.outcome === 'failed'}<span class="text-state-failed">Failed</span>
+							{:else}<span class="text-ink-muted">Skipped</span>
+							{/if}
+							{#if row.detail}<span class="break-words text-ink-muted">{row.detail}</span>{/if}
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+
 		<!-- Server table -->
 		<h2 class="sr-only">{filtering ? 'Matching servers' : 'All servers'}</h2>
 		{#if visible.length === 0}
@@ -583,10 +754,32 @@
 							<ServerRow
 								{server}
 								dailyCalls={dailyCalls[server.id]}
+								{pendingServerActions}
+								{bulkBusy} {pendingClones}
 								onchange={applyUpdate}
 								ondelete={removeServer}
 								onerror={flashToast}
-							/>
+							>
+								{#snippet selection()}
+									{#if selectableIds.has(server.id)}
+										<label class="flex size-9 shrink-0 items-center justify-center rounded-lg hover:bg-surface-2">
+											<input
+												type="checkbox"
+												class="size-4 accent-accent"
+												aria-label={`Select ${serverLabel(server, selectable)}`}
+												checked={checkedIds.has(server.id)}
+												disabled={bulkBusy}
+												onclick={(event) => selectRow(server.id, event.currentTarget.checked, event.shiftKey)}
+												onkeydown={(event) => {
+													if (event.key !== ' ' || !event.shiftKey) return;
+													event.preventDefault();
+													if (!event.repeat) selectRow(server.id, !event.currentTarget.checked, true);
+												}}
+											/>
+										</label>
+									{/if}
+								{/snippet}
+							</ServerRow>
 						{/each}
 					</tbody>
 				</table>

@@ -10,6 +10,7 @@ type ConsoleContext = {
 	readControlPlaneEnforced: () => boolean | undefined;
 	refreshSummary: () => void;
 	firstClient?: FirstClientProgress;
+	readonly pendingServerActions?: Set<string>;
 };
 export const setConsole = (context: ConsoleContext) => setContext(key, context);
 export const getConsole = () => getContext<ConsoleContext | undefined>(key);

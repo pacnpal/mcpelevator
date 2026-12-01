@@ -5,7 +5,7 @@ import OverviewTestShell from './OverviewTestShell.svelte';
 import { page } from './login/fakePage.svelte';
 
 vi.mock('$app/state', async () => ({ page: (await import('./login/fakePage.svelte')).page }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
 
 const row = (name: string, state: string, accepts = false) => ({
 	id: name, slug: name, name, runner: 'remote', state, enabled: state !== 'stopped',

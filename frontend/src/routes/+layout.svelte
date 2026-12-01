@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { flushSync } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { SLOW_POLL_MS } from '#lib/startup.js';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ShellNavigation from '#lib/components/ShellNavigation.svelte';
@@ -40,14 +41,16 @@
 	let summaryRevision = $state(0);
 	const firstClient = new FirstClientProgress(() => auth?.user?.role === 'admin' ? summary?.first_client_setup : undefined);
 	const setupProgress = $derived(firstClient.progress);
+	const homeViewer = $derived(auth?.user ? JSON.stringify([auth.user.id, auth.user.role]) : null);
+	const pendingServerActions = $derived(homeViewer ? new SvelteSet<string>() : undefined);
 	setConsole({
+		get pendingServerActions() { return pendingServerActions; },
 		firstClient,
 		readUser: () => auth?.user ?? null,
 		readControlPlaneEnforced: () => auth?.enforced,
 		refreshSummary: () => { summaryRevision += 1; }
 	});
 	const loggedIn = $derived(auth?.authenticated ?? false);
-	const homeViewer = $derived(auth?.user ? JSON.stringify([auth.user.id, auth.user.role]) : null);
 	const inConsole = $derived(page.url.pathname !== '/login');
 	let userMenu: UserMenu;
 	let drawer = $state<HTMLDialogElement>();

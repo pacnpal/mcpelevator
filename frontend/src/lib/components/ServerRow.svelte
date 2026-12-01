@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import type { Snippet } from 'svelte';
 
 	import { cloneServer, deleteServer, errorMessage } from '#lib/api.js';
 	import { formatCountdown, formatElapsed } from '#lib/startup.js';
@@ -15,12 +16,20 @@
 	let {
 		server,
 		dailyCalls,
+		pendingServerActions,
+		bulkBusy = false,
+		pendingClones,
+		selection,
 		onchange,
 		ondelete,
 		onerror
 	}: {
 		server: ServerSummary;
 		dailyCalls?: number;
+		pendingServerActions?: Set<string>;
+		bulkBusy?: boolean;
+		pendingClones?: Set<string>;
+		selection?: Snippet;
 		/** Called with the updated summary after a successful primary action. */
 		onchange?: (next: ServerSummary) => void;
 		/** Called with the deleted server's id after a successful delete. */
@@ -33,6 +42,10 @@
 	let confirmDelete = $state(false);
 	let deleting = $state(false);
 	let cloning = $state(false);
+	let primaryBusy = $state(false);
+	let restartBusy = $state(false);
+	const cloneLocked = $derived(cloning || bulkBusy || pendingClones?.has(server.id));
+	const lifecycleLocked = $derived(pendingServerActions?.has(server.id) || primaryBusy || restartBusy || deleting || cloning);
 	let menuEl = $state<HTMLElement>();
 	let menuButton = $state<HTMLButtonElement>();
 
@@ -77,10 +90,13 @@
 	});
 
 	async function doClone() {
-		if (cloning) return;
+		if (cloneLocked) return;
+		const id = server.id;
+		const requests = pendingClones;
+		requests?.add(id);
 		cloning = true;
 		try {
-			const copy = await cloneServer(server.id);
+			const copy = await cloneServer(id);
 			closeMenu();
 			// Land on the copy so it can be reviewed/edited, then enabled.
 			await goto(`/server/${copy.id}`);
@@ -89,13 +105,17 @@
 		} finally {
 			// goto resolves `false` (no throw) when a navigation is aborted, so reset
 			// in finally — otherwise the Clone button could stay stuck disabled.
+			requests?.delete(id);
 			cloning = false;
 		}
 	}
 
 	async function doDelete() {
-		if (deleting) return;
+		if (lifecycleLocked) return;
 		deleting = true;
+		const id = server.id;
+		const requests = pendingServerActions;
+		requests?.add(id);
 		try {
 			await deleteServer(server.id);
 			ondelete?.(server.id);
@@ -103,8 +123,10 @@
 			const message =
 				err instanceof Error ? err.message : 'Failed to delete server';
 			onerror?.(message);
-			deleting = false;
 			closeMenu();
+		} finally {
+			deleting = false;
+			requests?.delete(id);
 		}
 	}
 </script>
@@ -118,16 +140,21 @@
 
 <tr class="server-row border-t border-line align-top text-sm text-ink-muted">
 	<td class="identity">
-		<a href={detailHref} class="block break-words font-semibold text-ink hover:underline">{server.name}</a>
-		{#if server.urls.mcp}
-			<div class="mt-1 flex min-w-0 items-center gap-2">
-				<code class="min-w-0 break-all text-xs" title={server.urls.mcp}>{server.urls.mcp}</code>
-				<CopyButton value={server.urls.mcp} label="MCP" text="Copy" />
+		<div class="flex min-w-0 items-start gap-1">
+			{@render selection?.()}
+			<div class="min-w-0 flex-1">
+				<a href={detailHref} class="block break-words font-semibold text-ink hover:underline">{server.name}</a>
+				{#if server.urls.mcp}
+					<div class="mt-1 flex min-w-0 items-center gap-2">
+						<code class="min-w-0 break-all text-xs" title={server.urls.mcp}>{server.urls.mcp}</code>
+						<span class="shrink-0 whitespace-nowrap"><CopyButton value={server.urls.mcp} label="MCP" text="Copy" /></span>
+					</div>
+				{:else}
+					<span class="text-xs">MCP off</span>
+				{/if}
+				{#if server.transports.rest_openapi}<span class="text-xs">+ REST</span>{/if}
 			</div>
-		{:else}
-			<span class="text-xs">MCP off</span>
-		{/if}
-		{#if server.transports.rest_openapi}<span class="text-xs">+ REST</span>{/if}
+		</div>
 	</td>
 	<td>
 		<StatePill state={startup ? 'starting' : server.state} />
@@ -179,7 +206,14 @@
 	</td>
 	<td class="row-actions">
 		<div class="flex items-center justify-end gap-1">
-			<ServerActionButton {server} disabled={deleting || cloning} size="sm" {onchange} {onerror} />
+			<ServerActionButton
+				{server}
+				bind:busy={primaryBusy}
+				disabled={lifecycleLocked}
+				size="sm"
+				{onchange}
+				{onerror}
+			/>
 			<div bind:this={menuEl} class="relative">
 				<button
 					bind:this={menuButton}
@@ -256,7 +290,8 @@
 								<RestartButton
 									target={{ kind: 'server', id: server.id }}
 									variant="menuitem"
-									disabled={cloning || deleting}
+									bind:busy={restartBusy}
+									disabled={lifecycleLocked}
 									onrestarted={(next) => {
 										closeMenu();
 										if (next) onchange?.(next);
@@ -269,7 +304,7 @@
 									type="button"
 									role="menuitem"
 									onclick={doClone}
-									disabled={cloning}
+									disabled={cloneLocked}
 									aria-busy={cloning}
 									class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--color-ink-muted)] transition hover:bg-[var(--color-surface-2)] hover:text-[var(--color-ink)] disabled:cursor-wait disabled:opacity-70"
 								>
@@ -298,7 +333,8 @@
 									type="button"
 									role="menuitem"
 									onclick={() => (confirmDelete = true)}
-									class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition hover:bg-[color-mix(in_oklab,var(--color-state-failed)_12%,transparent)]"
+									disabled={lifecycleLocked}
+									class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition hover:bg-[color-mix(in_oklab,var(--color-state-failed)_12%,transparent)] disabled:cursor-wait disabled:opacity-70"
 									style="color: var(--color-state-failed);"
 								>
 									<svg
@@ -326,7 +362,7 @@
 									<button
 										type="button"
 										onclick={doDelete}
-										disabled={deleting}
+										disabled={lifecycleLocked}
 										aria-busy={deleting}
 										class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition disabled:cursor-wait disabled:opacity-70"
 										style="background-color: var(--color-state-failed);"

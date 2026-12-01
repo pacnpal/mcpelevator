@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getConsole } from '#lib/consoleAuth.js';
 	// The one start/stop/retry control in the UI. Which of the three a server is offered
 	// is decided in exactly one place (`primaryServerAction`), and what pressing it does
 	// — the endpoint, the in-flight state, the wording — lives here, so the dashboard
@@ -44,12 +45,17 @@
 					: 'Start'
 	);
 
+	const shell = getConsole();
+	const reserved = $derived(shell?.pendingServerActions?.has(server.id));
+
 	async function run() {
-		if (busy || disabled) return;
+		const id = server.id;
+		const requests = shell?.pendingServerActions;
+		if (busy || disabled || requests?.has(id)) return;
+		requests?.add(id);
 		busy = true;
 		// Capture the target: this component is reused across same-route navigations
 		// (clone, sidebar), so the caller matches the response against the id it asked for.
-		const id = server.id;
 		try {
 			const next =
 				action === 'stop'
@@ -61,6 +67,7 @@
 		} catch (err) {
 			onerror?.(errorMessage(err));
 		} finally {
+			requests?.delete(id);
 			busy = false;
 		}
 	}
@@ -69,7 +76,7 @@
 <button
 	type="button"
 	onclick={run}
-	disabled={busy || disabled}
+	disabled={busy || disabled || reserved}
 	aria-busy={busy}
 	class="inline-flex shrink-0 items-center gap-1.5 rounded-lg font-semibold transition active:translate-y-px disabled:cursor-wait disabled:opacity-70 {size ===
 	'sm'

@@ -4,7 +4,7 @@ import Home from './OverviewTestShell.svelte';
 import { page } from './login/fakePage.svelte';
 
 vi.mock('$app/state', async () => ({ page: (await import('./login/fakePage.svelte')).page }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
 
 let component: ReturnType<typeof mount> | undefined;
 const heading = () => [...document.querySelectorAll('main h2')].find(h => h.textContent === 'Get your first client connected');

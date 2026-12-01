@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import Dashboard from './+page.svelte';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/?review=review-42') } }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
 
 const review = {
 	operation_id: 'review-42', status: 'pending', server_id: 'lab-a', blueprint: 'org/notebook',
