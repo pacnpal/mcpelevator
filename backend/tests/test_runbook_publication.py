@@ -367,3 +367,15 @@ def test_publication_is_ineligible_for_mcpb_download(gateway, approved):
     detail = gateway.get(path).json()
     download = gateway.get(f"{path}/mcpb")
     assert (detail["mcpb_exportable"], download.status_code) == (False, 400)
+
+
+def test_activity_records_each_committed_publication_revision_once(gateway, approved):
+    plan = preview(gateway).json()
+    first = commit(gateway, plan).json()
+    sid = first["id"]
+    edit = preview(gateway, edit={"server_id": sid, "revision": first["revision"]},
+                   input=inputs(title="Updated operations")).json()
+    commit(gateway, edit).raise_for_status()
+    commit(gateway, edit).raise_for_status()
+    history = gateway.get("/api/activity", params={"server_id": sid, "category": "config"}).json()
+    assert [event["label"] for event in history["events"]] == ["Configuration saved"] * 2

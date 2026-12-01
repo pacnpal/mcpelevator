@@ -92,6 +92,10 @@ def validate_at_startup(session: Session) -> None:
             ) from exc
 
 
+def _record_group_change(session: Session) -> None:
+    repo.record_config_save(session, ("groups",), defaults=runtime_settings.DEFAULTS)
+
+
 def write_group(session: Session, name: str, members: Members) -> dict[str, Members]:
     """Create or replace one group (referentially validated), returning the full
     registry. Structural validation/normalization (name grammar, dedupe) runs in
@@ -105,7 +109,7 @@ def write_group(session: Session, name: str, members: Members) -> dict[str, Memb
         validate_members(session, name, members)
         updated = dict(read(session))
         updated[name] = members
-        runtime_settings.write(session, {"groups": updated})
+        runtime_settings.write(session, {"groups": updated}, guard=_record_group_change)
         return read(session)
 
 
@@ -117,7 +121,7 @@ def delete_group(session: Session, name: str) -> bool:
         if name not in current:
             return False
         del current[name]
-        runtime_settings.write(session, {"groups": current})
+        runtime_settings.write(session, {"groups": current}, guard=_record_group_change)
         return True
 
 

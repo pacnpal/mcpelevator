@@ -245,7 +245,7 @@ def build(app: FastAPI) -> "_Gate":
             # carrying this call (see _refuse_self).
             raise ToolError(
                 "the built-in server can't turn itself off through its own connection; "
-                "use Settings or PATCH /api/settings"
+                "use Instance → Runtime or PATCH /api/settings"
             )
         return await api("PATCH", "/api/settings", json=changes.model_dump(exclude_unset=True))
 

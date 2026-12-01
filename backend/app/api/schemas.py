@@ -22,6 +22,7 @@ EffectiveAuthProvider = Literal["none", "bearer", "oauth"]
 StartupPhase = Literal[
     "queued", "checkout", "setup", "bridge", "readiness", "health", "retry_wait"
 ]
+StartupFloor = Literal["checkout", "setup", "bridge", "readiness", "health", "ready"]
 
 
 class Transports(BaseModel):
@@ -36,6 +37,7 @@ class Urls(BaseModel):
 
 class StartupStatus(BaseModel):
     phase: StartupPhase
+    floors: list[StartupFloor]
     attempt: int
     max_attempts: int
     activation_started_at: datetime

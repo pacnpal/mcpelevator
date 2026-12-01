@@ -66,6 +66,13 @@
       await new Promise(r => setTimeout(r, 800));
     })()
 
+# The serving fixture creates real lifecycle events during activation.
+- output: docs/screenshots/activity.png
+  url: http://localhost:8080/activity
+  width: 1440
+  wait_for: document.querySelector('ol[aria-label="Activity events"] time') !== null
+  wait: 400
+
 # Usage dashboard — totals, the series, the activity grid and the breakdown.
 # The demo traffic driven by screenshots-serve.sh is what fills it; wait for a
 # non-zero total so a capture can't land before the counters are read back.
@@ -136,23 +143,23 @@
   wait_for: document.querySelector('#idle-shutdown')
   wait: 400
 
-# Settings → Plugins — all three acquisition paths, available before a first sync.
+# Instance → Plugins — all three acquisition paths, available before a first sync.
 - output: docs/screenshots/settings-plugins.png
-  url: http://localhost:8080/settings?tab=plugins
+  url: http://localhost:8080/instance/plugins
   width: 1440
   wait_for: document.body.innerText.includes('Install from GitHub')
   wait: 400
 
-# Settings → Help — client URLs, common tasks, troubleshooting, docs.
+# Help — client URLs, common tasks, troubleshooting, docs.
 - output: docs/screenshots/settings-help.png
-  url: http://localhost:8080/settings?tab=help
+  url: http://localhost:8080/help
   width: 1440
   wait_for: document.body.innerText.includes('Connect a client')
   wait: 400
 
-# Settings → About — version, signed-in user, instance URL, project links.
+# About — version, signed-in user, instance URL, project links.
 - output: docs/screenshots/settings-about.png
-  url: http://localhost:8080/settings?tab=about
+  url: http://localhost:8080/about
   width: 1440
   wait_for: /v\d+\.\d+/.test(document.body.innerText) && document.body.innerText.includes('Instance URL')
   wait: 400

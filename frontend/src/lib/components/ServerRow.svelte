@@ -2,10 +2,11 @@
 	import { goto } from '$app/navigation';
 
 	import { cloneServer, deleteServer, errorMessage } from '#lib/api.js';
-	import { formatCountdown, formatElapsed, startupPhaseLabel } from '#lib/startup.js';
+	import { formatCountdown, formatElapsed } from '#lib/startup.js';
 	import type { ServerSummary } from '#lib/types.js';
 	import CopyButton from './CopyButton.svelte';
 	import CopyMenu from './CopyMenu.svelte';
+	import StartupFloors from './StartupFloors.svelte';
 	import RestartButton from './RestartButton.svelte';
 	import ServerActionButton from './ServerActionButton.svelte';
 	import RunnerBadge from './RunnerBadge.svelte';
@@ -139,11 +140,12 @@
 			</span>
 		{/if}
 		{#if startup}
-			<p class="mt-1 text-xs">{startupPhaseLabel(startup.phase)}</p>
-			<p class="mt-1 text-xs">attempt {startup.attempt}/{startup.max_attempts}
-				{#if startupElapsed} · {startupElapsed} elapsed{/if}
-				{#if startupCountdown} · {startup.next_retry_at ? `retry in ${startupCountdown}` : `${startupCountdown} until timeout`}{/if}
-			</p>
+			<StartupFloors status={startup} compact />
+			{#if startupElapsed || startupCountdown}
+				<p class="mt-1 text-xs">{startupElapsed ? `${startupElapsed} elapsed` : ''}
+					{#if startupCountdown} {startup.next_retry_at ? `retry in ${startupCountdown}` : `${startupCountdown} until timeout`}{/if}
+				</p>
+			{/if}
 			{#if startup.message}<p class="mt-1 break-words text-xs">{startup.message}</p>{/if}
 		{:else if server.last_error}
 			<p class="mt-1 break-words text-xs text-state-failed">{server.last_error}</p>
