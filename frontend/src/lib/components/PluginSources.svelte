@@ -111,7 +111,8 @@
 					{/if}
 					{#if installed.has(id)}
 						<a class="underline" href={'#plugin-'+id}>Manage installation</a>
-					{:else if entry.status === 'listed'}
+					{/if}
+					{#if entry.status === 'listed'}
 						<button class={button} disabled={busy} onclick={() => run(() => stage(entry))}>Stage {entry.version}</button>
 					{/if}
 				</div>

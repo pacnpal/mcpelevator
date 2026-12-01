@@ -148,12 +148,12 @@ it('checks the publisher, stages its update and waits for local grant approval',
 	}
 });
 
-it('groups registry listings by qualified ID and stages exactly the chosen version', async () => {
+it.each([false, true])('stages the chosen listed version and excludes withdrawn releases (already installed: %s)', async (alreadyInstalled) => {
 	const id = 'org.example/tool';
-	const first = {id, repository:'example/tools', version:'1.2.0', digest:'a'.repeat(64),
+	const first = {id, repository:'example/tools', tag:'v1.2.0', version:'1.2.0', digest:'a'.repeat(64),
 		contributions:[], runtime:'static', grants:[], host_api:'^1.0.0', dependencies:{},
 		reviewed_by:'Reviewer', status:'listed', summary:'First release'};
-	const newest = {...first,version:'1.10.0',digest:'b'.repeat(64),summary:'New release'};
+	const newest = {...first,tag:'v1.10.0',version:'1.10.0',digest:'b'.repeat(64),summary:'New release'};
 	const withdrawn = {...first,version:'2.0.0',digest:'c'.repeat(64),status:'withdrawn',reason:'Recalled'};
 	const installed = {...first,id:'another.tool/tool',digest:'d'.repeat(64)};
 	const snapshot = {synced_at:'2026-10-01',entries:[first,withdrawn,newest,installed]};
@@ -167,7 +167,9 @@ it('groups registry listings by qualified ID and stages exactly the chosen versi
 			staged.push(JSON.parse(String(init?.body)));
 			return new Response(null,{status:204});
 		}
-		return Response.json([{...installed,namespace:'another.tool', name:'tool', enabled:true}]);
+		const inventory = [{...installed,namespace:'another.tool',name:'tool',enabled:true}];
+		if (alreadyInstalled) inventory.push({...first,namespace:'org.example',name:'tool',enabled:true});
+		return Response.json(inventory);
 	});
 	const root = document.createElement('div');
 	const view = mount(Plugins,{target:root});
@@ -177,19 +179,22 @@ it('groups registry listings by qualified ID and stages exactly the chosen versi
 		button('Browse registries')!.click();
 		const selector = () => root.querySelector<HTMLSelectElement>('select[aria-label="Version of org.example/tool"]')!;
 		await vi.waitFor(() => expect(selector()?.value).toBe(newest.digest));
+		const listing = selector().closest('label')!.parentElement!;
+		const stage = (version: string) => [...listing.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Stage ' + version);
+		if (alreadyInstalled) expect(listing.querySelector('a[href="#plugin-org.example/tool"]')?.textContent).toBe('Manage installation');
 		expect([...selector().options].map(o=>o.textContent)).toEqual(['2.0.0 · Withdrawn','1.10.0','1.2.0']);
 		expect(Array.from(root.querySelectorAll('strong')).filter(n=>n.textContent===id)).toHaveLength(1);
 		expect(root.querySelector('a[href="#plugin-another.tool/tool"]')?.textContent).toBe('Manage installation');
 		selector().value=withdrawn.digest;
 		selector().dispatchEvent(new Event('change',{bubbles:true}));
 		await vi.waitFor(() => expect(root.textContent).toContain('Recalled'));
-		expect(button('Stage 2.0.0')).toBeUndefined();
+		expect(stage('2.0.0')).toBeUndefined();
 		const search=root.querySelector<HTMLInputElement>('input[type=search]')!;
 		search.value='1.2.0';
 		search.dispatchEvent(new Event('input',{bubbles:true}));
-		await vi.waitFor(() => expect(button('Stage 1.2.0')).toBeDefined());
-		button('Stage 1.2.0')!.click();
+		await vi.waitFor(() => expect(stage('1.2.0')).toBeDefined());
+		stage('1.2.0')!.click();
 		await vi.waitFor(() => expect(staged).toEqual([{registry:'example/registry',id,
-			url:first.repository,version:'1.2.0',digest:first.digest}]));
+			url:first.repository,tag:'v1.2.0',version:'1.2.0',digest:first.digest}]));
 	} finally { await unmount(view); vi.unstubAllGlobals(); }
 });
