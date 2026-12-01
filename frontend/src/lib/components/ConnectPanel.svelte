@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { createToken } from '#lib/api.js';
 	import { getConsole } from '#lib/consoleAuth.js';
 	import { BEARER_TOKEN_PLACEHOLDER, bearerCredential, installOptions, type InstallOption } from '#lib/install.js';
-	import { recipeInstallOptions } from '#lib/plugins.js';
+	import { recipesFor, recipeInstallOption, type ClientRecipe } from '#lib/plugins.js';
 	import type { ServerSummary } from '#lib/types.js';
 	import CopyButton from './CopyButton.svelte';
 
-	let { server }: { server: Pick<ServerSummary, 'id' | 'slug' | 'urls' | 'auth' | 'runner'> } = $props();
+	let { server }: { server: Pick<ServerSummary, 'id' | 'slug' | 'urls' | 'auth' | 'runner' | 'owner_id'> } = $props();
 	const uid = $props.id();
 	const shell = getConsole();
 	const controlPlaneEnforced = $derived(shell?.readControlPlaneEnforced());
@@ -16,11 +17,52 @@
 	const serverId = $derived(server.id);
 	const auth = $derived(server.auth);
 	const recipeContext = $derived({ endpoint, serverId, auth });
-	type RecipeResult = { context: typeof recipeContext; options: InstallOption[]; failed?: boolean };
+	type RecipeResult = { context: typeof recipeContext; recipes: ClientRecipe[]; failed?: boolean };
 	let pluginResult = $state.raw<RecipeResult>();
 	let pendingContext = $state.raw<typeof recipeContext>();
+	const viewer = $derived(shell?.readUser());
+	const canMint = $derived(!!endpoint && auth === 'bearer' && !!viewer &&
+		(viewer.role === 'admin' || (!!viewer.id && viewer.id === server.owner_id)) &&
+		(server.runner !== 'mcpelevator' || controlPlaneEnforced === false));
+	// A poll can replace the user or server object without changing this view.
+	const mintScope = $derived(canMint
+		? JSON.stringify([serverId, endpoint, server.owner_id, server.runner, viewer?.id, viewer?.role])
+		: null);
+	let pendingMint = $state.raw<AbortController>();
+	let minted = $state('');
+	let mintError = $state('');
+
+	function forgetToken() {
+		pendingMint?.abort();
+		pendingMint = undefined;
+		minted = '';
+		mintError = '';
+	}
+
+	$effect.pre(() => {
+		void mintScope;
+		return forgetToken;
+	});
+
+	async function mint() {
+		if (!canMint || pendingMint || minted) return;
+		const controller = new AbortController();
+		pendingMint = controller;
+		mintError = '';
+		try {
+			const result = await createToken(server.slug + ' client', serverId, controller.signal);
+			if (controller.signal.aborted) return;
+			minted = result.token;
+			shell?.refreshSummary();
+		} catch {
+			if (!controller.signal.aborted) mintError = 'Could not confirm token creation. Check Tokens before trying again.';
+		} finally {
+			if (pendingMint === controller) pendingMint = undefined;
+		}
+	}
 	let retryButton = $state<HTMLButtonElement>();
-	const pluginOptions = $derived(pluginResult?.context === recipeContext ? pluginResult.options : []);
+	const pluginOptions = $derived(pluginResult?.context === recipeContext
+		? pluginResult.recipes.map(recipe => recipeInstallOption(recipe, minted)) : []);
 	const pluginsUnavailable = $derived(pluginResult?.context === recipeContext && pluginResult.failed);
 	const pluginsLoading = $derived(pendingContext === recipeContext);
 
@@ -37,15 +79,15 @@
 		pendingContext = context;
 		let result: RecipeResult;
 		try {
-			result = { context, options: await recipeInstallOptions(context.serverId) };
+			result = { context, recipes: await recipesFor(context.serverId) };
 		} catch {
-			result = { context, options: [], failed: true };
+			result = { context, recipes: [], failed: true };
 		}
 		if (pendingContext !== context || recipeContext !== context) return;
 		pendingContext = undefined;
 		const focused = document.activeElement;
 		const selectedPluginRemoved = active?.key.startsWith('plugin:') &&
-			!result.options.some(option => pluginKey(option) === active.key);
+			!result.recipes.some(recipe => 'plugin:' + recipe.id === active.key);
 		const restoreFocus = (!result.failed && focused === retryButton) ||
 			(selectedPluginRemoved && tabOrPanelContainsFocus(activeIndex, focused));
 		if (selectedPluginRemoved) chosen = undefined;
@@ -59,7 +101,7 @@
 
 	const builtIn = $derived.by(() => {
 		const grouped = new Map<string, InstallOption[]>();
-		for (const option of installOptions(server, controlPlaneEnforced)) {
+		for (const option of installOptions(server, controlPlaneEnforced, minted || undefined)) {
 			const matched = grouped.get(option.label);
 			if (matched) matched.push(option);
 			else grouped.set(option.label, [option]);
@@ -109,7 +151,7 @@
 	}
 </script>
 
-<svelte:window onfocus={() => void refreshPlugins()} />
+<svelte:window onpagehide={forgetToken} onfocus={() => void refreshPlugins()} />
 <svelte:document onvisibilitychange={() => {
 	if (document.visibilityState === 'visible') void refreshPlugins();
 }} />
@@ -134,10 +176,27 @@
 				>{client.label}</button>
 			{/each}
 		</div>
-		{#if auth === 'bearer'}
+		{#if minted}
+			<div class="flex min-w-0 flex-col items-start gap-2">
+				<p class="text-xs text-ink-muted">This token is shown once. Save it before leaving this view.</p>
+				<code class="max-w-full select-all font-mono text-xs text-ink [overflow-wrap:anywhere]">{minted}</code>
+				<div class="flex flex-wrap items-center gap-2">
+					<CopyButton value={minted} label="server" kind="token" text="Copy token" />
+					<button type="button" class="nav-item px-2.5 py-1.5 text-xs" onclick={forgetToken}>Hide token</button>
+				</div>
+			</div>
+		{:else if auth === 'bearer'}
 			<p class="text-xs text-ink-muted">
 				Replace <code class="font-mono text-ink">{BEARER_TOKEN_PLACEHOLDER}</code> where shown with {bearerCredential(server.runner, controlPlaneEnforced)}.
 			</p>
+			{#if canMint}
+				<button type="button" class="nav-item self-start px-2.5 py-1.5 text-xs" disabled={!!pendingMint} onclick={mint}>
+					{pendingMint ? 'Creating token…' : 'Create a token for this server'}
+				</button>
+			{/if}
+			{#if mintError}<p role="alert" class="text-xs">{mintError} <a class="underline" href="/tokens">Tokens</a></p>{/if}
+		{:else if auth === 'oauth'}
+			<p class="text-xs text-ink-muted">Connect with an OAuth-capable client and sign in with your identity provider when prompted.</p>
 		{/if}
 		{#each clients as client, index (client.key)}
 			<div

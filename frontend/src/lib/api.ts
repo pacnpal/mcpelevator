@@ -582,8 +582,8 @@ export function listTokens(): Promise<TokenInfo[]> {
  * immediately. `scope` is `'all'` (every bearer-protected server) or a server id
  * to restrict the token to that one server.
  */
-export function createToken(name: string, scope = 'all'): Promise<TokenCreated> {
-	return jsonRequest<TokenCreated>('/tokens', 'POST', { name, scope });
+export function createToken(name: string, scope = 'all', signal?: AbortSignal): Promise<TokenCreated> {
+	return jsonRequest<TokenCreated>('/tokens', 'POST', { name, scope }, signal);
 }
 
 /** Revoke a token by id. */

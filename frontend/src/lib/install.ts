@@ -76,7 +76,8 @@ export function bearerCredential(runner: ServerSummary['runner'] | undefined, co
 
 export function installOptions(
 	server: Pick<ServerSummary, 'slug' | 'urls' | 'auth'> & Partial<Pick<ServerSummary, 'runner'>>,
-	controlPlaneEnforced?: boolean
+	controlPlaneEnforced?: boolean,
+	bearerToken = BEARER_TOKEN_PLACEHOLDER
 ): InstallOption[] {
 	const { mcp } = server.urls;
 	const name = server.slug;
@@ -89,7 +90,7 @@ export function installOptions(
 		// Bearer-protected servers reject unauthenticated clients, so each snippet
 		// carries the Authorization header with a placeholder for the user's token
 		// (tokens are shown once at creation and can't be read back here).
-		const tokenHeader = `Bearer ${BEARER_TOKEN_PLACEHOLDER}`;
+		const tokenHeader = `Bearer ${bearerToken}`;
 		const claudeAuth = bearer ? ` --header "Authorization: ${tokenHeader}"` : '';
 		// Streamable-HTTP entry for clients that speak remote MCP natively
 		// (mcpServers, VS Code, Codex JSON, etc.).
@@ -155,6 +156,7 @@ export function installOptions(
 
 		// — OpenAI —
 		const codexTokenEnv = 'MCPE_TOKEN';
+		const codexEnvSetup = bearerToken === BEARER_TOKEN_PLACEHOLDER ? '' : `export ${codexTokenEnv}=${shellQuote(bearerToken)}\n`;
 		const codexCredential = server.runner === 'mcpelevator'
 			? bearerCredential(server.runner, controlPlaneEnforced)
 			: 'your server token';
@@ -166,7 +168,7 @@ export function installOptions(
 				? `Set ${codexTokenEnv} to ${codexCredential} in the environment running Codex.`
 				: undefined,
 			value: bearer
-				? `codex mcp add ${qName} --url ${qMcp} --bearer-token-env-var ${codexTokenEnv}`
+				? `${codexEnvSetup}codex mcp add ${qName} --url ${qMcp} --bearer-token-env-var ${codexTokenEnv}`
 				: `codex mcp add ${qName} --url ${qMcp}`
 		});
 		out.push({
