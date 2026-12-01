@@ -2,7 +2,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ServerSummary, StartupStatus } from '#lib/types.js';
-import ServerCard from './ServerCard.svelte';
+import ServerRow from './ServerRow.svelte';
 
 const api = vi.hoisted(() => ({
 	cloneServer: vi.fn(),
@@ -49,9 +49,10 @@ function summary(overrides: Partial<ServerSummary> = {}): ServerSummary {
 let dispose: (() => void) | undefined;
 
 function render(server: ServerSummary, onchange = vi.fn()) {
-	const target = document.createElement('div');
-	document.body.append(target);
-	const component = mount(ServerCard, { target, props: { server, onchange } });
+	const table = document.createElement('table');
+	const target = table.createTBody();
+	document.body.append(table);
+	const component = mount(ServerRow, { target, props: { server, onchange } });
 	flushSync();
 	dispose = () => void unmount(component);
 	return { target, onchange };
@@ -72,7 +73,7 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-describe('ServerCard startup actions', () => {
+describe('ServerRow startup actions', () => {
 	it('shows the active phase over stale runtime state and offers Stop', async () => {
 		const server = summary({
 			state: 'failed',

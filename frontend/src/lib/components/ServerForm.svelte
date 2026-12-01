@@ -362,6 +362,24 @@
 	let accessOpen = $state(seed.runner === 'mcpelevator');
 
 	let envRows = $state<EnvRow[]>(seed.envRows);
+
+	// Compare editable values only, across all form tabs. A reverted change is clean.
+	export function draftSnapshot() {
+		return JSON.stringify([
+			name, slug, runner, command, argsText, runArgsText, pkg, extraArgsText,
+			transport, baseUrl, openapiDocument, specPasted, schemaSource, graphqlSchema, schemaUrl,
+			setupScript, oauth, oauthScopes, oauthClientId, oauthClientSecret, oauthClientMode,
+			oauthRemoveSecret, cwd, repoUrl, repoRef, postCloneScript, pinMcp1, mcpHttp,
+			restOpenapi, normalizeSchemaDialect, serializeClientRequests, attachStderrOnError,
+			idleTimeoutText, startTimeoutText, repoBuildTimeoutText, healthMode, healthTool,
+			healthArgsText, healthCommand, healthIntervalText, authProvider,
+			envRows.map(row => [row.key, submittedEnvValue(row), row.secret])
+		]);
+	}
+	let baseline = untrack(draftSnapshot);
+	export function hasUnsavedChanges() { return draftSnapshot() !== baseline; }
+	export function markSaved(snapshot: string) { baseline = snapshot; }
+
 	let envSeq = seed.envRows.length;
 
 	// ---- Sync helpers ---------------------------------------------------------
@@ -800,11 +818,15 @@
 		document.getElementById(`srv-tab-${tab}`)?.focus();
 	}
 
+	function submittedEnvValue(row: EnvRow) {
+		return row.hidden && row.value === '' ? HIDDEN_ENV : row.value;
+	}
+
 	function buildEnv(): Record<string, string> {
 		const out: Record<string, string> = {};
 		for (const row of envRows) {
 			const k = row.key.trim();
-			if (k) out[k] = row.hidden && row.value === '' ? HIDDEN_ENV : row.value;
+			if (k) out[k] = submittedEnvValue(row);
 		}
 		return out;
 	}

@@ -38,7 +38,7 @@ it('opens and cites the selected passage when two papers share a title', async (
 		(element) => element.textContent?.includes(label)
 	);
 	try {
-		await vi.waitFor(() => expect(target.textContent).toContain('Configuration'));
+		await vi.waitFor(() => expect(target.textContent).toContain('Endpoints'));
 		expect(button('Browse library')).toBeDefined();
 		button('Browse library')!.click();
 		await vi.waitFor(() => expect(button(tide)).toBeDefined());
