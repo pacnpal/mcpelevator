@@ -35,6 +35,8 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
 
 Expand a state to see its servers. The 24-hour calls chart marks recorded unhealthy transitions, with hourly counts and the first onset time in UTC. Security posture lists running servers that currently accept unauthenticated requests. Choose **Require a token** and confirm the named servers to switch them to bearer authentication.
 
+[First-run setup](docs/screenshots/first-client.png) guides an administrator through adding a Server, starting it, copying its URL, connecting a client and protecting the endpoint with a token.
+
 ![Servers dashboard — Memory, Filesystem, Time and a remote proxy running, one stopped, each with runner badge and copy/start/stop controls](docs/screenshots/servers.png)
 
 <table>

@@ -5,7 +5,8 @@
 		value,
 		label,
 		kind = 'URL',
-		text
+		text,
+		oncopied
 	}: {
 		value: string | null;
 		/** Which endpoint or client this is, for the accessible name. */
@@ -13,6 +14,7 @@
 		kind?: 'URL' | 'command' | 'configuration' | 'token';
 		/** Visible button text; defaults to `label`. */
 		text?: string;
+		oncopied?: (value: string) => void;
 	} = $props();
 
 	let result = $state<'copied' | 'failed' | null>(null);
@@ -23,7 +25,9 @@
 	async function copy(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
 		if (!value) return;
 		const container = event.currentTarget.closest<HTMLElement>('dialog[open]') ?? document.body;
-		result = (await writeClipboard(value, container)) ? 'copied' : 'failed';
+		const copiedValue = value;
+		result = (await writeClipboard(copiedValue, container)) ? 'copied' : 'failed';
+		if (result === 'copied') oncopied?.(copiedValue);
 		clearTimeout(timer);
 		timer = setTimeout(() => (result = null), 1400);
 	}

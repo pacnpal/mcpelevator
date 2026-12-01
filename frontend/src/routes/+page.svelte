@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { onDestroy } from 'svelte';
 	import { errorMessage, getInstanceUsage, listServers } from '#lib/api.js';
-	import { getConsoleUser } from '#lib/consoleAuth.js';
+	import { getConsole } from '#lib/consoleAuth.js';
 	import {
 		PROBLEM_STATES,
 		RUNNER_LABEL,
@@ -24,6 +24,7 @@
 	import type { InstanceUsage, Runner, ServerSummary } from '#lib/types.js';
 	import NotebookReview from '#lib/components/NotebookReview.svelte';
 	import ServerRow from '#lib/components/ServerRow.svelte';
+	import FirstClientChecklist from '#lib/components/FirstClientChecklist.svelte';
 	import ServersOverview from '#lib/components/ServersOverview.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
 	import { exportFilename, exportServers, saveJson } from '#lib/serverExport.js';
@@ -47,8 +48,9 @@
 		const q = query.q;
 		if (ownNavigations === 0) search = q;
 	});
-	const readUser = getConsoleUser();
-	const me = $derived(readUser?.());
+	const shell = getConsole();
+	const me = $derived(shell?.readUser());
+	const firstClient = shell?.firstClient;
 	const lifetime = new AbortController();
 	onDestroy(() => lifetime.abort());
 	const isAdmin = $derived(me?.role === 'admin');
@@ -325,7 +327,11 @@
 	</div>
 
 	{#if loadState === 'ready'}
-		<ServersOverview {servers} usage={dailyUsage} onupdated={applyUpdate} />
+		{#if firstClient && firstClient.progress !== undefined}
+			<FirstClientChecklist {firstClient} progress={firstClient.progress} server={servers.find(server => server.id === firstClient.setup?.server_id)} onupdated={applyUpdate} />
+		{:else}
+			<ServersOverview {servers} usage={dailyUsage} onupdated={applyUpdate} />
+		{/if}
 	{/if}
 
 	<!-- Content states -->

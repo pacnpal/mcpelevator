@@ -12,6 +12,7 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import get_settings
 
+FIRST_CLIENT_PENDING = "first_client_pending"
 _engine = None
 
 
@@ -45,9 +46,16 @@ def init_db() -> None:
     from app.db import models  # noqa: F401
 
     engine = get_engine()
+    fresh = not inspect(engine).get_table_names()
     SQLModel.metadata.create_all(engine)
     _add_missing_columns(engine)
     _create_missing_indexes(engine)
+    # A pre-checklist installation may have deleted every server and usage bucket.
+    if fresh:
+        from app.db.repo import setting_set_many
+
+        with Session(engine) as session:
+            setting_set_many(session, {FIRST_CLIENT_PENDING: True})
 
 
 def _sql_literal(value: Any) -> str:
