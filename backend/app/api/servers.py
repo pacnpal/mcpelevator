@@ -382,8 +382,9 @@ async def shell_summary(
         state, _, _, _, _, startup = _observed_state(server, request.app.state.supervisor, session)
         if state in ("failed", "unhealthy") and startup is None:
             attention += 1
+        # Advertised transport flags do not establish protection.
         if (
-            server.enabled and (server.mcp_http or server.rest_openapi)
+            server.enabled
             and provider_name(server, default) == "none"
             and not (server.runner == BUILTIN_RUNNER and enforced)
             and not profile_key(server)
