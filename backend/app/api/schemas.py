@@ -829,6 +829,8 @@ class CatalogServer(BaseModel):
     status: str = "active"
     registry_types: list[str] = []
     installable: bool = False  # at least one stdio package maps to a supported runner
+    # Optional provider assessment of tool-definition quality on a 0–5 scale.
+    quality_score: Optional[float] = Field(default=None, ge=0, le=5)
     repository_url: Optional[str] = None
     web_url: Optional[str] = None
 
