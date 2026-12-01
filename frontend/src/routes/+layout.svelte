@@ -198,12 +198,12 @@
 	<div class="flex flex-1">
 		{#if auth?.user}
 			<aside class="hidden w-64 shrink-0 border-r border-line bg-surface md:block">
-				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} sso={Boolean(auth.sso?.enabled)} />
+				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} tokenCount={summary?.token_count} userCount={summary?.user_count} sso={Boolean(auth.sso?.enabled)} />
 			</aside>
 			<dialog bind:this={drawer} onclose={() => (drawerOpen = false)} aria-label="Jump to page" class="shell-drawer">
 				{#if drawerOpen}
 				<button type="button" class="m-3 rounded-lg border border-line px-3 py-1.5" onclick={() => drawer?.close()}>Close navigation</button>
-				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} sso={Boolean(auth.sso?.enabled)} onfollow={() => drawer?.close()} />
+				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} tokenCount={summary?.token_count} userCount={summary?.user_count} sso={Boolean(auth.sso?.enabled)} onfollow={() => drawer?.close()} />
 				{/if}
 			</dialog>
 		{/if}

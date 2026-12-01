@@ -8,11 +8,13 @@
 	// navigation. SvelteKit's load URL deliberately excludes that information.
 	const destination = $derived.by(() => {
 		const url = page.url;
-		if (url.pathname !== '/settings' || url.searchParams.get('tab') !== 'groups') return null;
+		if (url.pathname !== '/settings') return null;
+		const tab = url.searchParams.get('tab') || 'tokens';
+		if (!['groups', 'tokens', 'users', 'sso'].includes(tab)) return null;
 		const params = new URLSearchParams(url.search);
 		params.delete('tab');
 		const query = params.toString();
-		return '/groups' + (query ? '?' + query : '') + url.hash;
+		return '/' + tab + (query ? '?' + query : '') + url.hash;
 	});
 
 	$effect(() => {
