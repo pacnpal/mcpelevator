@@ -16,14 +16,14 @@ const tools = [
 	{ name: 'lookup', description: 'Read a weather station' },
 	{ name: 'radar', description: 'Measure rainfall' }
 ];
-function render(url: string, call?: () => Promise<Response>) {
+function render(url: string, call?: () => Promise<Response>, auth = 'none') {
 	page.url = new URL(url, 'http://localhost');
 	vi.stubGlobal('fetch', async (url: string) => {
 		if (url.endsWith('/tools/forecast/call') && call) return call();
 		if (url === '/api/auth/status') return Response.json({});
 		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab' || url === '/api/servers/other') return Response.json({
 			id: url.endsWith('/other') ? 'other' : 'lab', slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: 'command', command: 'weather',
-			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth: 'none',
+			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth,
 			tools, tools_count: 3, urls: { mcp: 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
 		});
 		return new Response(null, {status: 404});
@@ -186,4 +186,15 @@ it.each([false, true])('gives the next Server its own first reveal, respecting r
 		flushSync();
 		expect(strip.querySelector('.ready-doors')).toBeNull();
 	}
+});
+
+it.each([
+	['bearer', 'Tokens', '/tokens'],
+	['oauth', 'Server auth', '/instance/server-auth#oauth-resource-server'],
+	['none', 'Server auth', '/instance/server-auth#default-auth']
+])('links %s connection guidance to its canonical controls', async (auth, text, destination) => {
+	render('/server/lab', undefined, auth);
+	await vi.waitFor(() => expect(document.querySelector('#connect')).toBeTruthy());
+	const links = [...document.querySelectorAll<HTMLAnchorElement>('#connect a')];
+	expect(links.find(link => link.textContent.trim() === text)?.getAttribute('href')).toBe(destination);
 });
