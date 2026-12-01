@@ -33,6 +33,9 @@
 	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 	let root = $state<HTMLElement>();
 	let trigger = $state<HTMLButtonElement>();
+	let panel = $state<HTMLElement>();
+	const viewportMargin = 12;
+	let horizontalShift = $state(0);
 
 	// Where the panel opens and how tall it may be. The menu can be long (many
 	// clients), so a fixed upward open clips above the viewport for cards near the
@@ -44,9 +47,8 @@
 	function measure() {
 		if (!trigger || typeof window === 'undefined') return;
 		const rect = trigger.getBoundingClientRect();
-		const margin = 12;
-		const spaceAbove = rect.top - margin;
-		const spaceBelow = window.innerHeight - rect.bottom - margin;
+		const spaceAbove = rect.top - viewportMargin;
+		const spaceBelow = window.innerHeight - rect.bottom - viewportMargin;
 		// Prefer opening upward (the trigger usually sits at a card's bottom), but
 		// flip down when there's meaningfully more room below.
 		if (spaceAbove >= spaceBelow) {
@@ -55,6 +57,14 @@
 		} else {
 			placement = 'down';
 			maxH = Math.max(160, Math.min(448, spaceBelow));
+		}
+
+		if (root && panel) {
+			const anchor = root.getBoundingClientRect();
+			const width = panel.getBoundingClientRect().width;
+			const left = align === 'start' ? anchor.left : anchor.right - width;
+			const rightLimit = document.documentElement.clientWidth - width - viewportMargin;
+			horizontalShift = Math.max(viewportMargin, Math.min(left, rightLimit)) - left;
 		}
 	}
 
@@ -100,6 +110,7 @@
 	// click settles first).
 	$effect(() => {
 		if (!open) return;
+		measure();
 		const onPointer = (e: PointerEvent) => {
 			if (e.target instanceof Node && !root?.contains(e.target)) open = false;
 		};
@@ -219,6 +230,7 @@
 		     to the viewport so a long list never spills off-screen. -->
 		<div
 			id={panelId}
+			bind:this={panel}
 			class="absolute z-30 w-72 overflow-y-auto rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-elevated)] py-1"
 			class:left-0={align === 'start'}
 			class:right-0={align === 'end'}
@@ -226,7 +238,9 @@
 			class:mb-1.5={placement === 'up'}
 			class:top-full={placement === 'down'}
 			class:mt-1.5={placement === 'down'}
-			style="max-height: {maxH}px;"
+			style:max-height={`${maxH}px`}
+			style:max-width={`calc(100vw - ${2 * viewportMargin}px)`}
+			style:translate={`${horizontalShift}px 0`}
 		>
 			{#each direct as opt (opt.label)}
 				{@render item(opt)}

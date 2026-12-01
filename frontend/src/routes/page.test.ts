@@ -175,6 +175,23 @@ it('marks only endpoints with no effective auth with an open lock and a readable
 	expect(auth('secure')?.textContent).toContain('OAuth');
 });
 
+it('names the provider and Expose restriction separately for enabled and disabled servers', async () => {
+	servers = [
+		{ ...server('open', 'running'), no_auth_when_exposed: true },
+		{ ...server('built-in', 'running'), runner: 'mcpelevator', no_auth_when_exposed: false },
+		{ ...server('disabled', 'stopped'), no_auth_when_exposed: false }
+	];
+	await render('http://localhost/');
+	const open = cell('open', 'Auth');
+	expect(open?.querySelector('svg')).toBeTruthy();
+	expect(open?.textContent).toContain('No auth');
+	const protectedEndpoint = cell('built-in', 'Auth');
+	expect(protectedEndpoint?.textContent).toContain('No auth provider');
+	expect(protectedEndpoint?.textContent).toContain('Restricted in Expose mode');
+	expect(protectedEndpoint?.querySelector('svg')).toBeNull();
+	expect(cell('disabled', 'Auth')?.textContent).not.toContain('Restricted in Expose mode');
+});
+
 it('shows the parked glyph and wake explanation alongside the idle state', async () => {
 	servers[0].state = 'idle';
 	servers[0].enabled = true;

@@ -161,7 +161,10 @@
 	</td>
 	<td>
 		<span class="mobile-label">Auth</span>
-		{#if server.auth === 'none'}
+		{#if server.auth === 'none' && server.enabled && server.no_auth_when_exposed === false}
+			<span>No auth provider</span>
+			<span class="block text-xs">Restricted in Expose mode</span>
+		{:else if server.auth === 'none'}
 			<span class="inline-flex items-center gap-1 whitespace-nowrap">
 				<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
 					<rect x="3" y="10" width="15" height="11" rx="2" /><path d="M10 10V6a5 5 0 0 1 10 0" />
