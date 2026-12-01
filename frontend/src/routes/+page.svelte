@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { getAuthStatus, getInstanceUsage, listServers } from '#lib/api.js';
+	import { onDestroy } from 'svelte';
+	import { errorMessage, getInstanceUsage, listServers } from '#lib/api.js';
+	import { getConsole } from '#lib/consoleAuth.js';
 	import {
 		PROBLEM_STATES,
 		RUNNER_LABEL,
@@ -19,10 +21,13 @@
 		type StateFilter
 	} from '#lib/serverFilter.js';
 	import { pollingInterval } from '#lib/startup.js';
-	import type { AuthUser, Runner, ServerSummary } from '#lib/types.js';
+	import type { InstanceUsage, Runner, ServerSummary } from '#lib/types.js';
 	import NotebookReview from '#lib/components/NotebookReview.svelte';
 	import ServerRow from '#lib/components/ServerRow.svelte';
+	import FirstClientChecklist from '#lib/components/FirstClientChecklist.svelte';
+	import ServersOverview from '#lib/components/ServersOverview.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
+	import { exportFilename, exportServers, saveJson } from '#lib/serverExport.js';
 
 	type LoadState = 'loading' | 'ready' | 'error';
 
@@ -43,7 +48,11 @@
 		const q = query.q;
 		if (ownNavigations === 0) search = q;
 	});
-	let me = $state<AuthUser | null>(null);
+	const shell = getConsole();
+	const me = $derived(shell?.readUser());
+	const firstClient = shell?.firstClient;
+	const lifetime = new AbortController();
+	onDestroy(() => lifetime.abort());
 	const isAdmin = $derived(me?.role === 'admin');
 	// Offered to admins only, and only when there's more than one owner to pick.
 	const owners = $derived(isAdmin ? ownerOptions(servers, me?.id ?? null) : []);
@@ -57,25 +66,30 @@
 	$effect(() => {
 		if (query.sort !== 'used' || weeklyCalls !== null) return;
 		weeklyCalls = {};
-		getInstanceUsage(7)
-			.then((u) => (weeklyCalls = Object.fromEntries(u.servers.map((r) => [r.server_id, r.tool_calls]))))
-			.catch(() => flashToast('Could not load usage, so most used falls back to name.'));
+		getInstanceUsage(7, lifetime.signal)
+			.then((u) => {
+				if (!lifetime.signal.aborted) weeklyCalls = Object.fromEntries(u.servers.map((r) => [r.server_id, r.tool_calls]));
+			})
+			.catch(() => {
+				if (!lifetime.signal.aborted) flashToast('Could not load usage, so most used falls back to name.');
+			});
 	});
 
 	// The one-day rollup is scoped to the viewer and includes quiet servers. Refresh
 	// it independently so an expensive aggregation cannot hold up lifecycle polling.
-	let dailyCalls = $state<Record<string, number>>({});
+	let dailyUsage = $state<InstanceUsage | null | undefined>(undefined);
+	const dailyCalls = $derived(Object.fromEntries((dailyUsage?.servers ?? []).map((s) => [s.server_id, s.tool_calls])));
 	const hasServers = $derived(servers.length > 0);
 	$effect(() => {
-		if (!hasServers) return;
+		if (loadState !== 'ready') return;
 		let cancelled = false;
 		let timer: ReturnType<typeof setTimeout>;
 		async function refresh() {
 			try {
-				const usage = await getInstanceUsage(1);
-				if (!cancelled) dailyCalls = Object.fromEntries(usage.servers.map((s) => [s.server_id, s.tool_calls]));
+				const usage = await getInstanceUsage(1, lifetime.signal);
+				if (!cancelled) dailyUsage = usage;
 			} catch {
-				if (!cancelled) dailyCalls = {};
+				if (!cancelled) dailyUsage = null;
 			} finally {
 				if (!cancelled) timer = setTimeout(refresh, 60_000);
 			}
@@ -139,6 +153,29 @@
 		return on ? rest : [...rest, ...items];
 	}
 
+	// Export what's on screen: every server, or just the filtered list. Secret values
+	// never leave the backend; the file names the ones to set again after an import.
+	let exporting = $state(false);
+	async function exportList() {
+		if (exporting) return;
+		const ids = filtering ? visible.map((s) => s.id) : undefined;
+		if (ids && ids.length === 0) return;
+		exporting = true;
+		try {
+			const doc = await exportServers(ids, lifetime.signal);
+			if (lifetime.signal.aborted) return;
+			saveJson(exportFilename(), doc);
+			const n = doc.servers.length;
+			let msg = `Exported ${n} ${n === 1 ? 'server' : 'servers'}`;
+			if (doc.omitted.length) msg += ` · left out ${doc.omitted.map((o) => `${o.name} (${o.reason})`).join(', ')}`;
+			flashToast(msg, 'info');
+		} catch (err) {
+			if (!lifetime.signal.aborted) flashToast(errorMessage(err), 'error');
+		} finally {
+			exporting = false;
+		}
+	}
+
 	function clearFilters() {
 		search = '';
 		setQuery({ q: '', states: [], runners: [], owner: '' });
@@ -161,12 +198,12 @@
 		const revision = mutationRevision;
 		if (!silent) loadState = 'loading';
 		try {
-			const result = await listServers();
-			if (revision !== mutationRevision) return;
+			const result = await listServers(lifetime.signal);
+			if (lifetime.signal.aborted || revision !== mutationRevision) return;
 			servers = result;
 			loadState = 'ready';
 		} catch (err) {
-			if (!silent) {
+			if (!silent && !lifetime.signal.aborted) {
 				loadState = 'error';
 				const detail = err instanceof Error ? err.message : 'Unknown error';
 				flashToast(`Could not reach the backend — ${detail}`);
@@ -200,12 +237,6 @@
 		flashToast(removed ? `Deleted ${removed.name}` : 'Server deleted');
 		schedulePoll();
 	}
-
-	$effect(() => {
-		getAuthStatus()
-			.then((status) => (me = status.user))
-			.catch(() => undefined);
-	});
 
 	$effect(() => {
 		pollingStopped = false;
@@ -251,25 +282,57 @@
 		</div>
 
 		{#if hasServers}
-			<a
-				href="/add"
-				class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-semibold text-[var(--color-accent-ink)] transition active:translate-y-px hover:bg-[var(--color-accent-strong)]"
-			>
-				<svg
-					class="size-4"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2.5"
-					stroke-linecap="round"
-					aria-hidden="true"
+			<div class="flex items-center gap-2">
+				<button
+					type="button"
+					onclick={exportList}
+					disabled={exporting || (filtering && visible.length === 0)}
+					aria-busy={exporting}
+					title="Download these servers' configs as JSON. Secret values are left out."
+					class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-sm font-medium text-[var(--color-ink)] transition active:translate-y-px hover:border-[var(--color-line-strong)] disabled:cursor-not-allowed disabled:opacity-50"
 				>
-					<path d="M12 5v14M5 12h14" />
-				</svg>
-				Add server
-			</a>
+					<svg
+						class="size-4"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+					</svg>
+					{exporting ? 'Exporting' : filtering ? `Export ${visible.length} shown` : 'Export all'}
+				</button>
+				<a
+					href="/add"
+					class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-semibold text-[var(--color-accent-ink)] transition active:translate-y-px hover:bg-[var(--color-accent-strong)]"
+				>
+					<svg
+						class="size-4"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2.5"
+						stroke-linecap="round"
+						aria-hidden="true"
+					>
+						<path d="M12 5v14M5 12h14" />
+					</svg>
+					Add server
+				</a>
+			</div>
 		{/if}
 	</div>
+
+	{#if loadState === 'ready'}
+		{#if firstClient && firstClient.progress !== undefined}
+			<FirstClientChecklist {firstClient} progress={firstClient.progress} server={servers.find(server => server.id === firstClient.setup?.server_id)} onupdated={applyUpdate} />
+		{:else}
+			<ServersOverview {servers} usage={dailyUsage} onupdated={applyUpdate} />
+		{/if}
+	{/if}
 
 	<!-- Content states -->
 	{#if loadState === 'loading'}

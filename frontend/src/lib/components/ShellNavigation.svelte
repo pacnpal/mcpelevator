@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 
-	let { admin, attention, groupCount, tokenCount, userCount, sso, onfollow }: {
-		admin: boolean; attention?: number; groupCount?: number; tokenCount?: number; userCount?: number; sso: boolean; onfollow?: () => void
+	let { admin, setupProgress, attention, groupCount, tokenCount, userCount, sso, onfollow }: {
+		admin: boolean; setupProgress?: number; attention?: number; groupCount?: number; tokenCount?: number; userCount?: number; sso: boolean; onfollow?: () => void
 	} = $props();
 	type Link = { label: string; href: string; admin?: boolean };
 	const sections: { label: string; items: Link[] }[] = [
@@ -18,29 +18,23 @@
 		] },
 		{ label: 'Observability', items: [
 			{ label: 'Usage', href: '/usage' },
-			{ label: 'Activity', href: '/usage#activity' }
+			{ label: 'Activity', href: '/activity' }
 		] },
 		{ label: 'Instance', items: [
 			{ label: 'Network', href: '/instance/network', admin: true },
 			{ label: 'Server auth', href: '/instance/server-auth', admin: true },
 			{ label: 'Runtime', href: '/instance/runtime', admin: true },
-			{ label: 'Plugins', href: '/settings?tab=plugins', admin: true }
+			{ label: 'Plugins', href: '/instance/plugins', admin: true }
 		] }
 	];
 	const visible = $derived(sections.map(section => ({
 		label: section.label, items: section.items.filter(link => admin || !link.admin)
 	})).filter(section => section.items.length));
-	const reference = [{ label: 'Help', href: '/settings?tab=help' }, { label: 'About', href: '/settings?tab=about' }];
+	const reference = [{ label: 'Help', href: '/help' }, { label: 'About', href: '/about' }];
 
 	function active(href: string) {
-		const { pathname, searchParams, hash } = page.url;
-		if (pathname === '/settings') {
-			const tab = '/settings?tab=' + searchParams.get('tab');
-			const known = [...visible.flatMap(section => section.items), ...reference];
-			return href === (known.some(link => link.href === tab) ? tab : '/tokens');
-		}
-		if (pathname === '/usage') return href === (hash === '#activity' ? '/usage#activity' : '/usage');
-		if (pathname === '/settings/plugin-oauth') return href === '/settings?tab=plugins';
+		const { pathname } = page.url;
+		if (pathname === '/settings/plugin-oauth') return href === '/instance/plugins';
 		if (pathname.startsWith('/catalog')) return href === '/catalog';
 		if (pathname.startsWith('/server/') || pathname === '/add') return href === '/';
 		return pathname === href;
@@ -51,8 +45,11 @@
 	{#snippet item(link: Link)}
 		<a href={link.href} onclick={onfollow} aria-current={active(link.href) ? 'page' : undefined} class="shell-link">
 			<span>{link.label}</span>
-			{#if link.href === '/' && attention}
-				<span class="text-xs text-state-unhealthy">{attention} {attention === 1 ? 'needs' : 'need'} attention</span>
+			{#if link.href === '/' && (setupProgress !== undefined || attention)}
+				<span class="flex flex-col items-end text-xs">
+					{#if setupProgress !== undefined}<span class="tabular-nums text-accent">Setup {setupProgress} of 5</span>{/if}
+					{#if attention}<span class="text-state-unhealthy">{attention} {attention === 1 ? 'needs' : 'need'} attention</span>{/if}
+				</span>
 			{:else if link.href === '/groups' && groupCount !== undefined}
 				<span class="font-mono text-xs text-ink-dim tabular-nums">{groupCount}</span>
 			{:else if link.href === '/tokens' && tokenCount !== undefined}

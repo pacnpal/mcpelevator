@@ -50,11 +50,14 @@ def check_approval(bundle, peers, pin, session):
 
 
 def save(session, principal, changes):
+    authored_keys = tuple(changes)
+
     def guard(s):
         if not admin_now(s, principal):
             raise HTTPException(403, "Admin role required")
+        repo.record_config_save(s, authored_keys)
 
-    for key in tuple(changes):
+    for key in authored_keys:
         if key.startswith(PIN_PREFIX):
             identity = key.removeprefix(PIN_PREFIX)
             row = controllers.read(session, identity)

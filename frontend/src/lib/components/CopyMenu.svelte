@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { writeClipboard } from '#lib/clipboard.js';
+	import { getConsole } from '#lib/consoleAuth.js';
 	import { installOptions, INSTALL_GROUP_ORDER, type InstallOption } from '#lib/install.js';
 	import RecipeMenu from './RecipeMenu.svelte';
 	import type { ServerSummary } from '#lib/types.js';
@@ -15,7 +16,8 @@
 
 	const panelId = $props.id();
 
-	const all = $derived(installOptions(server));
+	const shell = getConsole();
+	const all = $derived(installOptions(server, shell?.readControlPlaneEnforced()));
 	// The bare endpoint URL is what most people want, so it leads the menu on its own
 	// rather than trailing the client list under "Generic".
 	const direct = $derived(all.filter((o) => o.group === 'Generic' && o.kind === 'url'));

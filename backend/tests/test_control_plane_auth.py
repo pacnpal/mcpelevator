@@ -13,6 +13,7 @@ from sqlmodel import Session
 
 from conftest import LOOPBACK, mint_token as _mint
 
+from app.config import get_settings
 from app.db import get_engine, init_db, repo
 from app.main import app
 from app.registry import settings as runtime_settings
@@ -181,7 +182,11 @@ def test_bootstrap_prints_recovery_notice_when_token_already_exists(capsys):
         out = capsys.readouterr().out
         assert "control-plane auth is ON" in out
         assert "An admin token already exists" in out
-        assert "Settings → Security" in out
+        assert "log in with the one you saved" in out
+        assert "MCPE_ADMIN_TOKEN to a known value" in out
+        assert "rotate it from Access → Tokens" in out
+        assert f"Log in at:  {get_settings().base_url}/login" in out
+        assert "Admin token (shown once" not in out
     finally:
         _reset()
 

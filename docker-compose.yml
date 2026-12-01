@@ -12,9 +12,9 @@ services:
     # authenticating proxy in front of /api.
     #
     # LAN access for a self-hosted box (Unraid / NAS): turn on the `allow_private_lan`
-    # setting (Settings → "Allow access from devices on your local network") so a
-    # private-IP-literal Host from a private-network peer passes the guard, and reach
-    # it at http://<box-lan-ip>:8080. For that peer check to see the REAL client IP,
+    # setting in Instance → Network ("Allow access from devices on your local network").
+    # A private-IP-literal Host from a private-network peer passes the guard. Connect
+    # at http://<box-lan-ip>:8080. For that peer check to see the REAL client IP,
     # use HOST networking (see the network_mode block below) — with bridge + port
     # publishing Docker masquerades every client to the gateway IP, so the peer gate
     # can no longer tell a LAN client from a public one and you'd lean entirely on the
@@ -35,8 +35,8 @@ services:
       - mcpe-data:/data
       # --- Docker runner (opt-in) ------------------------------------------------------
       # The `docker` runner launches MCP servers packaged as images. It is OFF by default
-      # (Settings → "Docker runner", or MCPE_DOCKER_RUNNER=true below) and the CLI is inert
-      # until enabled. Pick ONE isolation model:
+      # (Instance → Runtime → "Enable the Docker runner", or MCPE_DOCKER_RUNNER=true below).
+      # The CLI is inert until enabled. Pick ONE isolation model:
       #
       # (A) SIBLING containers (simplest) — mount the host's Docker socket. This is
       #     ROOT-EQUIVALENT on the host (anything that can talk to the socket is host root),

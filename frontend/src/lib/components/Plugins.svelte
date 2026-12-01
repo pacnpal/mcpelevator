@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { revealFragment } from '#lib/revealFragment.js';
 	import PluginController from './PluginController.svelte';
 	import PluginSources from './PluginSources.svelte';
 	import ManagedPlugin from './ManagedPlugin.svelte';
@@ -77,7 +78,7 @@
 
 <section id="plugins" class="space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
 	<div class="flex flex-wrap items-center justify-between gap-2">
-		<h2 class="font-semibold">Plugins</h2>
+		<h1 class="text-2xl font-semibold tracking-tight text-ink">Plugins</h1>
 		{#if !report?.recovery_mode && report?.managed?.some(item => item.selected)}
 			<button class="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm" disabled={busy}
 				onclick={checkUpdates}>{checking ? 'Checking for updates…' : 'Check for updates'}</button>
@@ -110,7 +111,7 @@
 	{/each}
 	{#each rows.filter(row => !report?.managed?.some(p => p.id === row.namespace + '/' + row.name)) as row (row.namespace + '/' + row.name)}
 		<div class="space-y-2 border-t border-[var(--color-line)] pt-3 text-sm">
-			<h3 class="font-medium" id={'plugin-'+row.namespace+'/'+row.name} tabindex="-1">{row.namespace}/{row.name} · {row.version}</h3>
+			<h3 {@attach revealFragment} class="font-medium" id={'plugin-'+row.namespace+'/'+row.name} tabindex="-1">{row.namespace}/{row.name} · {row.version}</h3>
 			<p class="break-all">SHA-256 <code>{row.digest}</code></p>
 			<p>Supplied by operator mount</p>
 			{@render recoveryInfo(row.namespace+'/'+row.name)}

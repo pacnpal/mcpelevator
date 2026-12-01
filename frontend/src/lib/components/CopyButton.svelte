@@ -4,13 +4,17 @@
 	let {
 		value,
 		label,
-		text
+		kind = 'URL',
+		text,
+		oncopied
 	}: {
 		value: string | null;
-		/** Which endpoint this is (e.g. "MCP"), for the accessible name. */
+		/** Which endpoint or client this is, for the accessible name. */
 		label: string;
+		kind?: 'URL' | 'command' | 'configuration' | 'token';
 		/** Visible button text; defaults to `label`. */
 		text?: string;
+		oncopied?: (value: string) => void;
 	} = $props();
 
 	let result = $state<'copied' | 'failed' | null>(null);
@@ -21,7 +25,9 @@
 	async function copy(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
 		if (!value) return;
 		const container = event.currentTarget.closest<HTMLElement>('dialog[open]') ?? document.body;
-		result = (await writeClipboard(value, container)) ? 'copied' : 'failed';
+		const copiedValue = value;
+		result = (await writeClipboard(copiedValue, container)) ? 'copied' : 'failed';
+		if (result === 'copied') oncopied?.(copiedValue);
 		clearTimeout(timer);
 		timer = setTimeout(() => (result = null), 1400);
 	}
@@ -33,8 +39,8 @@
 	type="button"
 	onclick={copy}
 	{disabled}
-	aria-label={value ? `Copy ${label} URL` : `${label} URL unavailable`}
-	title={value ?? `${label} URL unavailable`}
+	aria-label={value ? `Copy ${label} ${kind}` : `${label} ${kind} unavailable`}
+	title={value ?? `${label} ${kind} unavailable`}
 	class="group inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink-muted)] transition active:translate-y-px enabled:hover:border-[var(--color-line-strong)] enabled:hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-40"
 >
 	{#if result === 'copied'}
@@ -69,7 +75,7 @@
 	{/if}
 </button>
 <span class="sr-only" aria-live="polite">
-	{#if result === 'copied'}{label} URL copied
-	{:else if result === 'failed'}Could not copy {label} URL
+	{#if result === 'copied'}{label} {kind} copied
+	{:else if result === 'failed'}Could not copy {label} {kind}
 	{/if}
 </span>

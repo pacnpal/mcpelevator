@@ -11,6 +11,7 @@
 	import { completeOauthPopup } from '#lib/oauthPopup.js';
 	import favicon from '#lib/assets/favicon.svg';
 	import HealthDot from '#lib/components/HealthDot.svelte';
+	import { FirstClientProgress } from '#lib/firstClient.svelte.js';
 	import { setConsole } from '#lib/consoleAuth.js';
 	import { build } from '#lib/build.svelte.js';
 	import UserMenu from '#lib/components/UserMenu.svelte';
@@ -36,11 +37,16 @@
 	let auth = $state<AuthStatus | null>(null);
 	let summary = $state<ShellSummary | null>(null);
 	let summaryRevision = $state(0);
+	const firstClient = new FirstClientProgress(() => auth?.user?.role === 'admin' ? summary?.first_client_setup : undefined);
+	const setupProgress = $derived(firstClient.progress);
 	setConsole({
+		firstClient,
 		readUser: () => auth?.user ?? null,
+		readControlPlaneEnforced: () => auth?.enforced,
 		refreshSummary: () => { summaryRevision += 1; }
 	});
 	const loggedIn = $derived(auth?.authenticated ?? false);
+	const homeViewer = $derived(auth?.user ? JSON.stringify([auth.user.id, auth.user.role]) : null);
 	const inConsole = $derived(page.url.pathname !== '/login');
 	let drawer = $state<HTMLDialogElement>();
 	let drawerOpen = $state(false);
@@ -121,6 +127,7 @@
 </svelte:head>
 
 <svelte:window
+	onstorage={event => firstClient.onstorage(event)}
 	onkeydown={(event) => {
 		if (auth?.user && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
 			event.preventDefault();
@@ -167,7 +174,7 @@
 		<div class="ml-auto flex items-center gap-2">
 			{#if auth?.user}
 				<button class="nav-item top-bar-control hidden px-3 md:inline-flex" aria-label="Jump to page" onclick={openDrawer}>Jump to <kbd>⌘K</kbd></button>
-				<a href="/settings?tab=help" class="nav-item top-bar-control px-2.5" aria-label="Help">Help</a>
+				<a href="/help" class="nav-item top-bar-control px-2.5" aria-label="Help">Help</a>
 			{/if}
 			<UserMenu {loggedIn} {logout} />
 		</div>
@@ -198,17 +205,25 @@
 	<div class="flex flex-1">
 		{#if auth?.user}
 			<aside class="hidden w-64 shrink-0 border-r border-line bg-surface md:block">
-				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} tokenCount={summary?.token_count} userCount={summary?.user_count} sso={Boolean(auth.sso?.enabled)} />
+				<ShellNavigation {setupProgress} admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} tokenCount={summary?.token_count} userCount={summary?.user_count} sso={Boolean(auth.sso?.enabled)} />
 			</aside>
 			<dialog bind:this={drawer} onclose={() => (drawerOpen = false)} aria-label="Jump to page" class="shell-drawer">
 				{#if drawerOpen}
 				<button type="button" class="m-3 rounded-lg border border-line px-3 py-1.5" onclick={() => drawer?.close()}>Close navigation</button>
-				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} tokenCount={summary?.token_count} userCount={summary?.user_count} sso={Boolean(auth.sso?.enabled)} onfollow={() => drawer?.close()} />
+				<ShellNavigation {setupProgress} admin={auth.user.role === 'admin'} attention={summary?.attention} groupCount={summary?.group_count} tokenCount={summary?.token_count} userCount={summary?.user_count} sso={Boolean(auth.sso?.enabled)} onfollow={() => drawer?.close()} />
 				{/if}
 			</dialog>
 		{/if}
 		<main class="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
-			{@render children()}
+			{#if page.url.pathname === '/'}
+				{#if homeViewer}
+					{#key homeViewer}{@render children()}{/key}
+				{:else}
+					<p role="status" class="text-sm text-ink-muted">Waiting for account information…</p>
+				{/if}
+			{:else}
+				{@render children()}
+			{/if}
 		</main>
 	</div>
 

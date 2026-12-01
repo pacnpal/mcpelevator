@@ -8,6 +8,7 @@ real running / failed / stopped state instead of an empty first-run screen.
 
 | File | Page |
 | --- | --- |
+| `first-client.png` | First-run checklist on an empty installation |
 | `servers.png` | Dashboard — supervised servers with live state |
 | `servers-mobile.png` | Dashboard at phone width |
 | `add-server.png` | Add-a-server form |
@@ -29,8 +30,9 @@ Locally:
 ```bash
 make build                              # -> frontend/build
 cd backend && uv sync && cd ..
-bash scripts/screenshots-serve.sh       # backend up on :8080 + demo servers seeded
-shot-scraper multi shots.yml --retina   # writes the PNGs here
+bash scripts/screenshots-serve.sh       # populated demo on :8080, fresh install on :8081
+shot-scraper multi shots.yml --retina
+bash scripts/screenshots-serve.sh --stop # stops both backends and removes their fixture data
 ```
 
 The shot definitions live in [`shots.yml`](../../shots.yml); the seed/serve logic

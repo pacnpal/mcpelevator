@@ -289,6 +289,10 @@ describe('chart data', () => {
 		expect(tickLabel('not-a-date', true)).toBe('not-a-date');
 	});
 
+	it('keeps an explicitly UTC hourly axis on the same midnight as the overview', () => {
+		expect(tickLabel('2026-05-02T00:00:00Z', true, 'UTC')).toBe('00:00');
+	});
+
 	it('names a daily bucket by its UTC day, not the reader’s', () => {
 		// A daily bucket is anchored at UTC midnight and holds that whole UTC day.
 		// Rendered locally, every reader west of UTC would see the day before while

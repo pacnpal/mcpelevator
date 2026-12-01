@@ -4,6 +4,7 @@
 	import { guardServerDraft } from '#lib/serverEditGuard.js';
 	import { page } from '$app/state';
 	import {
+		ApiError,
 		clearServerCache,
 		cloneServer,
 		deleteServer,
@@ -22,7 +23,8 @@
 		hasActiveStartup,
 		IDLE_SERVER_MESSAGE,
 		pollingInterval,
-		startupPhaseLabel
+		startupPhaseLabel,
+		startupProgress
 	} from '#lib/startup.js';
 	import { HIDDEN_ENV } from '#lib/types.js';
 	import type { ServerDetail, ServerTool, ServerUsage, ToolOverride } from '#lib/types.js';
@@ -30,9 +32,11 @@
 	import AccountSetup from '#lib/components/AccountSetup.svelte';
 	import DashboardSlots from '#lib/components/DashboardSlots.svelte';
 	import ConnectionCheck from '#lib/components/ConnectionCheck.svelte';
+	import ConnectPanel from '#lib/components/ConnectPanel.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import DetachedDefinitionActions from '#lib/components/DetachedDefinitionActions.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
+	import StartupFloors from '#lib/components/StartupFloors.svelte';
 	import { getConsoleUser } from '#lib/consoleAuth.js';
 	import { endpointReach } from '#lib/endpoint.js';
 	import LogViewer from '#lib/components/LogViewer.svelte';
@@ -100,7 +104,7 @@
 	let confirmClearCache = $state(false);
 	let cloning = $state(false);
 
-	let loadingId: string | null = null;
+	let pendingLoad: { id: string } | null = null;
 	let mutationRevision = 0;
 
 	async function load(silent = false) {
@@ -109,13 +113,14 @@
 		// the source page (initial load or silent poll) can resolve *after* the
 		// copy's load — drop it instead of clobbering `server` with the source.
 		const requestedId = id;
-		if (loadingId === requestedId) return;
-		loadingId = requestedId;
+		if (pendingLoad?.id === requestedId) return;
+		const request = {id: requestedId};
+		pendingLoad = request;
 		const revision = mutationRevision;
 		if (!silent) loadState = 'loading';
 		try {
 			const result = await getServer(requestedId);
-			if (requestedId !== id) return; // route changed mid-flight; stale response
+			if (requestedId !== id || pendingLoad !== request) return;
 			// An action returned newer state for THIS server; one for a server the page has
 			// since left is no reason to drop it (that would strand the spinner).
 			if (revision !== mutationRevision && server?.id === requestedId) {
@@ -132,13 +137,15 @@
 			loadState = 'ready';
 			loadError = null;
 		} catch (err) {
-			if (requestedId !== id) return;
-			if (!silent) {
+			if (requestedId !== id || pendingLoad !== request) return;
+			const lostAccess = err instanceof ApiError && [401, 403, 404].includes(err.status);
+			if (lostAccess) server = null;
+			if (!silent || lostAccess) {
 				loadState = 'error';
 				loadError = errorMessage(err);
 			}
 		} finally {
-			if (loadingId === requestedId) loadingId = null;
+			if (pendingLoad === request) pendingLoad = null;
 		}
 	}
 
@@ -203,7 +210,10 @@
 	// strip) are otherwise silent to a screen reader.
 	const liveStatus = $derived.by(() => {
 		if (!server) return '';
-		if (activeStartup && startup) return `${server.name}: ${startupPhaseLabel(startup.phase)}`;
+		if (activeStartup && startup) {
+			const { position, attempt } = startupProgress(startup);
+			return `${server.name}: ${[startupPhaseLabel(startup.phase), position, attempt].filter(Boolean).join(', ')}`;
+		}
 		if (showReady)
 			return `${server.name} is ready, ${toolCount} tool${toolCount === 1 ? '' : 's'}.`;
 		if (server.state === 'failed') return `${server.name} failed to start.`;
@@ -1045,12 +1055,13 @@
 					>
 						{server.name}
 					</h1>
-					<StatePill state={server.state} startupStatus={startup} />
+					<StatePill state={startup ? 'starting' : server.state} />
 					<RunnerBadge runner={server.runner} />
 				</div>
-				<p class="mt-1 truncate font-mono text-sm text-[var(--color-ink-dim)]">
-					{server.slug} · {server.owner_id ? `Owner ${server.owner_name || server.owner_id}` : 'Admin-owned'}
-				</p>
+				<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+					<span class="truncate font-mono text-ink-dim">{server.slug} · {server.owner_id ? `Owner ${server.owner_name || server.owner_id}` : 'Admin-owned'}</span>
+					<a href={'/activity?server=' + encodeURIComponent(server.id)} class="text-accent underline">Activity</a>
+				</div>
 			</div>
 
 			<div
@@ -1154,14 +1165,7 @@
 				class="flex flex-col gap-2 rounded-[var(--radius-card)] border px-4 py-3"
 				style="border-color: color-mix(in oklab, var(--color-state-starting) 35%, transparent); background-color: color-mix(in oklab, var(--color-state-starting) 8%, transparent);"
 			>
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<p class="text-sm font-semibold text-[var(--color-ink)]">
-						{startupPhaseLabel(startup.phase)}
-					</p>
-					<span class="font-mono text-xs text-[var(--color-ink-muted)]">
-						Attempt {startup.attempt} of {startup.max_attempts}
-					</span>
-				</div>
+				<StartupFloors status={startup} />
 				<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--color-ink-dim)]">
 					{#if startupElapsed}<span>{startupElapsed} elapsed</span>{/if}
 					{#if startupCountdown}
@@ -1527,6 +1531,9 @@
 					<span>{IDLE_SERVER_MESSAGE}</span>
 				</p>
 			{/if}
+			<div class="border-t border-line pt-3">
+				<ConnectPanel {server} />
+			</div>
 			{#if server.execution === 'detached'}
 				<DetachedDefinitionActions {server} onerror={flashToast} />
 			{:else if server.execution === 'plugin-backed'}

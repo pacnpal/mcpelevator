@@ -155,6 +155,7 @@ async def update_settings(
 
         if "public_base_url" in changes:
             pending_check = repo.setting_get(s, "public_url_check")
+        repo.record_config_save(s, changes, defaults=runtime_settings.DEFAULTS, extra_change=bool(toggled))
 
     auth_changed = "default_auth_provider" in changes
     try:
