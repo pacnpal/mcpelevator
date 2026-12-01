@@ -165,11 +165,11 @@ Server names and section titles use semibold sans serif. Endpoints, slugs, comma
 
 A sticky top bar holds the instance switcher, posture summary, command search, Help and the user menu. From 768px a 256px sidebar groups Workloads, Access, Observability and Instance, with Help and About at the foot. Smaller screens open the same navigation in a dialog. The main column is capped at 72rem, with 16px side gutters that grow to 24px at 640px.
 
-The Servers overview groups lifecycle counts, calls and security posture above filters and a selectable table. When the table container is at most 54rem wide, the rows stack their fields and retain endpoint and lifecycle controls. The first-client checklist leads a fresh administrator through setup. Members see their own workload and token scope. Server detail keeps the endpoint and Connect action near the title, followed by Overview, Tools, Skills, Usage, Logs and Settings.
+The Servers overview groups lifecycle counts, calls and security posture above filters and a selectable table. On populated views below 80rem, **Server state, usage and security** opens the overview, and wider screens show its three panels side by side. When the table container is at most 54rem wide, the rows stack their fields and retain endpoint and lifecycle controls. The first-client checklist leads a fresh administrator through setup. Members see their own workload and token scope. Server detail keeps the endpoint and Connect action near the title, followed by Overview, Tools, Skills, Usage, Logs and Settings.
 
 ## Elevation & Depth
 
-One-pixel borders separate panels, fields and rows. Raised surfaces mark menus and dialogs. The command palette and mobile navigation use a modal backdrop. The header stays visible as the page scrolls. The base keyboard focus style uses a 2px accent outline with a 2px offset. Servers search and sort currently override it with a border change.
+One-pixel borders separate panels, fields and rows. Raised surfaces mark menus and dialogs. The command palette and mobile navigation use a modal backdrop. The header stays visible as the page scrolls. The base keyboard focus style uses a 2px accent outline with a 2px offset.
 
 ## Shapes
 
