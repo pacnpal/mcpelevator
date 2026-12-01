@@ -41,13 +41,14 @@ afterEach(() => {
 	navigate('/');
 });
 
-async function render(url = '/usage') {
+async function render(url = '/usage', waitForUsage = Promise.resolve()) {
 	navigate(url);
 	vi.stubGlobal('fetch', async (path: string) => {
 		switch (new URL(path, window.location.origin).pathname) {
 			case '/api/auth/status':
 				return Response.json({});
 			case '/api/usage':
+				await waitForUsage;
 				return Response.json(usage);
 			case '/api/usage/export':
 				return new Response(null, { status: 403 });
@@ -83,4 +84,35 @@ it('shares the visibility of unused tools through the URL', async () => {
 	flushSync();
 	expect(toggle?.checked).toBe(false);
 	expect(target.textContent).not.toContain('radar');
+});
+
+
+it('scrolls to Activity when delayed data arrives and when the operator returns to its fragment', async () => {
+	const seen: string[] = [];
+	const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+	Object.defineProperty(Element.prototype, 'scrollIntoView', {
+		configurable: true,
+		value(this: Element) { seen.push(this.id); }
+	});
+	try {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		const ready = render('/usage#activity', promise);
+		flushSync();
+		expect(document.querySelector('#activity')).toBeNull();
+		resolve();
+		await ready;
+		expect(seen).toEqual(['activity']);
+
+		navigate('/usage?unused=1#activity');
+		flushSync();
+		expect(seen).toEqual(['activity']);
+		navigate('/usage');
+		flushSync();
+		navigate('/usage#activity');
+		flushSync();
+		expect(seen).toEqual(['activity', 'activity']);
+	} finally {
+		if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+		else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+	}
 });
