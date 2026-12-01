@@ -185,21 +185,36 @@ def test_legacy_outbox_survives_local_history_pruning(monkeypatch, tmp_path):
     # Start an older installation at its last subscriber cursor. A cursor gap
     # simulates a long-lived installation without inserting 10,000 fixture rows.
     monkeypatch.setenv("MCPE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MCPE_ADMIN_TOKEN", "activity-test-admin")
     monkeypatch.setattr(db, "_engine", None)
     get_settings.cache_clear()
     database = tmp_path / "mcpelevator.db"
+    with TestClient(create_app(), headers={**LOOPBACK, **ADMIN}) as setup:
+        setup.patch("/api/settings", json={"control_plane_auth": "always"}).raise_for_status()
+        user = setup.post("/api/users", json={"name": "Archive owner", "role": "member"}).json()
+        token = setup.post(f"/api/users/{user['id']}/credentials").json()["token"]
+        member = {"authorization": "Bearer " + token}
+        legacy_server = server(setup, "Retained server", member)
     with sqlite3.connect(database) as connection:
         connection.executescript("""
+            DROP TABLE lifecycle_event;
             CREATE TABLE lifecycle_event (
                 cursor INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL,
                 server_id TEXT NOT NULL, previous_state TEXT NOT NULL,
                 state TEXT NOT NULL, occurred_at DATETIME NOT NULL
             );
-            INSERT INTO lifecycle_event VALUES
-                (1, 'legacy-id', 'old-server', 'starting', 'running', '2026-01-01 00:00:00');
         """)
+        connection.executemany(
+            "INSERT INTO lifecycle_event VALUES (?, ?, ?, ?, ?, '2026-01-01 00:00:00')",
+            [
+                (1, "legacy-id", legacy_server, "failed", "starting"),
+                (2, "retry", legacy_server, "starting", "running"),
+                (3, "direct-failed", legacy_server, "failed", "running"),
+                (4, "direct-unhealthy", legacy_server, "unhealthy", "running"),
+            ],
+        )
     try:
-        with TestClient(create_app(), headers=LOOPBACK) as local:
+        with TestClient(create_app(), headers={**LOOPBACK, **ADMIN}) as local:
             oldest = server(local, "Old local")
             assert local.delete("/api/servers/" + oldest).status_code == 204
             with sqlite3.connect(database) as connection:
@@ -208,13 +223,20 @@ def test_legacy_outbox_survives_local_history_pruning(monkeypatch, tmp_path):
                 )
             latest = server(local, "New local")
             assert local.delete("/api/servers/" + latest).status_code == 204
+            health = local.get("/api/activity?category=health").json()["events"]
+            assert [(e["id"], e["label"], e["cursor"]) for e in health] == [
+                ("direct-unhealthy", "Server recovered", 4),
+                ("direct-failed", "Server recovered", 3),
+            ]
+            assert local.get("/api/activity", headers=member).json()["events"] == []
             rows = local.get("/api/activity?category=lifecycle").json()["events"]
             assert [(row["server_id"], row["cursor"]) for row in rows] == [
                 (latest, 10240),
-                ("old-server", 1),
+                (legacy_server, 2),
+                (legacy_server, 1),
             ]
             assert rows[-1]["id"] == "legacy-id"
-            assert local.get("/api/lifecycle-subscriber").json()["pending"] == 1
+            assert local.get("/api/lifecycle-subscriber").json()["pending"] == 4
     finally:
         get_settings.cache_clear()
 
@@ -249,7 +271,9 @@ def test_user_group_membership_saves_record_one_config_change_per_edit(client):
     for members in ([], [], "*"):
         client.put("/api/groups/operations", json={"members": members}).raise_for_status()
     client.delete("/api/groups/operations").raise_for_status()
-    events = client.get("/api/activity", params={"category": "config", "after": start}).json()["events"]
+    events = client.get("/api/activity", params={"category": "config", "after": start}).json()[
+        "events"
+    ]
     assert [(row["label"], row["server_id"]) for row in events] == [
         ("Configuration saved", None)
     ] * 3

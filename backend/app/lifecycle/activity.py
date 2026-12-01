@@ -71,11 +71,19 @@ def activity(
     principal: Principal = Depends(current_principal),
 ):
     event = LifecycleEvent
+    # Old subscriber rows have no generation or recovery marker. Only a
+    # complete, direct recovery can be read from the two states in one row.
+    legacy_direct_recovery = (
+        event.owner_generation.is_(None)
+        & (event.kind == "transition")
+        & event.previous_state.in_(ADVERSE_STATES)
+        & (event.state == "running")
+    )
     event_category = case(
         (event.kind == "config_saved", "config"),
         (event.kind.in_(ACCESS), "access"),
         (event.state.in_(ADVERSE_STATES), "health"),
-        (event.kind == "recovered", "health"),
+        ((event.kind == "recovered") | legacy_direct_recovery, "health"),
         else_="lifecycle",
     )
     query = select(event, Server.name, event_category).outerjoin(
