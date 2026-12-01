@@ -30,8 +30,9 @@ Locally:
 ```bash
 make build                              # -> frontend/build
 cd backend && uv sync && cd ..
-bash scripts/screenshots-serve.sh       # backend up on :8080 + demo servers seeded
-bash scripts/screenshots-capture.sh     # temporarily serves an empty installation on :8081
+bash scripts/screenshots-serve.sh       # populated demo on :8080, fresh install on :8081
+shot-scraper multi shots.yml --retina
+bash scripts/screenshots-serve.sh --stop # stops both backends and removes their fixture data
 ```
 
 The shot definitions live in [`shots.yml`](../../shots.yml); the seed/serve logic

@@ -38,14 +38,14 @@ def test_upgraded_database_without_retained_history_skips_setup(installation):
         assert setup(client) is None
 
 
-def add_server(client):
+def add_server(client, **overrides):
     import sys
     from pathlib import Path
 
     response = client.post("/api/servers", headers=LOOPBACK, json={
         "name": "Fixture", "runner": "command", "command": sys.executable,
         "args": [str(Path(__file__).with_name("stderr_stdio_server_fixture.py").resolve())],
-        "rest_openapi": True,
+        "rest_openapi": True, **overrides,
     })
     assert response.status_code == 201, response.text
     return response.json()
@@ -68,6 +68,16 @@ def test_setup_tracks_operator_added_and_running_server(installation):
         assert setup(client) == {"server_id": server["id"], "started": False}
         start_server(client, server)
         assert setup(client) == {"server_id": server["id"], "started": True}
+
+
+def test_setup_prefers_a_usable_mcp_endpoint(installation):
+    with TestClient(app) as client:
+        older = add_server(client, name="REST only", mcp_http=False)
+        start_server(client, older)
+        assert setup(client) == {"server_id": older["id"], "started": True}
+        mcp = add_server(client)
+        start_server(client, mcp)
+        assert setup(client) == {"server_id": mcp["id"], "started": True}
 
 
 def initialize(client, path):
@@ -93,6 +103,53 @@ def test_initialization_retires_setup_after_deletion_and_restart(installation):
         assert client.delete(path, headers=LOOPBACK).is_success
     with TestClient(app) as restarted:
         assert setup(restarted) is None
+
+
+@pytest.mark.parametrize("media", ["application/json", "text/event-stream"])
+def test_only_successful_rpc_replies_retire_setup(installation, media):
+    import json
+    import httpx
+    from test_direct_outcomes import Chunks
+
+    with TestClient(app, headers=LOOPBACK) as client:
+        server = add_server(client)
+        start_server(client, server)
+        endpoint = f"/s/{server['slug']}/mcp"
+
+        def handshake(reply):
+            data = json.dumps({"jsonrpc": "2.0", "id": 1, **reply}).encode()
+            if media == "text/event-stream":
+                data = b": keepalive\r\n\r\ndata: " + data + b"\r\n\r\n"
+            def upstream(_):
+                return httpx.Response(200, headers={"content-type": media},
+                                      stream=Chunks([data[:20], data[20:]]))
+            client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+            response = client.post(endpoint, json={"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                           "clientInfo": {"name": "fixture", "version": "1"}}})
+            assert response.status_code == 200 and response.content == data
+
+        handshake({"error": {"code": -32602, "message": "Invalid params"}})
+        assert setup(client) == {"server_id": server["id"], "started": True}
+        handshake({"result": {"protocolVersion": "2025-11-25", "capabilities": {},
+                              "serverInfo": {"name": "fixture", "version": "1"}}})
+        assert setup(client) is None
+
+
+def test_opening_a_plain_mcp_event_stream_retires_setup(installation):
+    import httpx
+    from test_direct_outcomes import Chunks
+
+    with TestClient(app, headers=LOOPBACK) as client:
+        server = add_server(client)
+        start_server(client, server)
+        def upstream(_):
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  stream=Chunks([b": connected\n\n"]))
+        client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        response = client.get(f"/s/{server['slug']}/mcp", headers={"Accept": "text/event-stream"})
+        assert response.content == b": connected\n\n"
+        assert setup(client) is None
 
 
 def test_group_handshake_without_member_calls_retires_setup(installation):

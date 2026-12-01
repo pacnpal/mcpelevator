@@ -2,7 +2,7 @@
 # Captured against a locally-served, demo-seeded instance — see
 # scripts/screenshots-serve.sh and .github/workflows/screenshots.yml.
 #
-#   bash scripts/screenshots-capture.sh
+#   shot-scraper multi shots.yml --retina
 #
 # Shots with a `height:` are clipped to that viewport; shots without one capture
 # the full page. `--retina` doubles every dimension for crisp 2x output.

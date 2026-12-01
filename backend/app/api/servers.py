@@ -425,12 +425,16 @@ async def shell_summary(
     setup = None
     if principal.is_admin and repo.setting_get(session, FIRST_CLIENT_PENDING, False):
         setup = {"server_id": None, "started": False}
+    setup_rank = None
     attention = no_auth = 0
     for server in policy.visible_servers(principal, repo.list_servers(session)):
         state, _, _, _, _, startup = _observed_state(server, request.app.state.supervisor, session)
         if setup is not None and server.runner != BUILTIN_RUNNER:
             started = state in ("running", "idle") and startup is None
-            if setup["server_id"] is None or (started and not setup["started"]):
+            # Prefer a connectable transport, then a Server already serving it.
+            rank = (server.mcp_http, started)
+            if setup_rank is None or rank > setup_rank:
+                setup_rank = rank
                 setup = {"server_id": server.id, "started": started}
         if state in ("failed", "unhealthy") and startup is None:
             attention += 1

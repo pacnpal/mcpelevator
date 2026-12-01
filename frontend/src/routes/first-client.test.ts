@@ -8,12 +8,12 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 let component: ReturnType<typeof mount> | undefined;
 const heading = () => [...document.querySelectorAll('main h2')].find(h => h.textContent === 'Get your first client connected');
-const row = (state: string) => ({
+const row = (state: string, mcp = true) => ({
 	id: 'lab', name: 'Lab', slug: 'lab', runner: 'command', enabled: state !== 'stopped', state,
-	startup_status: null, auth: 'none', transports: { mcp_http: true, rest_openapi: false },
-	urls: { mcp: 'https://example.test/s/lab/mcp', rest: null }, tools_count: 0
+	startup_status: null, auth: 'none', transports: { mcp_http: mcp, rest_openapi: !mcp },
+	urls: { mcp: mcp ? 'https://example.test/s/lab/mcp' : null, rest: mcp ? null : '/s/lab/rest' }, tools_count: 0
 });
-async function visit(state?: string, eligible = true, role = 'admin') {
+async function visit(state?: string, eligible = true, role = 'admin', mcp = true) {
 	if (component) await unmount(component);
 	page.url = new URL('http://localhost/');
 	vi.stubGlobal('fetch', async (url: string) => {
@@ -21,7 +21,7 @@ async function visit(state?: string, eligible = true, role = 'admin') {
 		if (url === '/api/shell/summary') return Response.json(eligible ? {
 			first_client_setup: { server_id: state ? 'lab' : null, started: state === 'running' }
 		} : {});
-		if (url === '/api/servers') return Response.json(state ? [row(state)] : []);
+		if (url === '/api/servers') return Response.json(state ? [row(state, mcp)] : []);
 		if (url === '/api/usage?days=1') return Response.json({ servers: [], series: [], unhealthy_onsets: [], tool_calls: 0 });
 		return new Response(null, { status: 404 });
 	});
@@ -76,6 +76,16 @@ it('copies the actual endpoint and reopens the client panel at the saved step', 
 	expect(document.querySelector('nav a[href="/"]')!.textContent).toContain('Setup 3 of 5');
 });
 
+
+it('keeps a route to enable MCP when a REST-only server reaches the connect step', async () => {
+	await visit('running', true, 'admin', false);
+	const step = () => heading()!.closest('section')!.querySelector('li[aria-current="step"]')!;
+	const mark = [...step().querySelectorAll('button')].find(button => button.textContent.trim() === 'Mark done');
+	mark!.click();
+	flushSync();
+	expect(step().textContent).toContain('Connect a client');
+	expect(step().querySelector('a')?.getAttribute('href')).toBe('/server/lab/edit');
+});
 
 it('lets the operator mark off-host steps done and keeps completed setup away on reload', async () => {
 	await visit('running');

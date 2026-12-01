@@ -326,6 +326,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="mcpelevator", version=__version__, lifespan=lifespan)
     app.state.first_client_pending = False  # Loaded from SQLite on startup.
+    app.add_middleware(first_client.FirstClientObserver)
 
 
     if slug := settings.experimental_notebook_events_server:
@@ -349,12 +350,7 @@ def create_app() -> FastAPI:
                     enforce_host(request, session)
                 except HTTPException as exc:
                     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-        if not app.state.first_client_pending or not first_client.is_client_request(request):
-            return await call_next(request)
-        response = await call_next(request)
-        if 200 <= response.status_code < 300 and await first_client.record_connection():
-            app.state.first_client_pending = False
-        return response
+        return await call_next(request)
 
     # health and auth-status stay public; the sensitive routers require a control
     # token when enforcement is on (require_control_plane is a no-op otherwise).

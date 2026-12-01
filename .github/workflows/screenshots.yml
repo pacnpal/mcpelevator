@@ -17,7 +17,6 @@ on:
       - 'backend/**'
       - 'shots.yml'
       - 'scripts/screenshots-serve.sh'
-      - 'scripts/screenshots-capture.sh'
       - '.github/workflows/screenshots.yml'
 
 concurrency:
@@ -101,33 +100,18 @@ jobs:
         # --fail turns HTTP errors and wait_for timeouts into a non-zero exit, so a
         # shot that never loads (or a thrown error in the search script) fails the
         # job instead of committing a blank/wrong image.
-        run: bash scripts/screenshots-capture.sh
+        run: shot-scraper multi shots.yml --retina --fail
 
       - name: Optimize PNGs
         run: oxipng -o 4 -i 0 --strip safe docs/screenshots/*.png
 
-      - name: Stop screenshot backend
+      - name: Stop screenshot backends
         # Stop the backend and its child MCP processes before exposing a
         # write-capable token in the commit step below. The demo servers are
         # intentionally public npx/uvx packages, so they must not survive into
         # any token-bearing step on the runner.
         if: always()
-        run: |-
-          if [ ! -s /tmp/mcpe-backend.pid ]; then
-            exit 0
-          fi
-          backend_pid="$(cat /tmp/mcpe-backend.pid)"
-          # Terminate descendants first so stdio MCP children cannot outlive the
-          # backend process that launched them. Repeat briefly for grandchildren
-          # that may be reparented during shutdown.
-          for _ in $(seq 1 5); do
-            pkill -TERM -P "${backend_pid}" 2>/dev/null || true
-            kill -TERM "${backend_pid}" 2>/dev/null || true
-            sleep 1
-            kill -0 "${backend_pid}" 2>/dev/null || break
-          done
-          pkill -KILL -P "${backend_pid}" 2>/dev/null || true
-          kill -KILL "${backend_pid}" 2>/dev/null || true
+        run: bash scripts/screenshots-serve.sh --stop
 
       - name: Upload screenshot artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,64 +1,76 @@
 #!/usr/bin/env bash
-# Boot the backend (which serves the built SPA + the /api control plane) on
-# 127.0.0.1:8080 and seed a demo set of servers, so shot-scraper can capture a
-# populated UI instead of an empty first-run state.
-#
-# Used by .github/workflows/screenshots.yml. Also runnable locally to regenerate
-# the screenshots by hand:
-#
-#   make build                                   # -> frontend/build
-#   cd backend && uv sync && cd ..
-#   bash scripts/screenshots-serve.sh            # backend up + demo servers seeded
-#   bash scripts/screenshots-capture.sh        # writes docs/screenshots/*.png
-#
-# The backend is left running in the background on purpose (the caller takes the
-# screenshots, then the job/VM tears it down). A throwaway SQLite dir is used so
-# runs start from a clean slate and never touch the repo.
+# From the repo root, after building the SPA and syncing backend dependencies:
+#   bash scripts/screenshots-serve.sh
+#   shot-scraper multi shots.yml --retina
+#   bash scripts/screenshots-serve.sh --stop
 set -euo pipefail
+
+state_dir="${TMPDIR:-/tmp}/mcpelevator-screenshots-$(id -u)"
+stop_servers() {
+  local name pid
+  for name in demo first-client; do
+    [[ -s "$state_dir/$name.pid" ]] || continue
+    read -r pid < "$state_dir/$name.pid"
+    # A stale pid file must not stop a process that later reused that number.
+    [[ "$(ps -p "$pid" -o lstart= 2>/dev/null || true)" == "$(cat "$state_dir/$name.started")" ]] || continue
+    pkill -TERM -P "$pid" 2>/dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in {1..5}; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 1
+    done
+    pkill -KILL -P "$pid" 2>/dev/null || true
+    kill -KILL "$pid" 2>/dev/null || true
+  done
+  rm -rf -- "$state_dir"
+}
+
+if [[ "${1:-}" == "--stop" ]]; then
+  stop_servers
+  exit 0
+fi
 
 PORT="${MCPE_SCREENSHOT_PORT:-8080}"
 BASE="http://127.0.0.1:${PORT}"
-
-# shots.yml targets http://localhost:8080. If the port is overridden here the
-# shots would still scrape :8080, so warn rather than fail silently.
-if [ "${PORT}" != "8080" ]; then
-  echo "WARNING: MCPE_SCREENSHOT_PORT=${PORT}, but shots.yml targets port 8080." >&2
-  echo "         Update shots.yml to match or the capture will hit the wrong server." >&2
+if [[ "$PORT" != 8080 ]]; then
+  echo "WARNING: shots.yml targets demo port 8080; this run serves it on $PORT." >&2
 fi
-
-# Refuse to start if something already serves the port. On a repeat local run the
-# old backend would keep answering health checks while our new uvicorn fails to
-# bind, and we'd seed the stale process's database instead.
-if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then
-  echo "ERROR: something already serves ${BASE} — stop the leftover backend first." >&2
+if ! mkdir -m 700 "$state_dir"; then
+  echo "Stop the previous screenshot run with bash scripts/screenshots-serve.sh --stop." >&2
   exit 1
 fi
+trap stop_servers EXIT
 
-DATA_DIR="$(mktemp -d)"
-export MCPE_DATA_DIR="$DATA_DIR"
-
-echo "==> Starting backend on ${BASE} (data dir: ${DATA_DIR})"
-# No subshell: back-grounding inside one hides the job from this shell so disown
-# can't detach it. nohup keeps the server alive past this step (each Actions
-# `run:` is its own shell); disown drops it from the job table so the shell won't
-# signal it on exit. cwd must be backend/ (frontend_dir is ../frontend/build).
-pushd backend >/dev/null
-MCPE_RESTART_BUDGET=1 nohup uv run uvicorn app.main:app --host 127.0.0.1 --port "${PORT}" \
-  >/tmp/mcpe-backend.log 2>&1 &
-BACKEND_PID=$!
-disown "${BACKEND_PID}"
-popd >/dev/null
-echo "${BACKEND_PID}" >/tmp/mcpe-backend.pid
-
-echo "==> Waiting for the control plane to answer"
-for _ in $(seq 1 60); do
-  if ! kill -0 "${BACKEND_PID}" 2>/dev/null; then
-    echo "backend exited before answering:" >&2; cat /tmp/mcpe-backend.log >&2; exit 1
+start_server() {
+  local name="$1" port="$2" pid
+  shift 2
+  local base="http://127.0.0.1:$port"
+  if curl -fsS "$base/api/health" >/dev/null 2>&1; then
+    echo "ERROR: something already serves $base." >&2
+    return 1
   fi
-  if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-curl -fsS "${BASE}/api/health" >/dev/null || { echo "backend never came up" >&2; cat /tmp/mcpe-backend.log >&2; exit 1; }
+  mkdir "$state_dir/$name"
+  echo "==> Starting $name backend at $base"
+  pushd backend >/dev/null
+  MCPE_DATA_DIR="$state_dir/$name" MCPE_PORT="$port" nohup env "$@" \
+    .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$port" >"$state_dir/$name.log" 2>&1 &
+  pid=$!
+  disown "$pid"
+  popd >/dev/null
+  ps -p "$pid" -o lstart= > "$state_dir/$name.started"
+  echo "$pid" > "$state_dir/$name.pid"
+  for _ in {1..60}; do
+    kill -0 "$pid" 2>/dev/null || break
+    if curl -fsS "$base/api/health" >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  echo "ERROR: $name backend failed to start." >&2
+  cat "$state_dir/$name.log" >&2
+  return 1
+}
+
+start_server demo "$PORT" MCPE_RESTART_BUDGET=1
+start_server first-client 8081 MCPE_CONTROL_MCP=false MCPE_CATALOG_MIRROR=false
 
 echo "==> Seeding demo servers"
 seed() { curl -fsS -X POST "${BASE}/api/servers" -H 'content-type: application/json' -d "$1" >/dev/null; }
@@ -152,3 +164,5 @@ PY
 popd >/dev/null
 
 echo "==> Backend ready at ${BASE} (states: ${states})"
+
+trap - EXIT  # Leave both backends running for shot-scraper.

@@ -40,15 +40,13 @@
 								{:else}
 									<span>{server.state}</span>
 								{/if}
-							{:else if index === 2}
-								{#if server.urls.mcp}
-									<code class="font-mono text-xs text-ink [overflow-wrap:anywhere]">{server.urls.mcp}</code>
-									<CopyButton value={server.urls.mcp} label="MCP" text="Copy URL" oncopied={url => {
-										if (server?.urls.mcp === url) firstClient.advance(server.id, 2);
-									}} />
-								{:else}
-									<a class="text-accent underline" href={'/server/' + server.id + '/edit'}>Enable MCP HTTP for {server.name}</a>
-								{/if}
+							{:else if (index === 2 || index === 3) && !server.urls.mcp}
+								<a class="text-accent underline" href={'/server/' + server.id + '/edit'}>Enable MCP HTTP for {server.name}</a>
+							{:else if index === 2 && server.urls.mcp}
+								<code class="font-mono text-xs text-ink [overflow-wrap:anywhere]">{server.urls.mcp}</code>
+								<CopyButton value={server.urls.mcp} label="MCP" text="Copy URL" oncopied={url => {
+									if (server?.urls.mcp === url) firstClient.advance(server.id, 2);
+								}} />
 							{:else if index === 3}
 								<div class="w-full"><ConnectPanel {server} /></div>
 							{:else if index === 4}
