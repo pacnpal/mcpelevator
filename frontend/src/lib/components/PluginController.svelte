@@ -20,7 +20,8 @@
 	let manual = $state<Record<string, boolean>>({});
 	let discoveryMessage = $state('');
 	let progressive = $derived(panel?.form.hostnameOptionsFrom || panel?.form.fields.some(f => f.dependsOn));
-	let connected = $derived(!!(panel?.oauthConnected || panel?.bound?.length));
+	let hasSecret = $derived(panel?.form.fields.some(f => f.kind === 'secret'));
+	let canDiscover = $derived(panel?.oauthConnected || panel?.bound?.length || (!panel?.form.oauth && !hasSecret));
 	let hostname = $state('');
 	let config = $state<Record<string,string>>({});
 	let targets = $state<Record<string,string>>({});
@@ -95,7 +96,7 @@
 		}
 		const resetHost = !!panel.form.hostnameOptionsFrom && cleared.has(panel.form.hostnameOptionsFrom);
 		if (resetHost && !panel.hostname) hostname = '';
-		if ((cleared.size > 1 || resetHost) && revision) void operate('options');
+		if ((cleared.size > 1 || resetHost) && (revision || canDiscover)) void operate('options');
 	}
 
 	async function operate(action: string) {
@@ -106,19 +107,19 @@
 		try {
 			if (action === 'open') {
 				await refresh();
-				if (progressive && connected && (stage === 'connection' || new URLSearchParams(window.location.search).get('integration') === id)) {
+				if (progressive && canDiscover && revision && (stage === 'connection' || new URLSearchParams(window.location.search).get('integration') === id)) {
 					stage = 'connection';
 					await discover();
 				}
 				timer ??= setInterval(() => { if (!busy) void refresh().catch(e => error = errorMessage(e)); }, 5000);
 			} else if (action === 'reload') {
 				await refresh(true);
-			} else if (action === 'options') {
+			} else if (action === 'options' && revision) {
 				await discover();
-			} else if (['save','connect','credential'].includes(action) && panel) {
+			} else if (['save','connect','credential','options'].includes(action) && panel) {
 				const selected = currentTargets(panel, targets);
-				const bindOnly = progressive && action !== 'save';
-				const setup = bindOnly
+				// Discovery on a fresh installation needs a hostname-free draft revision.
+				const setup = progressive && action !== 'save'
 					? {hostname:panel.hostname || null, config:formConfig(panel.form, panel.config),
 						credentials:action === 'credential' ? credentials : {}, targets:currentTargets(panel, panel.targets), revision}
 					: {hostname, config:formConfig(panel.form, config), credentials, targets:selected, revision};
@@ -128,7 +129,7 @@
 				revision = panel.revision ?? '';
 				if (action === 'connect') {
 					await connectAccount(id, revision, clientId.trim(), optionalScopes);
-				} else if (action === 'credential') {
+				} else if (action === 'credential' || action === 'options') {
 					await discover();
 				} else stage = 'status';
 			} else if (action.startsWith('outputs/')) {
@@ -162,17 +163,17 @@
 		<h4 class="font-semibold">{panel.form.title}</h4>
 		<nav aria-label="Integration setup" class="flex flex-wrap gap-3">
 			{#each [['connection','Connection'],['policy','Identity policy'],['targets','Endpoints'],['status','Synchronization']] as [value,label]}
-				<button class:underline={stage === value} aria-current={stage === value ? 'step' : undefined} onclick={() => { stage = value; if (progressive && connected && !busy && ['policy','connection'].includes(value) && !discoveryMessage) void operate('options'); }}>{label}</button>
+				<button class:underline={stage === value} aria-current={stage === value ? 'step' : undefined} onclick={() => { stage = value; if (progressive && canDiscover && revision && !busy && ['policy','connection'].includes(value) && !discoveryMessage) void operate('options'); }}>{label}</button>
 			{/each}
 		</nav>
 		{#if stage === 'connection' || stage === 'policy'}
 		<fieldset class="grid gap-3 sm:grid-cols-2" disabled={busy}>
 			<legend class="sr-only">{stage}</legend>
-			{#if stage === 'connection' && (!progressive || connected || panel.hostname)}
+			{#if stage === 'connection' && (!progressive || canDiscover || panel.hostname)}
 			<label>Public hostname<input class="block w-full rounded border p-2" bind:value={hostname} disabled={!!panel.hostname} placeholder="mcp.example.com" list={'hosts-'+id} />
 				<datalist id={'hosts-'+id}>{#each Object.entries(options.publicHostname ?? {}) as [value,label]}<option {value}>{label}</option>{/each}</datalist>
 			</label>{/if}
-			{#each panel.form.fields.filter(f => f.stage === stage && (!progressive || connected || panel?.hostname || f.kind === 'secret')) as field (field.key)}
+			{#each panel.form.fields.filter(f => f.stage === stage && (!progressive || canDiscover || panel?.hostname || f.kind === 'secret')) as field (field.key)}
 				<label>{field.label}
 					{#if field.kind === 'lines'}
 						<textarea class="block w-full rounded border p-2" bind:value={config[field.key]} rows="2"></textarea>
@@ -211,7 +212,7 @@
 				{/if}
 			{/each}
 		</fieldset>
-		{#if progressive && stage === 'connection'}
+		{#if progressive && hasSecret && stage === 'connection'}
 			<button class="rounded border px-3 py-1" disabled={busy || !Object.values(credentials).some(Boolean)}
 				onclick={() => operate('credential')}>Connect with credential</button>
 		{/if}
@@ -247,7 +248,7 @@
 			{#if stage === 'connection' || stage === 'policy'}<button class="rounded border px-3 py-1" onclick={() => stage = stage === 'connection' ? 'policy' : 'targets'}>Continue</button>{/if}
 			<button class="rounded border px-3 py-1" disabled={busy || !hostname} onclick={() => operate('save')}>Save and reconcile</button>
 			{#each [['discover','Discover resources'],['preview','Preview next change'],['sync','Resynchronize']] as [action,label]}
-				<button class="rounded border px-3 py-1" disabled={busy || !panel.revision || (!panel.hostname && action !== 'discover')} onclick={() => operate(progressive && action === 'discover' ? 'options' : action)}>{label}</button>
+				<button class="rounded border px-3 py-1" disabled={busy || (action === 'discover' ? !(panel.revision || (progressive && canDiscover)) : !panel.hostname)} onclick={() => operate(progressive && action === 'discover' ? 'options' : action)}>{label}</button>
 			{/each}
 		</div>
 		{#if discoveryMessage && (stage === 'connection' || stage === 'policy')}<p role="status">{discoveryMessage}</p>{/if}

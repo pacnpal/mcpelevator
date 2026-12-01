@@ -120,3 +120,51 @@ it('connects before a hostname and scopes the unsaved choices to the selected pa
 		expect(JSON.parse(api.request.mock.lastCall?.[1].body)).toEqual({revision:'r1',config:{workspace:'b'}});
 	} finally { await unmount(instance); }
 });
+
+it('discovers and saves dependent fields on first setup without credentials', async () => {
+	const panel = {
+		form: {title:'Inventory', modes:{}, fields:[
+			{key:'workspace', kind:'text', label:'Workspace', stage:'connection'},
+			{key:'project', kind:'text', label:'Project', stage:'connection', dependsOn:'workspace'}]},
+		registry:{}
+	};
+	const base = '/settings/plugins/org.example/inventory/controller';
+	const submissions: Record<string,unknown>[] = [];
+	api.request.mockReset().mockImplementation(async (url, init) => {
+		if (!init) return panel;
+		const body = JSON.parse(init.body);
+		if (url === base && init.method === 'PUT') {
+			submissions.push(body);
+			return {...panel, ...body, revision:'r1'};
+		}
+		if (url === base + '/discovery/options' && body.revision === 'r1') {
+			return {choices:{workspace:{w1:'Research'}, project:body.config.workspace === 'w1' ? {p3:'Reports'} : {}},
+				message:'Choose a resource'};
+		}
+		throw new Error('Unexpected administration request');
+	});
+	const target = document.createElement('div');
+	const instance = mount(PluginController, {target, props:{id:'org.example/inventory'}});
+	try {
+		click(target, 'Manage integration');
+		await vi.waitFor(() => expect(target.textContent).toContain('Public hostname'));
+		expect(target.textContent).not.toContain('Connect with credential');
+		click(target, 'Discover resources');
+		await vi.waitFor(() => expect(target.textContent).toContain('Research'));
+		expect(submissions).toEqual([{hostname:null, config:{}, targets:{}, credentials:{}, revision:''}]);
+		const workspace = target.querySelector('select')!;
+		workspace.value = 'w1';
+		workspace.dispatchEvent(new Event('change', {bubbles:true}));
+		await vi.waitFor(() => expect(target.textContent).toContain('Reports'));
+		const project = target.querySelectorAll('select')[1];
+		project.value = 'p3';
+		project.dispatchEvent(new Event('change', {bubbles:true}));
+		const hostname = target.querySelector<HTMLInputElement>('input[placeholder="mcp.example.com"]')!;
+		hostname.value = 'inventory.example.test';
+		hostname.dispatchEvent(new Event('input', {bubbles:true}));
+		flushSync();
+		click(target, 'Save and reconcile');
+		await vi.waitFor(() => expect(submissions.at(-1)).toEqual({hostname:'inventory.example.test',
+			config:{workspace:'w1',project:'p3'}, targets:{}, credentials:{}, revision:'r1'}));
+	} finally { await unmount(instance); }
+});
