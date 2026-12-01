@@ -33,6 +33,8 @@ A reconciler converges running processes to the desired state in SQLite (Kuberne
 
 Add a server, press start, copy the URL. The dashboard supervises each one — live state, per-server errors, and a copy menu for the endpoint.
 
+Expand a state to see its servers. The 24-hour calls chart marks recorded unhealthy transitions, with hourly counts and the first onset time in UTC. Security posture lists running servers that currently accept unauthenticated requests. Choose **Require a token** and confirm the named servers to switch them to bearer authentication.
+
 ![Servers dashboard — Memory, Filesystem, Time and a remote proxy running, one stopped, each with runner badge and copy/start/stop controls](docs/screenshots/servers.png)
 
 <table>

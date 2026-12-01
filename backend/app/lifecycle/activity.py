@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
-from sqlalchemy import case
+from sqlalchemy import case, func
 from sqlmodel import Session, select
 
 from app.auth.principal import Principal, current_principal
@@ -57,6 +57,29 @@ def _label(event: LifecycleEvent, category: str) -> str:
     if event.previous_state == "idle" and event.state in ("starting", "running"):
         return "Server waking"
     return "Server " + event.state
+
+
+def hourly_unhealthy_onsets(session: Session, principal: Principal, start: datetime, end: datetime):
+    """At most one marker per UTC hour, with its earliest recorded onset."""
+    event = LifecycleEvent
+    # Stored timestamps are UTC. Group the ISO hour directly: SQLite's date
+    # functions can round 59.9999 seconds into the next minute or hour.
+    hour = func.substr(event.occurred_at, 1, 13)
+    query = select(func.min(event.occurred_at), func.count()).join(
+        Server, Server.id == event.server_id
+    ).where(
+        event.state == "unhealthy", event.previous_state != "unhealthy",
+        event.occurred_at >= start, event.occurred_at < end,
+    )
+    if not principal.is_admin:
+        query = query.where(
+            Server.owner_id == principal.user_id,
+            Server.owner_generation == event.owner_generation,
+        )
+    return [
+        {"first_at": first.replace(tzinfo=UTC), "count": count}
+        for first, count in session.exec(query.group_by(hour).order_by(hour))
+    ]
 
 
 @router.get("/activity", response_model=ActivityPage)
