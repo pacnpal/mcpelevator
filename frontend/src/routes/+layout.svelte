@@ -110,6 +110,17 @@
 		if (url.protocol === 'http:' || url.protocol === 'https:') window.location.assign(url.origin);
 	}
 
+	function reserveStickyHeader(height: number) {
+		const viewport = document.documentElement;
+		const previous = parseFloat(viewport.style.scrollPaddingTop) || 0;
+		viewport.style.scrollPaddingTop = `${height}px`;
+		// Posture can wrap after the router has already aligned an async fragment.
+		const target = document.getElementById(location.hash.slice(1));
+		if (height > previous && target && Math.abs(target.getBoundingClientRect().top - previous) <= 1) {
+			target.scrollIntoView();
+		}
+	}
+
 	async function logout() {
 		clearToken();
 		try {
@@ -145,7 +156,7 @@
 />
 
 <div class="flex min-h-[100dvh] flex-col">
-	<header class="sticky top-0 z-40 flex min-h-14 flex-wrap items-center gap-2 border-b border-line bg-top-bar px-3 py-2 sm:gap-3 sm:px-5">
+	<header bind:offsetHeight={null, reserveStickyHeader} class="sticky top-0 z-40 flex min-h-14 flex-wrap items-center gap-2 border-b border-line bg-top-bar px-3 py-2 sm:gap-3 sm:px-5">
 		{#if auth?.user}
 			<button class="nav-item top-bar-control size-9 md:hidden" aria-label="Open navigation" onclick={openDrawer}>
 				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>

@@ -296,7 +296,7 @@
 					{@const members = groupMembers(group)}
 					<li
 						id={`group-row-${group.name}`}
-						class="flex scroll-mt-28 flex-col gap-2 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2.5"
+						class="flex flex-col gap-2 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2.5"
 					>
 						<div class="flex flex-wrap items-center justify-between gap-2">
 							<div class="flex min-w-0 flex-col gap-0.5">
