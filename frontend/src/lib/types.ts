@@ -685,6 +685,8 @@ export interface AuthUser {
 
 /** Direct server configuration and attention counts visible to this principal. */
 export interface ShellSummary {
+	token_count: number;
+	user_count?: number;
 	off_host_allowed: boolean;
 	attention: number;
 	no_auth: number;

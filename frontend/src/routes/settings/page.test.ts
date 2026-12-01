@@ -8,11 +8,11 @@ vi.mock('$app/state', async () => ({ page: (await import('../login/fakePage.svel
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 it('shows the Plugins panel through its admin Settings link', async () => {
-	page.url = new URL('/settings', window.location.href);
+	page.url = new URL('/settings?tab=network', window.location.href);
 	const responses: Record<string, unknown> = {
 		'/api/auth/status': { authenticated: true, user: { role: 'admin' } },
 		'/api/settings': {
-			oauth_allowed_subjects: [], oauth_scopes: [], oidc_scopes: [], oidc_allowed_tenants: [],
+			allowed_hosts: [], oauth_allowed_subjects: [], oauth_scopes: [], oidc_scopes: [], oidc_allowed_tenants: [],
 			oidc_allowed_groups: [], oidc_admin_groups: [], oidc_local_runner_groups: [],
 			oidc_allowed_domains: [], oidc_redirect_uri: '', scim_base_url: '',
 			idle_timeout_s: 0, usage_retention_days: 30

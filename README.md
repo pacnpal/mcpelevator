@@ -42,7 +42,14 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
   </tr>
   <tr>
     <td><img src="docs/screenshots/add-server.png" alt="Add a server form"><br><b>Add a server</b> — npx, uvx, a command, a remote URL, an OpenAPI document, or a GraphQL endpoint.</td>
-    <td><img src="docs/screenshots/settings.png" alt="Settings — the Access tokens section beside the section nav"><br><b>Settings</b> — access tokens, users, network, server auth, single sign-on and runtime, one section at a time.</td>
+    <td><img src="docs/screenshots/settings.png" alt="Settings showing network access"><br><b>Settings</b> — network access, server auth, runtime and plugins.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/tokens.png" alt="Tokens with server and group scopes"><br><b>Tokens</b> — create a scoped credential, copy its value once and revoke it.</td>
+    <td><img src="docs/screenshots/users.png" alt="Users and their access controls"><br><b>Users</b> — manage accounts, linked identities and login credentials.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/sso.png" alt="OpenID Connect provider configuration"><br><b>Single sign-on</b> — configure the provider, access rules and SCIM provisioning.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/settings-help.png" alt="Settings — Help: client URLs, common tasks, troubleshooting and docs"><br><b>Help</b> — the URLs to connect, where common jobs live, and first steps when something breaks.</td>

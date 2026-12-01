@@ -2,10 +2,10 @@ import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import Layout from './+layout.svelte';
 
-vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/settings?tab=tokens') } }));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/tokens') } }));
 
 let shell: ReturnType<typeof mount> | undefined;
-const initialSummary = { off_host_allowed: true, attention: 1, no_auth: 2, group_count: 2 };
+const initialSummary = { off_host_allowed: true, attention: 1, no_auth: 2, group_count: 2, token_count: 3, user_count: 2 };
 let summary = initialSummary;
 function render(role: 'admin' | 'member', enforced = true) {
 	vi.stubGlobal('fetch', async (input: string) => {
@@ -35,10 +35,10 @@ it('gives a signed-in member working navigation to their workloads, tokens and u
 	await vi.waitFor(() => {
 		const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Main navigation"] a'));
 		expect(links.map(a => [a.querySelector('span')?.textContent.trim(), a.getAttribute('href')])).toEqual([
-			['Servers', '/'], ['Catalog', '/catalog'], ['Tokens', '/settings'],
+			['Servers', '/'], ['Catalog', '/catalog'], ['Tokens', '/tokens'],
 			['Usage', '/usage'], ['Activity', '/usage#activity'], ['Help', '/settings?tab=help'], ['About', '/settings?tab=about']
 		]);
-		expect(links.find(a => a.getAttribute('aria-current') === 'page')?.textContent.trim()).toBe('Tokens');
+		expect(links.find(a => a.getAttribute('aria-current') === 'page')?.textContent.trim()).toBe('Tokens 3');
 	});
 });
 
@@ -49,7 +49,9 @@ it.each([true, false])('gives the admin instance navigation with enforcement %s'
 		expect(Array.from(nav.querySelectorAll('summary'), el => el.textContent.trim())).toEqual([
 			'Workloads', 'Access', 'Observability', 'Instance'
 		]);
-		for (const tab of ['users', 'sso', 'network', 'auth', 'runtime', 'plugins']) {
+		expect(nav.querySelector('a[href="/users"]')?.textContent.trim()).toBe('Users 2');
+		expect(nav.querySelector('a[href="/sso"]')?.textContent.trim()).toBe('Single sign-on SSO Off');
+		for (const tab of ['network', 'auth', 'runtime', 'plugins']) {
 			expect(nav.querySelector(`a[href="/settings?tab=${tab}"]`)).toBeTruthy();
 		}
 	});
