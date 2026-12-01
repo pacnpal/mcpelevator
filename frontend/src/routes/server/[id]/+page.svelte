@@ -30,6 +30,7 @@
 	import AccountSetup from '#lib/components/AccountSetup.svelte';
 	import DashboardSlots from '#lib/components/DashboardSlots.svelte';
 	import ConnectionCheck from '#lib/components/ConnectionCheck.svelte';
+	import ConnectPanel from '#lib/components/ConnectPanel.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import DetachedDefinitionActions from '#lib/components/DetachedDefinitionActions.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
@@ -1531,6 +1532,9 @@
 					<span>{IDLE_SERVER_MESSAGE}</span>
 				</p>
 			{/if}
+			<div class="border-t border-line pt-3">
+				<ConnectPanel {server} />
+			</div>
 			{#if server.execution === 'detached'}
 				<DetachedDefinitionActions {server} onerror={flashToast} />
 			{:else if server.execution === 'plugin-backed'}

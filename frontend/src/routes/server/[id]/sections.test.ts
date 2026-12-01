@@ -16,15 +16,20 @@ const tools = [
 	{ name: 'lookup', description: 'Read a weather station' },
 	{ name: 'radar', description: 'Measure rainfall' }
 ];
-function render(url: string, call?: () => Promise<Response>, auth = 'none') {
+function render(
+	url: string, call?: () => Promise<Response>, auth = 'none',
+	fixture: { mcp?: string | null; recipes?: (target: string) => Response | Promise<Response> } = {}
+) {
 	page.url = new URL(url, 'http://localhost');
 	vi.stubGlobal('fetch', async (url: string) => {
 		if (url.endsWith('/tools/forecast/call') && call) return call();
 		if (url === '/api/auth/status') return Response.json({});
+		if (url.startsWith('/api/settings/plugins/recipes?') && fixture.recipes)
+			return fixture.recipes(new URL(url, 'http://localhost').searchParams.get('target')!);
 		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab' || url === '/api/servers/other') return Response.json({
 			id: url.endsWith('/other') ? 'other' : 'lab', slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: 'command', command: 'weather',
 			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth,
-			tools, tools_count: 3, urls: { mcp: 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
+			tools, tools_count: 3, urls: { mcp: 'mcp' in fixture ? fixture.mcp : 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
 		});
 		return new Response(null, {status: 404});
 	});
@@ -197,4 +202,93 @@ it.each([
 	await vi.waitFor(() => expect(document.querySelector('#connect')).toBeTruthy());
 	const links = [...document.querySelectorAll<HTMLAnchorElement>('#connect a')];
 	expect(links.find(link => link.textContent.trim() === text)?.getAttribute('href')).toBe(destination);
+});
+
+const connectPanel = () => [...document.querySelectorAll<HTMLElement>('#connect section')].find(
+	section => section.querySelector('h2')?.textContent === 'Connect a client'
+);
+const clientTab = (label: string) => [...(connectPanel()?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])]
+	.find(button => button.textContent?.trim() === label);
+const clientContent = () => connectPanel()!.querySelector('[role="tabpanel"]:not([hidden])')!;
+
+it('shows the client recipes alongside the Overview endpoint and their own connection guidance', async () => {
+	render('/server/lab', undefined, 'bearer');
+	await vi.waitFor(() => expect(connectPanel()).toBeTruthy());
+
+	const tabs = connectPanel()!.querySelector('[role="tablist"]')!;
+	const claude = tabs.querySelector('[aria-selected="true"]');
+	expect(claude?.textContent?.trim()).toBe('Claude Code');
+	expect(clientContent().querySelector('pre')?.textContent).toBe(
+		'claude mcp add --transport http --header "Authorization: Bearer <YOUR_TOKEN>" lab http://localhost/s/lab/mcp'
+	);
+	expect(connectPanel()!.textContent).toContain('Replace <YOUR_TOKEN>');
+	clientTab('Claude web / mobile')!.click();
+	flushSync();
+	const active = clientContent();
+	expect(active.querySelector('pre')?.textContent).toBe('http://localhost/s/lab/mcp');
+	expect(active.textContent).toContain('needs a public HTTPS URL');
+	expect(active.textContent).toContain('bearer auth not supported here');
+});
+
+it('copies the approved plugin recipe with its advertised URL and authored token field', async () => {
+	const endpoint = 'https://team.example.test/gateway/s/lab/mcp';
+	const writeText = vi.fn();
+	vi.stubGlobal('navigator', { clipboard: { writeText } });
+	render('/server/lab', undefined, 'bearer', {
+		mcp: endpoint,
+		recipes: target => Response.json(target === 'lab' ? [
+			{ id: 'org.example/studio', config: { endpoint, credential: '<YOUR_TOKEN>' } }
+		] : [])
+	});
+	await vi.waitFor(() => expect(clientTab('org.example/studio')).toBeTruthy());
+	clientTab('org.example/studio')!.click();
+	flushSync();
+	const json = '{\n  "endpoint": "https://team.example.test/gateway/s/lab/mcp",\n  "credential": "<YOUR_TOKEN>"\n}';
+	expect(clientContent().querySelector('pre')?.textContent).toBe(json);
+	clientContent().querySelector<HTMLButtonElement>('[aria-label="Copy org.example/studio configuration"]')!.click();
+	await vi.waitFor(() => {
+		expect(writeText).toHaveBeenCalledWith(json);
+		expect(clientContent().textContent).toContain('org.example/studio configuration copied');
+	});
+});
+
+it.each([200, 503])('keeps built-in recipes usable when plugins return %i', async status => {
+	const recipes = vi.fn(() => Response.json([], { status }));
+	render('/server/lab', undefined, 'none', { recipes });
+	await vi.waitFor(() => expect(recipes).toHaveBeenCalledWith('lab'));
+	await vi.waitFor(() => expect(clientTab('VS Code')).toBeTruthy());
+	clientTab('VS Code')!.click();
+	flushSync();
+	expect(clientContent().querySelector('pre')?.textContent).toContain('"url": "http://localhost/s/lab/mcp"');
+	expect(connectPanel()!.textContent).not.toContain('<YOUR_TOKEN>');
+	if (status === 503) {
+		await vi.waitFor(() => expect(connectPanel()!.textContent).toContain('Plugin recipes unavailable.'));
+	} else {
+		expect(connectPanel()!.textContent).not.toContain('Plugin recipes unavailable.');
+	}
+});
+
+it('uses client recipes for the current server when an earlier response arrives late', async () => {
+	let finish!: (response: Response) => void;
+	const first = new Promise<Response>(resolve => { finish = resolve; });
+	const secondary = { id: 'org.example/other', config: { target: 'other' } };
+	const recipes = vi.fn((target: string) => target === 'lab' ? first : Response.json([secondary]));
+	render('/server/lab', undefined, 'none', { recipes });
+	await vi.waitFor(() => expect(recipes).toHaveBeenCalledWith('lab'));
+
+	page.url = new URL('/server/other', page.url.href);
+	await vi.waitFor(() => expect(clientTab('org.example/other')).toBeTruthy());
+	finish(Response.json([{ id: 'org.example/stale', config: { target: 'lab' } }]));
+	await first;
+	flushSync();
+	expect(clientTab('org.example/stale')).toBeUndefined();
+	expect(clientTab('org.example/other')).toBeTruthy();
+});
+
+it('gives a reason when a server has no MCP URL and offers no recipe', async () => {
+	const recipes = vi.fn(() => Response.json([]));
+	render('/server/lab', undefined, 'none', { mcp: null, recipes });
+	await vi.waitFor(() => expect(connectPanel()?.textContent).toContain('An MCP URL is required'));
+	expect(connectPanel()!.querySelector('[role="tab"]')).toBeNull();
+	expect(recipes).not.toHaveBeenCalled();
 });
