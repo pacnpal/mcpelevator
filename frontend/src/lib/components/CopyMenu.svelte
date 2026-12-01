@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { writeClipboard } from '#lib/clipboard.js';
 	import { installOptions, INSTALL_GROUP_ORDER, type InstallOption } from '#lib/install.js';
 	import RecipeMenu from './RecipeMenu.svelte';
 	import type { ServerSummary } from '#lib/types.js';
@@ -63,31 +64,6 @@
 		open = !open;
 	}
 
-	async function writeClipboard(text: string): Promise<boolean> {
-		try {
-			if (navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(text);
-				return true;
-			}
-		} catch {
-			// fall through to the legacy path (non-secure contexts)
-		}
-		try {
-			const ta = document.createElement('textarea');
-			ta.value = text;
-			ta.style.position = 'fixed';
-			ta.style.opacity = '0';
-			document.body.appendChild(ta);
-			try {
-				ta.select();
-				return document.execCommand('copy');
-			} finally {
-				document.body.removeChild(ta); // always unmount, even if copy throws
-			}
-		} catch {
-			return false;
-		}
-	}
 
 	async function copy(opt: InstallOption) {
 		if (!(await writeClipboard(opt.value))) return;

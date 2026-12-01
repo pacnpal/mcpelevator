@@ -2,6 +2,7 @@
 	import '../app.css';
 	import { flushSync } from 'svelte';
 	import { SLOW_POLL_MS } from '#lib/startup.js';
+	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ShellNavigation from '#lib/components/ShellNavigation.svelte';
 	import type { AuthStatus, ShellSummary } from '#lib/types.js';
 	import { goto } from '$app/navigation';
@@ -117,11 +118,6 @@
 
 <svelte:window
 	onkeydown={(event) => {
-		if (auth?.user && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-			event.preventDefault();
-			if (drawer?.open) drawer.close();
-			else openDrawer();
-		}
 		if (event.key === 'Escape' && instanceMenu?.open) {
 			instanceMenu.open = false;
 			instanceMenu.querySelector('summary')?.focus();
@@ -161,7 +157,7 @@
 		</details>
 		<div class="ml-auto flex items-center gap-2">
 			{#if auth?.user}
-				<button class="nav-item top-bar-control hidden px-3 md:inline-flex" aria-label="Jump to page" onclick={openDrawer}>Jump to <kbd>⌘K</kbd></button>
+				{#key JSON.stringify([auth.user.id, auth.user.role])}<CommandPalette admin={auth.user.role === 'admin'} />{/key}
 				<a href="/settings?tab=help" class="nav-item top-bar-control px-2.5" aria-label="Help">Help</a>
 			{/if}
 			<UserMenu {loggedIn} {logout} />
@@ -195,7 +191,7 @@
 			<aside class="hidden w-64 shrink-0 border-r border-line bg-surface md:block">
 				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} sso={Boolean(auth.sso?.enabled)} />
 			</aside>
-			<dialog bind:this={drawer} onclose={() => (drawerOpen = false)} aria-label="Jump to page" class="shell-drawer">
+			<dialog bind:this={drawer} onclose={() => (drawerOpen = false)} aria-label="Navigation" class="shell-drawer">
 				{#if drawerOpen}
 				<button type="button" class="m-3 rounded-lg border border-line px-3 py-1.5" onclick={() => drawer?.close()}>Close navigation</button>
 				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} sso={Boolean(auth.sso?.enabled)} onfollow={() => drawer?.close()} />

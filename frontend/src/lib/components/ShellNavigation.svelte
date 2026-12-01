@@ -1,36 +1,11 @@
 <script lang="ts">
+	import { navigationSections, reference, type Link } from '#lib/navigation.js';
 	import { page } from '$app/state';
 
 	let { admin, attention, sso, onfollow }: {
 		admin: boolean; attention?: number; sso: boolean; onfollow?: () => void
 	} = $props();
-	type Link = { label: string; href: string; admin?: boolean };
-	const sections: { label: string; items: Link[] }[] = [
-		{ label: 'Workloads', items: [
-			{ label: 'Servers', href: '/' },
-			{ label: 'Groups', href: '/settings?tab=groups', admin: true },
-			{ label: 'Catalog', href: '/catalog' }
-		] },
-		{ label: 'Access', items: [
-			{ label: 'Tokens', href: '/settings' },
-			{ label: 'Users', href: '/settings?tab=users', admin: true },
-			{ label: 'Single sign-on', href: '/settings?tab=sso', admin: true }
-		] },
-		{ label: 'Observability', items: [
-			{ label: 'Usage', href: '/usage' },
-			{ label: 'Activity', href: '/usage#activity' }
-		] },
-		{ label: 'Instance', items: [
-			{ label: 'Network', href: '/settings?tab=network', admin: true },
-			{ label: 'Server auth', href: '/settings?tab=auth', admin: true },
-			{ label: 'Runtime', href: '/settings?tab=runtime', admin: true },
-			{ label: 'Plugins', href: '/settings?tab=plugins', admin: true }
-		] }
-	];
-	const visible = $derived(sections.map(section => ({
-		label: section.label, items: section.items.filter(link => admin || !link.admin)
-	})).filter(section => section.items.length));
-	const reference = [{ label: 'Help', href: '/settings?tab=help' }, { label: 'About', href: '/settings?tab=about' }];
+	const visible = $derived(navigationSections(admin));
 
 	function active(href: string) {
 		const { pathname, searchParams, hash } = page.url;

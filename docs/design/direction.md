@@ -33,7 +33,7 @@ Help and About sit at the bottom. Live flags communicate attention counts, SSO s
 
 ### Destinations during the rollout
 
-The instance menu shows the current origin and running version. Opening another instance navigates to its origin. ⌘K (Ctrl-K on other keyboards) opens the page navigation until the command palette lands.
+The instance menu shows the current origin and running version. Opening another instance navigates to its origin. ⌘K (Ctrl-K on other keyboards) opens command search for the current user’s pages, settings, and workloads. Use the arrow keys and Enter to select a result, or Alt plus its displayed number. A slash outside an editor focuses the current page’s search field.
 
 | Navigation item | Working destination |
 | --- | --- |
