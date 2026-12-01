@@ -20,7 +20,9 @@
 		bucketSeconds,
 		mode = 'bars',
 		height = 'h-24',
-		axis = true
+		axis = true,
+		callsOnly = false,
+		onsetBuckets = []
 	}: {
 		series: UsagePoint[];
 		/** 3600 = hourly buckets, 86400 = daily. Decides how ticks are labelled. */
@@ -30,6 +32,9 @@
 		height?: string;
 		/** Axes and grid off for a sparkline-sized chart. */
 		axis?: boolean;
+		callsOnly?: boolean;
+		/** Starts of the displayed buckets containing recorded unhealthy transitions. */
+		onsetBuckets?: string[];
 	} = $props();
 
 	const hourly = $derived(bucketSeconds < 86400);
@@ -50,7 +55,13 @@
 			value: (d: { other: number }) => d.other,
 			color: 'color-mix(in oklab, var(--color-ink-dim) 45%, transparent)'
 		}
-	]);
+	].filter((entry) => !callsOnly || entry.key === 'calls'));
+
+	const annotations = $derived(onsetBuckets.map((bucket) => ({
+		type: 'line' as const,
+		x: new Date(bucket),
+		props: { line: { class: 'onset-marker stroke-state-unhealthy', strokeWidth: 2, dashArray: [3, 2] } }
+	})));
 
 	const tick = $derived((value: Date | string | number) => tickLabel(value, hourly));
 
@@ -101,6 +112,7 @@
 		/>
 	{:else}
 		<BarChart
+			{annotations}
 			{data}
 			x="bucket"
 			series={chartSeries}

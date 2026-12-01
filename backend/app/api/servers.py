@@ -247,6 +247,9 @@ def _summary(server: Server, sup, session: Session, base: str, live=None) -> Ser
     if auth == "inherit":
         auth = runtime_settings.default_auth_provider(session)
     no_auth_when_exposed = _accepts_unauthenticated_requests(server, auth, control_enforced=True)
+    current_no_auth = _accepts_unauthenticated_requests(
+        server, auth, control_enforced=server.runner == BUILTIN_RUNNER and enforcement_enabled(session)
+    )
     # Legacy DBs (the old schema accepted any string) may hold e.g. "Bearer"; coerce
     # to the response model's Literal so a single bad row can't 500 the whole dashboard.
     auth = (auth or "").strip().lower()
@@ -266,6 +269,7 @@ def _summary(server: Server, sup, session: Session, base: str, live=None) -> Ser
         ),
         auth=auth,
         no_auth_when_exposed=no_auth_when_exposed,
+        accepts_unauthenticated_requests=current_no_auth,
         last_error=last_error,
         pid=pid,
         port=port,
@@ -376,6 +380,7 @@ def _detail(
 async def shell_summary(
     request: Request,
     response: Response,
+    overview: bool = False,
     session: Session = Depends(get_session),
     principal: Principal = Depends(current_principal),
 ):
@@ -404,6 +409,14 @@ async def shell_summary(
     if not principal.is_admin:
         token_count = token_count.where(Token.user_id.is_not(None), Token.user_id == principal.user_id)
     summary["token_count"] = session.exec(token_count).one()
+    if overview:
+        summary["posture"] = {
+            "default_server_auth": default,
+            "control_plane_auth": runtime_settings.control_plane_auth(session),
+            "control_enforced": enforced,
+            "public_url": get_settings().base_url if get_settings().public_base_url else None,
+            "sso_enabled": bool(repo.setting_get(session, "oidc_enabled", False)),
+        }
     return summary
 
 
@@ -572,6 +585,7 @@ async def update_server(
     server_id: str,
     payload: ServerUpdate,
     request: Request,
+    if_unprotected_running: bool = False,
     session: Session = Depends(get_session),
     principal: Principal = Depends(current_principal),
 ):
@@ -667,6 +681,14 @@ async def update_server(
             current = policy.require_visible_server(
                 fresh, repo.get_server(session, server_id)
             )
+            if if_unprotected_running:
+                provider = provider_name(current, runtime_settings.default_auth_provider(session))
+                accepts = _accepts_unauthenticated_requests(
+                    current, provider, control_enforced=enforcement_enabled(session)
+                )
+                state, *_, startup = _observed_state(current, sup, session)
+                if not accepts or state != "running" or startup is not None:
+                    raise HTTPException(409, "Server is no longer running without authentication.")
             # Baselines for the post-write cleanup decisions, captured from the
             # LOCKED row — a pre-lock snapshot could belong to a state another
             # PATCH already changed, and misattributing that request's OAuth

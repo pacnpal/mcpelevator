@@ -342,6 +342,13 @@ export function updateServer(
 	);
 }
 
+/** Apply the Overview confirmation only while the reviewed state still holds. */
+export function requireServerToken(id: string): Promise<ServerSummary> {
+	return jsonRequest<ServerSummary>(
+		`/servers/${encodeURIComponent(id)}?if_unprotected_running=true`, 'PATCH', { auth_provider: 'bearer' }
+	);
+}
+
 /**
  * Download the generated `.mcpb` bundle for a local stdio server. The body is a
  * zip, not JSON, and it needs the same bearer header an `<a href>` can't carry.

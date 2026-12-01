@@ -26,7 +26,7 @@ class LifecycleEvent(SQLModel, table=True):
     server_id: str = Field(index=True)
     previous_state: str
     state: str
-    occurred_at: datetime
+    occurred_at: datetime = Field(index=True)
     # Pre-Activity rows are all externally replayable. Their ownership at the
     # time of recording is unknown, so only admins can read them.
     kind: str = "transition"

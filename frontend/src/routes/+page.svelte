@@ -19,9 +19,10 @@
 		type StateFilter
 	} from '#lib/serverFilter.js';
 	import { pollingInterval } from '#lib/startup.js';
-	import type { AuthUser, Runner, ServerSummary } from '#lib/types.js';
+	import type { AuthUser, InstanceUsage, Runner, ServerSummary } from '#lib/types.js';
 	import NotebookReview from '#lib/components/NotebookReview.svelte';
 	import ServerRow from '#lib/components/ServerRow.svelte';
+	import ServersOverview from '#lib/components/ServersOverview.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
 
 	type LoadState = 'loading' | 'ready' | 'error';
@@ -64,18 +65,19 @@
 
 	// The one-day rollup is scoped to the viewer and includes quiet servers. Refresh
 	// it independently so an expensive aggregation cannot hold up lifecycle polling.
-	let dailyCalls = $state<Record<string, number>>({});
+	let dailyUsage = $state<InstanceUsage | null | undefined>(undefined);
+	const dailyCalls = $derived(Object.fromEntries((dailyUsage?.servers ?? []).map((s) => [s.server_id, s.tool_calls])));
 	const hasServers = $derived(servers.length > 0);
 	$effect(() => {
-		if (!hasServers) return;
+		if (loadState !== 'ready') return;
 		let cancelled = false;
 		let timer: ReturnType<typeof setTimeout>;
 		async function refresh() {
 			try {
 				const usage = await getInstanceUsage(1);
-				if (!cancelled) dailyCalls = Object.fromEntries(usage.servers.map((s) => [s.server_id, s.tool_calls]));
+				if (!cancelled) dailyUsage = usage;
 			} catch {
-				if (!cancelled) dailyCalls = {};
+				if (!cancelled) dailyUsage = null;
 			} finally {
 				if (!cancelled) timer = setTimeout(refresh, 60_000);
 			}
@@ -270,6 +272,10 @@
 			</a>
 		{/if}
 	</div>
+
+	{#if loadState === 'ready'}
+		<ServersOverview {servers} usage={dailyUsage} onupdated={applyUpdate} />
+	{/if}
 
 	<!-- Content states -->
 	{#if loadState === 'loading'}
