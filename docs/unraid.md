@@ -154,7 +154,8 @@ effectively root on the host. Only enable it if you trust every image you run.
 To turn it on in the template (both steps are required):
 
 1. Set **Docker Runner (root-equivalent)** (`MCPE_DOCKER_RUNNER`) to `true`. This seeds the
-   `docker_runner` setting on first boot; the Network toggle is authoritative afterwards.
+   `docker_runner` setting on first boot. **Instance → Runtime → Enable the Docker runner**
+   controls it afterwards.
 2. Add the **Docker socket mount** manually — in the container's edit page click **Add another
    Path, Port, Variable, Label or Device**, choose **Path**, and set both **Container Path** and
    **Host Path** to `/var/run/docker.sock`. This is the *sibling-container* model: launched

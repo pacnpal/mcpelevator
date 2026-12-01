@@ -217,9 +217,9 @@ Managed OAuth ([secure MCP servers with Access](https://developers.cloudflare.co
    hostname from step 2).
 3. **Add an Access policy** that defines who may log in — e.g. an **Allow** policy
    with an **Emails** rule listing your address, or **Emails ending in** your
-   domain. (Configure an identity provider first under
-   **Instance → Server auth** if you haven't; Cloudflare's own login works as a
-   default IdP.)
+   domain. To add a login method, open **Zero Trust → Integrations → Identity providers**
+   in the Cloudflare dashboard. New Zero Trust organizations use Cloudflare sign-in by
+   default. [Cloudflare identity provider setup](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/).
 4. Open the application's **Advanced settings** and toggle **Managed OAuth** **on**.
    This is the piece that makes Access emit OAuth discovery metadata and complete the
    PKCE flow for Claude.

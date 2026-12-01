@@ -2,7 +2,11 @@
 
 Run the gateway under the OS account that will own the Giftful session, with access to its desktop browser and unlocked credential vault. The pinned upstream requires Node 20 or later.
 
-On a default local installation, open Settings, generate an admin control token, create a named user with local-runner permission, and issue that user a sign-in credential. Set Control-plane auth to Always. For an existing unowned Server, use the admin credential to select the named user in Edit Server. Sign in with the named user’s credential before building or connecting the account.
+On a default local installation, generate an admin control token in **Access → Tokens**.
+In **Access → Users**, create a named user with local-runner permission and issue that user a login token.
+In **Instance → Network**, set **Control-plane auth** to **Always**. For an existing unowned Server,
+use the admin credential to select the named user in Edit Server. Sign in with the named user’s
+login token before building or connecting the account.
 
 1. Copy `desktop.json` to `<data_dir>/plugins/giftful/desktop.json`. Review and approve the digest and `setup.execute` grant in Instance → Plugins.
 2. As the owner with local-runner permission, create a disabled command Server using the manifest's repository URL and full commit. Set the post-clone script to `npm ci && npm run build` and the launch command to `node dist/index.js`.
