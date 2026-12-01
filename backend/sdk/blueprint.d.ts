@@ -185,6 +185,7 @@ export interface ControllerRequest {
   state: Record<string, unknown>;
   credentials: Record<string, string>;
   approval: string;
+  continuation?: string;
 }
 
 export interface AssertionProfile {
@@ -207,6 +208,7 @@ export interface ControllerOutcome {
   state: Record<string, unknown>;
   endpoints?: ControllerEndpoint[];
   review?: string;
+  continuation?: string;
   preview?: string[];
   choices?: Record<string, Record<string, string>>;
   recipes?: Record<string, Record<string, unknown>>;

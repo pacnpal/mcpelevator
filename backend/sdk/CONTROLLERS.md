@@ -75,6 +75,15 @@ Disabling, replacement bytes, recovery mode, removal and expired verification cl
 
 After disabling a controller, an administrator may DELETE its `controller` resource to erase saved credentials, pending outputs, configuration and ownership checkpoints. The host retains a deny-only hostname reservation. Erasing ownership discards the ability to automatically recognize previously created objects. Future reconciliation requires adoption review.
 
+## Single-use continuations for external writes
+
+A controller that needs a durable checkpoint before a non-idempotent create declares `"continuationVersion": 1` on its contribution. Older hosts decline this declaration. Opted-in workers negotiate `exposure.continuation@1` during initialization and receive a separate `continuation` string on each call. Other controllers retain their existing handshake and parameter list.
+
+1. Discover the external object. When a create is necessary, return `progress`, a private checkpoint identifying the operation and expected configuration, and a fresh 64-character lowercase hexadecimal `continuation`. Return from this pass before issuing the create. Only a sync progress response may prepare a continuation.
+2. The gateway atomically saves the sealed continuation and checkpoint. Read-only actions receive an empty string and leave the continuation available. The next sync for the same installation, package digest, configuration revision and registry snapshot receives the continuation. The gateway commits its consumption immediately before sending the worker request.
+3. Rediscover the resource and compare the checkpoint against the actual intended change. Dispatch a create only on a matching continuation. A continuation represents a prior worker decision. Any required administrator approval must precede preparing that decision.
+4. After an interruption, an unconsumed continuation can still be delivered. If a dispatch may have taken place, the next worker receives the checkpoint with an empty continuation. Look up the external resource. If discovery is inconclusive, request a fresh decision before preparing another create. Protect one-time credentials using the existing sealed outputs.
+
 ## OAuth credential bindings, version 1
 
 An independent package can add `oauth` to its controller declaration, add a matching secret form field, and request both credential grants. This example connects an inventory API. Its existing worker reads `credentials["inventoryToken"]` for either connection method.
