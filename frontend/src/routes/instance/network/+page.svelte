@@ -141,7 +141,7 @@
 			<div class="flex flex-wrap gap-2">
 				<input id="new-host" aria-label="Add allowed host" bind:value={form.draft.hostInput} placeholder="mcp.example.com" spellcheck="false" autocomplete="off"
 					onkeydown={e => { if (e.key === 'Enter') { e.preventDefault(); addHost(); } }}
-					class="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm" />
+					class="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm placeholder:text-ink-dim" />
 				<button type="button" disabled={!form.draft.hostInput.trim()} onclick={addHost} class="rounded-lg border border-line px-4 py-2 text-sm disabled:opacity-50">Add</button>
 			</div>
 			{#if form.draft.allowed_hosts.length}
