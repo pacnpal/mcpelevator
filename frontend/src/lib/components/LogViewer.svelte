@@ -3,6 +3,7 @@
 
 	import { isQuietAccessLine } from '#lib/logFilter.js';
 	import { ApiError, streamLogs } from '#lib/api.js';
+	import { IDLE_SERVER_MESSAGE } from '#lib/startup.js';
 	import type { ServerState, StartupStatus } from '#lib/types.js';
 
 	let {
@@ -54,6 +55,7 @@
 	// only notifies when its value changes.
 	const streamServerId = $derived(serverId);
 	const startupActive = $derived(startupStatus !== null);
+	const serverIdle = $derived(serverState === 'idle' && !startupActive);
 	const activationStartedAt = $derived(startupStatus?.activation_started_at ?? null);
 	const resetKey = $derived(`${streamServerId}\u0000${activationStartedAt ?? ''}`);
 	// Setup can produce logs before the bridge changes observed runtime state.
@@ -66,8 +68,10 @@
 	const dot = $derived.by(() => {
 		if (paused && serverUp)
 			return { color: 'var(--color-state-starting)', pulse: false, label: 'paused' };
+		if (serverIdle)
+			return { color: 'var(--color-state-idle, var(--color-state-stopped))', pulse: false, label: 'Idle' };
 		if (notRunning || conn === 'idle')
-			return { color: 'var(--color-state-stopped)', pulse: false, label: 'idle' };
+			return { color: 'var(--color-state-stopped)', pulse: false, label: 'not live' };
 		if (conn === 'live') return { color: 'var(--color-state-running)', pulse: false, label: 'live' };
 		return { color: 'var(--color-state-starting)', pulse: true, label: 'connecting' };
 	});
@@ -334,7 +338,9 @@
 			<p class="text-[var(--color-ink-dim)]">
 				Only successful requests so far ({hiddenCount} hidden).
 			</p>
-		{:else if notRunning}
+		{:else if serverIdle}
+			<p class="text-[var(--color-ink-dim)]">{IDLE_SERVER_MESSAGE}</p>
+		{:else if notRunning || !serverUp}
 			<p class="text-[var(--color-ink-dim)]">Server isn't running — no live logs.</p>
 		{:else}
 			<p class="text-[var(--color-ink-dim)]">Waiting for output…</p>

@@ -1311,7 +1311,7 @@
 													onclick={() => handleRevoke(token.id)}
 													disabled={revokingId === token.id}
 													aria-busy={revokingId === token.id}
-													class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+													class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 													style="background-color: var(--color-state-failed);"
 												>
 													{#if revokingId === token.id}
@@ -1519,7 +1519,7 @@
 												onclick={() => handleDeleteUser(user.id)}
 												disabled={busyUserId === user.id}
 												aria-busy={busyUserId === user.id}
-												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 												style="background-color: var(--color-state-failed);"
 											>
 												Delete
@@ -1661,7 +1661,7 @@
 														onclick={() => handleDeleteGroup(group.name)}
 														disabled={deletingGroup === group.name}
 														aria-busy={deletingGroup === group.name}
-														class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+														class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 														style="background-color: var(--color-state-failed);"
 													>
 														Delete
@@ -1967,7 +1967,7 @@
 												type="button"
 												onclick={confirmSwitchToLocal}
 												disabled={savingField !== null}
-												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 												style="background-color: var(--color-state-failed);"
 											>
 												Switch to local anyway
@@ -2042,7 +2042,7 @@
 												type="button"
 												onclick={confirmDisablePrivateLan}
 												disabled={savingField !== null}
-												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 												style="background-color: var(--color-state-failed);"
 											>
 												Turn off anyway
@@ -2211,7 +2211,7 @@
 												type="button"
 												onclick={confirmRemoveCurrentHost}
 												disabled={savingField !== null}
-												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 												style="background-color: var(--color-state-failed);"
 											>
 												Remove anyway
@@ -2803,7 +2803,7 @@
 												type="button"
 												onclick={confirmEnableDockerRunner}
 												disabled={savingField !== null}
-												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+												class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 												style="background-color: var(--color-state-failed);"
 											>
 												Enable anyway

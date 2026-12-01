@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control plane redesign · Implementation reference</title>
+<style>
+	* { box-sizing: border-box; }
+	body { margin: 0; padding: clamp(16px, 4vw, 48px); background: #edf2f1; color: #182320; font: 14px/1.45 Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+	main { max-width: 1040px; margin: auto; }
+	h1 { margin: 0; font-size: 26px; }
+	h2 { margin: 32px 0 8px; font-size: 18px; }
+	h3, h4, p { margin: 0 0 8px; }
+	code, pre { font: 12px/1.5 'JetBrains Mono', ui-monospace, monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
+	.frame { --ground: #f4f6f8; --panel: #fff; --text: #182320; --muted: #465951; --line: #cdd7d4; --bar: #0c3a37; --accent: #0f766e; --on-accent: white; background: var(--ground); color: var(--text); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+	.dark { --ground: #0e1211; --panel: #151a19; --text: #edf4f1; --muted: #b8c8c1; --line: #34413c; --bar: #151a19; --accent: #2dd4a4; --on-accent: #04231b; }
+	header { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 12px 16px; color: #edf4f1; background: var(--bar); border-bottom: 1px solid var(--line); }
+	.shell { display: grid; grid-template-columns: minmax(160px, 24%) minmax(0,1fr); }
+	aside { padding: 14px; border-right: 1px solid var(--line); background: var(--panel); }
+	aside p { color: var(--muted); margin-bottom: 16px; }
+	.content { min-width: 0; padding: 16px; }
+	.overview { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0; }
+	.card { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+	.card + .card, .floors { margin-top: 8px; }
+	.overview .card { margin: 0; }
+	table { border-collapse: collapse; width: 100%; text-align: left; }
+	th, td { border-bottom: 1px solid var(--line); padding: 8px 4px; }
+	td:last-child { color: var(--muted); }
+	.tag, .action { display: inline-block; padding: 3px 7px; border: 1px solid var(--line); border-radius: 8px; font-weight: 600; }
+	.action { background: var(--accent); color: var(--on-accent); }
+	.phones { display: flex; gap: 20px; flex-wrap: wrap; }
+	.phone { width: min(100%, 330px); }
+	.phone .shell, .phone .overview { display: block; }
+	.phone aside { display: none; }
+	.phone .overview .card { margin-bottom: 6px; }
+	.phone header span { display: none; }
+	@media (max-width: 650px) {
+		.shell { display: block; }
+		aside { display: none; }
+		.overview { grid-template-columns: 1fr; }
+		header span { display: none; }
+	}
+</style>
+</head>
+<body>
+<main>
+	<h1>Control plane redesign</h1>
+	<p>Implementation studies derived from <a href="https://github.com/mcpelevator/mcpelevator/issues/451">issue #451</a>. The example instance and counts illustrate the specified views. The original gallery artwork was unavailable.</p>
+	<div id="screens"></div>
+	<div class="phones" id="phones"></div>
+</main>
+<template id="shell">
+	<header><strong>mcpelevator · Home lab</strong><span>⌘K　·　Control plane protected　·　Help　·　User menu</span></header>
+	<div class="shell"><aside><strong>Workloads</strong><p>Servers<br>Groups<br>Catalog</p><strong>Access</strong><p>Tokens<br>Users<br>Single sign-on · Off</p><strong>Observability</strong><p>Usage<br>Activity</p><strong>Instance</strong><p>Network<br>Server auth<br>Runtime</p>Help · About</aside><div class="content"></div></div>
+</template>
+<template id="servers">
+	<h3>Servers</h3>
+	<div class="overview"><div class="card"><strong>Servers by state</strong><br>1 running · 1 idle</div><div class="card"><strong>Tool calls</strong><br>24 in the past 24h</div><div class="card"><strong>Security posture</strong><br>2 servers require a token</div></div>
+	<div class="card"><table><thead><tr><th>Server</th><th>State</th><th>Runner</th></tr></thead><tbody><tr><td>Memory</td><td>● Running</td><td><code>npx</code></td></tr><tr><td>Collector</td><td>Idle<br><small>parked · wakes on the next request</small></td><td><code>docker</code></td></tr></tbody></table></div>
+</template>
+<template id="detail">
+	<h3>Memory　<span class="tag">Running</span></h3>
+	<div class="card"><h4>Connect a client</h4><code>https://lab.example/s/memory/mcp</code><p>Bearer token required.</p><span class="action">Create a token for this server</span><h4>Claude Code</h4><pre>claude mcp add --transport http memory https://lab.example/s/memory/mcp --header "Authorization: Bearer &lt;token&gt;"</pre></div>
+</template>
+<template id="startup">
+	<h3>Collector　<span class="tag">Starting</span></h3>
+	<div class="card"><h4>Starting bridge · attempt 1 of 3</h4><div class="floors"><span class="action">▲ Bridge</span>　<span class="tag">Readiness</span>　<span class="tag">R</span></div></div>
+	<div class="card"><strong>Endpoint</strong><br><code>https://lab.example/s/collector/mcp</code></div>
+</template>
+<script>
+	const views = [
+		['Servers home · Light', 'servers', false, false],
+		['Servers home · Dark', 'servers', true, false],
+		['Server page', 'detail', false, false],
+		['Starting a Docker server', 'startup', true, false],
+		['Servers home · Phone', 'servers', false, true],
+		['Server page · Phone', 'detail', true, true]
+	];
+	for (const [title, view, dark, phone] of views) {
+		const section = document.createElement('section');
+		if (phone) section.className = 'phone';
+		const caption = document.createElement('h2');
+		caption.textContent = title;
+		const frame = document.createElement('div');
+		frame.className = dark ? 'frame dark' : 'frame';
+		frame.append(document.getElementById('shell').content.cloneNode(true));
+		frame.querySelector('.content').append(document.getElementById(view).content.cloneNode(true));
+		section.append(caption, frame);
+		document.getElementById(phone ? 'phones' : 'screens').append(section);
+	}
+</script>
+</body>
+</html>

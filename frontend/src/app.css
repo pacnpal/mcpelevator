@@ -1,56 +1,50 @@
 @import 'tailwindcss';
 
-/*
-  mcpelevator design tokens (Tailwind v4, CSS-first config).
-  Dark control-panel aesthetic: a near-black zinc base, a single emerald
-  accent reserved for "live / healthy" semantics, and a mono face for
-  technical identifiers (slugs, URLs). One accent, locked, no gradients.
-*/
+/* Each pair is light, dark. Native color-scheme follows live OS changes and
+   applies equally to app tokens and browser controls. */
 @theme {
-	--font-sans:
-		'Inter var', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
-		Helvetica, Arial, sans-serif;
-	--font-mono:
-		ui-monospace, 'SF Mono', 'JetBrains Mono', 'Fira Code', Menlo, Consolas,
-		monospace;
+	--font-sans: Inter, 'Inter var', ui-sans-serif, system-ui, sans-serif;
+	--font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-	/* Surfaces — layered greys, warm-neutral zinc family. */
-	--color-canvas: #09090b;
-	--color-surface: #101012;
-	--color-surface-2: #161619;
-	--color-elevated: #1c1c20;
-	--color-line: #26262b;
-	--color-line-strong: #34343a;
+	--color-canvas: light-dark(#f4f6f8, #0e1211);
+	--color-surface: light-dark(#ffffff, #151a19);
+	--color-surface-2: light-dark(#edf2f1, #1c2321);
+	--color-elevated: light-dark(#ffffff, #232c29);
+	--color-line: light-dark(#cdd7d4, #34413c);
+	--color-line-strong: light-dark(#9dada8, #52635b);
+	--color-top-bar: light-dark(#0c3a37, #151a19);
+	--color-on-bar: #edf4f1;
+	--color-bar-accent: #2dd4a4;
 
-	/* Text */
-	--color-ink: #f4f4f5;
-	--color-ink-muted: #a1a1aa;
-	--color-ink-dim: #87878f;
+	--color-ink: light-dark(#182320, var(--color-on-bar));
+	--color-ink-muted: light-dark(#465951, #b8c8c1);
+	--color-ink-dim: light-dark(#52625c, #9caea5);
+	--color-accent: light-dark(#0f766e, var(--color-bar-accent));
+	--color-accent-strong: light-dark(#0b615b, #53e4b6);
+	--color-accent-ink: light-dark(#ffffff, #04231b);
 
-	/* Single accent: emerald = healthy / live. */
-	--color-accent: #34d399;
-	--color-accent-strong: #10b981;
-	--color-accent-ink: #022c22;
+	--color-state-running: light-dark(#09665e, var(--color-bar-accent));
+	--color-state-starting: light-dark(#705000, #f3c665);
+	--color-state-unhealthy: light-dark(#883d0d, #ffad75);
+	--color-state-failed: light-dark(#a1273c, #ff98a7);
+	--color-state-stopped: var(--color-ink-dim);
+	--color-state-idle: light-dark(#27558b, #92bbef);
+	--color-on-failed: light-dark(#ffffff, #2b0811);
+	--color-scrim: rgb(0 0 0 / 50%);
 
-	/* State semantics for server lifecycle. */
-	--color-state-running: #34d399;
-	--color-state-starting: #fbbf24;
-	--color-state-unhealthy: #fb923c;
-	--color-state-failed: #f87171;
-	--color-state-stopped: #87878f;
-	/* Deliberately asleep (idle quiescence) — calm blue, wakes on demand. */
-	--color-state-idle: #60a5fa;
-
-	--radius-card: 14px;
-
+	--radius-card: 12px;
+	--radius-lg: 8px;
 	--ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
 	html {
-		color-scheme: dark;
+		color-scheme: light dark;
 		-webkit-text-size-adjust: 100%;
 	}
+
+	html[data-theme="light"] { color-scheme: light; }
+	html[data-theme="dark"] { color-scheme: dark; }
 
 	body {
 		margin: 0;
@@ -58,25 +52,10 @@
 		background-color: var(--color-canvas);
 		color: var(--color-ink);
 		font-family: var(--font-sans);
+		font-variant-numeric: tabular-nums;
 		font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
 		-webkit-font-smoothing: antialiased;
 		-moz-osx-font-smoothing: grayscale;
-	}
-
-	/* Subtle ambient grid texture on the page background — quiet, not loud. */
-	body::before {
-		content: '';
-		position: fixed;
-		inset: 0;
-		z-index: -1;
-		pointer-events: none;
-		background:
-			radial-gradient(
-				120% 80% at 50% -10%,
-				color-mix(in oklab, var(--color-accent) 7%, transparent),
-				transparent 60%
-			);
-		opacity: 0.6;
 	}
 
 	::selection {
@@ -171,6 +150,28 @@
   by aria-current, so the active tint can never drift from the semantics.
 */
 @layer components {
+	.switch-thumb {
+		background-color: var(--color-ink);
+	}
+	input:checked + span > .switch-thumb,
+	[role="switch"][aria-checked="true"] > .switch-thumb {
+		background-color: var(--color-accent-ink);
+	}
+
+	/* Both top bars are dark. Keep the opened user menu on the page theme. */
+	.top-bar-control {
+		--color-ink: var(--color-on-bar);
+		--color-ink-muted: color-mix(in srgb, var(--color-on-bar) 85%, var(--color-top-bar));
+		--color-accent: var(--color-bar-accent);
+		--color-state-running: var(--color-bar-accent);
+		--color-state-stopped: var(--color-ink-muted);
+		--color-state-failed: #ff98a7;
+		--color-line: color-mix(in srgb, var(--color-on-bar) 25%, var(--color-top-bar));
+		--color-line-strong: color-mix(in srgb, var(--color-on-bar) 55%, var(--color-top-bar));
+		--color-surface: transparent;
+		--color-surface-2: transparent;
+	}
+
 	.nav-item {
 		display: inline-flex;
 		height: 2.25rem;
@@ -208,7 +209,7 @@
   LayerChart (the Svelte 5 charting library shadcn-svelte's charts are built on)
   styles itself from a handful of CSS variables rather than hard-coded colours, so
   charts inherit this design system instead of importing a second one. One accent
-  in, zinc surfaces around it — the same tokens every other surface uses. Both
+  in, themed surfaces around it — the same tokens every other surface uses. Both
   scopes are needed: tooltips portal out of the chart container onto <body>.
 */
 /* Axis ticks hold the 11px floor for functional text. */
