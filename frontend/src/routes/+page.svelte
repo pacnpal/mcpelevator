@@ -160,14 +160,15 @@
 		if (ids && ids.length === 0) return;
 		exporting = true;
 		try {
-			const doc = await exportServers(ids);
+			const doc = await exportServers(ids, lifetime.signal);
+			if (lifetime.signal.aborted) return;
 			saveJson(exportFilename(), doc);
 			const n = doc.servers.length;
 			let msg = `Exported ${n} ${n === 1 ? 'server' : 'servers'}`;
 			if (doc.omitted.length) msg += ` · left out ${doc.omitted.map((o) => `${o.name} (${o.reason})`).join(', ')}`;
 			flashToast(msg, 'info');
 		} catch (err) {
-			flashToast(errorMessage(err), 'error');
+			if (!lifetime.signal.aborted) flashToast(errorMessage(err), 'error');
 		} finally {
 			exporting = false;
 		}

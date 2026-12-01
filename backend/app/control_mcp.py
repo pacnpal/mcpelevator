@@ -451,7 +451,9 @@ def build(app: FastAPI) -> "_Gate":
         ``withheld_env``). The built-in server is never exported; servers that can't be
         (reviewed tool policies, published servers) are listed under ``omitted``. Feed
         it back to ``import_servers``."""
-        return await api("GET", "/api/servers/export", params={"ids": server_ids or []})
+        if server_ids == []:
+            raise ToolError("Select at least one server or omit server_ids to export all visible servers.")
+        return await api("GET", "/api/servers/export", params={"ids": server_ids} if server_ids else None)
 
     @mcp.tool(annotations=_ADD)
     async def import_servers(config: dict) -> Any:

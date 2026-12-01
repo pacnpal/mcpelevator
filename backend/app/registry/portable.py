@@ -2,8 +2,8 @@
 
 One JSON document, ``{"format": "mcpelevator.servers", "version": 1, "servers": [...]}``,
 holds each server's whole launch + exposure config (every field ``service.prepare_server``
-takes) and its plain env values. Secret values never leave the box: a sealed env value is
-left out and only its key is listed under ``withheld_env``, and the upstream OAuth client
+takes) and its plain env values. Sealed env values, declared bindings and known
+HTTP credential headers are listed by key under ``withheld_env``, and the upstream OAuth client
 secret is reduced to ``withheld_oauth_client_secret: true``. Nothing instance-bound is
 exported either (id, slug, owner, OAuth tokens, reviewed tool policies), so a document
 imported elsewhere creates fresh, disabled servers owned by the importer.
@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 from sqlmodel import Session
 
 from app import sealed
+from app.account_setup.runtime import profile_key
 from app.api.schemas import AuthProvider, OauthClientMode, ToolOverride
 from app.auth.policy import LOCAL_RUNNERS
 from app.db.models import BUILTIN_RUNNER, RUNNERS, Server
@@ -29,6 +30,13 @@ from app.registry import service
 
 FORMAT = "mcpelevator.servers"
 VERSION = 1
+
+# Legacy HTTP imports stored credential headers as plain env. These names have
+# credential semantics on HTTP runners, independently of their storage format.
+_CREDENTIAL_HEADERS = {
+    "authorization", "proxy-authorization", "cookie", "set-cookie", "api-key", "x-api-key",
+    "cf-access-jwt-assertion", "cf-access-client-secret",
+}
 
 
 class PortableServer(BaseModel):
@@ -97,13 +105,18 @@ class ServerExport(BaseModel):
     omitted: list[Omitted] = []
 
 
-def is_portable(data: object) -> bool:
-    return isinstance(data, dict) and data.get("format") == FORMAT
+def is_portable(data: dict) -> bool:
+    label = data.get("format")
+    if isinstance(label, str) and label != FORMAT:
+        raise ValueError("unsupported server export format")
+    return label == FORMAT
 
 
 def _omit_reason(server: Server) -> str | None:
     if server.runner not in RUNNERS:
         return f"{server.runner} servers are bound to this instance"
+    if profile_key(server):
+        return "its personal account is bound to this instance"
     if server.tool_policies:
         return "it carries tool policies reviewed on this instance"
     return None
@@ -111,6 +124,9 @@ def _omit_reason(server: Server) -> str | None:
 
 def portable_server(server: Server) -> PortableServer:
     env = dict(server.env or {})
+    withheld = set(sealed.secret_keys(env)) | (set(server.required_env or []) & env.keys())
+    if server.runner in ("remote", "openapi", "graphql"):
+        withheld.update(key for key in env if key.lower() in _CREDENTIAL_HEADERS)
     fields = {
         key: getattr(server, key)
         for key in PortableServer.model_fields
@@ -121,8 +137,8 @@ def portable_server(server: Server) -> PortableServer:
         **fields,
         "args": list(server.args or []),
         "run_args": list(server.run_args or []),
-        "env": {k: v for k, v in env.items() if not sealed.is_sealed(v)},
-        "withheld_env": sorted(k for k, v in env.items() if sealed.is_sealed(v)),
+        "env": {k: v for k, v in env.items() if k not in withheld},
+        "withheld_env": sorted(withheld),
         # Nullable JSON columns: a row from before the column existed holds NULL.
         "disabled_tools": list(server.disabled_tools or []),
         "tool_overrides": {k: dict(v) for k, v in (server.tool_overrides or {}).items()},
@@ -191,7 +207,8 @@ def import_servers(
     entries a restricted member may not create are skipped per entry. ``warnings`` names
     the secrets each created server still needs before it can be enabled.
     """
-    if data.get("version") != VERSION:
+    version = data.get("version")
+    if type(version) is not int or version != VERSION:
         raise ValueError(
             f"unsupported {FORMAT} version {data.get('version')!r}; this instance reads version {VERSION}"
         )
@@ -208,6 +225,11 @@ def import_servers(
             entry = PortableServer.model_validate(raw)
         except ValidationError as exc:
             skipped.append({"name": name, "reason": _validation_reason(exc)})
+            continue
+        conflicts = entry.env.keys() & (set(entry.withheld_env) | set(entry.required_env or []))
+        if conflicts:
+            reason = "Plain env contains declared bindings: " + ", ".join(sorted(conflicts))
+            skipped.append({"name": name, "reason": reason})
             continue
         if entry.runner not in RUNNERS:
             skipped.append({"name": name, "reason": f"unknown runner {entry.runner!r}"})

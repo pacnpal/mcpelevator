@@ -4,7 +4,6 @@
 	import {
 		createServer,
 		errorMessage,
-		getAuthStatus,
 		getRepositoryDraft,
 		importServers
 	} from '#lib/api.js';
@@ -21,6 +20,7 @@
 	import { blueprints, label, type Blueprint } from '#lib/publication.js';
 	import ServerForm from '#lib/components/ServerForm.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
+	import { getConsoleUser } from '#lib/consoleAuth.js';
 	import { isServerExport, previewExport } from '#lib/serverExport.js';
 
 	type Tab = 'manual' | 'import' | 'definition' | 'repo' | 'blueprint';
@@ -31,12 +31,11 @@
 
 	// A repository installs through npx/uvx — local runners — so the tab is hidden from an
 	// account that may not configure them (the backend refuses the create regardless).
-	let localRunnersAllowed = $state(true);
+	const readUser = getConsoleUser();
+	const viewer = $derived(readUser?.());
+	const localRunnersAllowed = $derived(viewer?.role === 'admin' || !!viewer?.local_runners);
 	onMount(() => {
 		blueprints().then(result => (choices = result)).catch(err => (blueprintError = errorMessage(err)));
-		getAuthStatus()
-			.then((a) => (localRunnersAllowed = a.user ? a.user.local_runners : true))
-			.catch(() => (localRunnersAllowed = true));
 	});
 
 	// ---- Manual create --------------------------------------------------------
@@ -141,9 +140,9 @@
 		return out;
 	}
 
-	const parsed = $derived<Parsed>(parseImport(importText));
+	const parsed = $derived<Parsed>(parseImport(importText, localRunnersAllowed));
 
-	function parseImport(text: string): Parsed {
+	function parseImport(text: string, allowLocal: boolean): Parsed {
 		const trimmed = text.trim();
 		if (!trimmed) return { empty: true };
 		let raw: unknown;
@@ -156,9 +155,12 @@
 			};
 		}
 		if (isServerExport(raw)) {
-			const preview = previewExport(raw);
+			const preview = previewExport(raw, allowLocal);
 			if ('error' in preview) return { ok: false, error: preview.error };
 			return { ok: true, entries: preview.entries, payload: raw };
+		}
+		if (raw && typeof raw === 'object' && typeof (raw as {format?: unknown}).format === 'string') {
+			return { ok: false, error: 'Unsupported server export format.' };
 		}
 		const map = extractMap(raw);
 		if (!map) {
@@ -497,7 +499,7 @@
 			{:else if 'ok' in parsed && parsed.ok}
 				<div class="flex flex-col gap-2">
 					<p class="text-xs text-[var(--color-ink-muted)]">
-						{creatableCount} of {parsed.entries.length} will be created
+						{creatableCount} of {parsed.entries.length} ready to submit
 					</p>
 					<ul class="flex flex-col gap-2">
 						<!-- Keyed by position: an export can hold two servers with the same name. -->

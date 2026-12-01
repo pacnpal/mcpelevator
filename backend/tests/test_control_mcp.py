@@ -119,6 +119,8 @@ def test_export_servers_round_trips_through_import_servers(client):
     ]
     is_error, everything = _call(client, "export_servers")
     assert not is_error and [s["name"] for s in everything["servers"]] == ["echo"]
+    is_error, empty = _call(client, "export_servers", {"server_ids": []})
+    assert is_error and "Select at least one server" in json.dumps(empty)
     is_error, imported = _call(client, "import_servers", {"config": doc})
     assert not is_error and [s["name"] for s in imported["created"]] == ["echo"]
     assert "KEY" in " ".join(imported["warnings"][0]["warnings"])

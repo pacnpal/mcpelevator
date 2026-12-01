@@ -3,6 +3,7 @@
 // secret values are never in it, only their keys (`withheld_env`).
 
 import { request } from './api';
+import { RUNNERS, isLocalRunner } from './runnerOptions';
 
 export const EXPORT_FORMAT = 'mcpelevator.servers';
 
@@ -27,11 +28,12 @@ export interface ServerExport {
 }
 
 /** Every server the caller can see, or just `ids`. */
-export function exportServers(ids?: string[]): Promise<ServerExport> {
+export async function exportServers(ids?: string[], signal?: AbortSignal): Promise<ServerExport> {
+	if (ids?.length === 0) throw new Error('Select at least one server.');
 	const q = new URLSearchParams();
 	for (const id of ids ?? []) q.append('ids', id);
 	const qs = q.toString();
-	return request<ServerExport>(`/servers/export${qs ? `?${qs}` : ''}`);
+	return request<ServerExport>(`/servers/export${qs ? `?${qs}` : ''}`, { signal });
 }
 
 export function isServerExport(raw: unknown): raw is { format: string; servers?: unknown } {
@@ -50,7 +52,8 @@ export interface ExportPreviewEntry {
 
 /** What importing an export document would create, or why it can't be read. */
 export function previewExport(
-	raw: { format: string; servers?: unknown; version?: unknown }
+	raw: { format: string; servers?: unknown; version?: unknown },
+	allowLocal = true
 ): { entries: ExportPreviewEntry[] } | { error: string } {
 	if (raw.version !== 1) return { error: `Unsupported export version ${JSON.stringify(raw.version)}.` };
 	if (!Array.isArray(raw.servers)) return { error: 'The export has no `servers` list.' };
@@ -63,14 +66,23 @@ export function previewExport(
 			...(Array.isArray(e.withheld_env) ? e.withheld_env.map(String) : []),
 			...(e.withheld_oauth_client_secret === true ? ['OAuth client secret'] : [])
 		];
+		let reason: string | undefined;
+		if (!runner) reason = 'No runner specified';
+		else if (typeof e.name !== 'string' || !e.name.trim()) reason = 'No server name specified';
+		else if (!RUNNERS.some(option => option.value === runner)) reason = 'Unsupported runner';
+		else if (!allowLocal && isLocalRunner(runner)) reason = 'Your account may not create local-runner servers';
+		else if (typeof e.command !== 'string' || !e.command.trim()) {
+			const inlineSpec = runner === 'openapi' && typeof e.openapi_document === 'string' && e.openapi_document.trim();
+			if (!inlineSpec) reason = 'No command specified';
+		}
 		return {
 			name,
 			runner,
 			command: typeof e.command === 'string' ? e.command : '',
 			args: Array.isArray(e.args) ? e.args.map(String) : [],
 			withheld,
-			skip: !runner,
-			reason: runner ? undefined : 'No runner specified'
+			skip: !!reason,
+			reason
 		};
 	});
 	return { entries };

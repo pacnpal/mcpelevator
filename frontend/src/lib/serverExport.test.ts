@@ -42,3 +42,16 @@ describe('server export documents', () => {
 		expect(exportFilename(new Date('2026-12-01T10:00:00Z'))).toBe('mcpelevator-servers-2026-12-01.json');
 	});
 });
+
+it('requires an explicit selection to include at least one server', async () => {
+	const { exportServers } = await import('./serverExport');
+	await expect(exportServers([])).rejects.toThrow('Select at least one server');
+});
+
+it('previews supported entries that the importer can submit', () => {
+	const result = previewExport({format:'mcpelevator.servers', version:1, servers:[
+		{name:'Local', runner:'npx', command:'npx'}, {name:'API', runner:'remote', command:'https://inventory.example/mcp'},
+		{name:'Unknown', runner:'other'}, {runner:'command', command:'echo'},
+	]}, false);
+	expect('entries' in result && result.entries.map(entry => entry.skip)).toEqual([true, false, true, true]);
+});

@@ -186,3 +186,62 @@ def test_export_api_round_trip():
         finally:
             for sid in [source_id, *new_ids]:
                 c.delete(f"/api/servers/{sid}", headers=LOOPBACK)
+
+
+@pytest.mark.parametrize("version", [True, 1.0, "1"])
+def test_import_requires_an_integer_format_version(session, version):
+    with pytest.raises(ValueError, match="version"):
+        portable.import_servers(session, {"format": portable.FORMAT, "version": version, "servers": []})
+
+
+def test_import_rejects_unknown_document_format_but_accepts_a_legacy_server_named_format():
+    with TestClient(app) as client:
+        unknown = {"format": "other.servers", "version": 1, "servers": []}
+        response = client.post("/api/servers/import", json=unknown, headers=LOOPBACK)
+        assert response.status_code == 400 and "format" in response.json()["detail"]
+        legacy = client.post("/api/servers/import", json={"format": {"url": "https://inventory.example/mcp"}}, headers=LOOPBACK)
+        assert legacy.status_code == 201
+        server = legacy.json()["created"][0]
+        assert server["name"] == "format"
+        client.delete(f"/api/servers/{server['id']}", headers=LOOPBACK)
+
+
+@pytest.mark.parametrize("declaration", ["withheld_env", "required_env"])
+def test_import_skips_conflicting_plaintext_and_binding_declarations(session, declaration):
+    data = {"format": portable.FORMAT, "version": 1, "servers": [
+        {"name": "Needs binding", "runner": "command", "command": "echo",
+         declaration: ["EXAMPLE_KEY"], "env": {"EXAMPLE_KEY": "example-value"}},
+        {"name": "Valid", "runner": "command", "command": "echo"},
+    ]}
+    created, skipped, _ = portable.import_servers(session, data)
+    assert [server.name for server in created] == ["Valid"]
+    assert len(skipped) == 1 and "EXAMPLE_KEY" in skipped[0]["reason"]
+    assert "example-value" not in skipped[0]["reason"]
+
+
+def test_export_lists_personal_account_servers_as_instance_bound(session):
+    from app.account_setup.runtime import profile_for
+
+    managed = service.create_server(session, name="Personal account", runner="command", command="echo")
+    managed.account_profile_env = "ACCOUNT_REF"
+    legacy = service.create_server(session, name="Legacy account", runner="command", command="echo")
+    legacy.env = {"APP_PROFILE": profile_for(legacy)}
+    ordinary = service.create_server(session, name="Ordinary", runner="command", command="echo")
+    exported = portable.export_servers([ordinary, managed, legacy])
+    assert [entry.name for entry in exported.servers] == ["Ordinary"]
+    assert [entry.name for entry in exported.omitted if "personal account" in entry.reason] == [
+        "Personal account", "Legacy account"
+    ]
+
+
+@pytest.mark.parametrize("runner, command", [
+    ("remote", "https://inventory.example/mcp"),
+    ("openapi", "https://inventory.example/openapi.json"),
+    ("graphql", "https://inventory.example/graphql"),
+])
+def test_export_omits_credential_headers_on_existing_http_servers(session, runner, command):
+    server = service.create_server(session, name="Inventory", runner=runner, command=command,
+                                  env={"aUtHoRiZaTiOn": "demo", "X-API-Key": "fixture", "X-Region": "east"})
+    exported = portable.export_servers([server]).servers[0]
+    assert exported.env == {"X-Region": "east"}
+    assert exported.withheld_env == ["X-API-Key", "aUtHoRiZaTiOn"]

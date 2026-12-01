@@ -92,9 +92,9 @@ One FastAPI process serves three surfaces in a single port (`backend/app/main.py
   `.mcpb` exports turn secrets into sensitive `user_config` prompts, and every manifest is
   validated against the vendored official MCPB 0.2 schema before it's served.
   The server export (`registry/portable.py`, `GET /api/servers/export`) is mcpelevator's
-  own `{"format": "mcpelevator.servers", "version": 1, "servers": [...]}` document: every
-  `prepare_server` field and the plain env values, never a sealed value (keys listed under
-  `withheld_env`) or the OAuth client secret. `POST /api/servers/import` reads it as well as
+  own `{"format": "mcpelevator.servers", "version": 1, "servers": [...]}` document: portable launch
+  fields and plain env values. Sealed values, declared bindings and recognized HTTP credential
+  headers are withheld by name. The upstream OAuth client secret is withheld separately. `POST /api/servers/import` reads it as well as
   an `mcpServers` paste (by `format`); `test_portable_covers_every_launch_field` fails when
   a new launch field isn't exported or deliberately left out.
 - **Source repositories** (`runners/repo.py`, `catalog/repository.py`): a local-runner server
