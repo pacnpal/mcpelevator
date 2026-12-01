@@ -20,6 +20,7 @@
 		type UsageView
 	} from '#lib/usage.js';
 	import DirectOutcomes from '#lib/components/DirectOutcomes.svelte';
+	import { getConsoleUser } from '#lib/consoleAuth.js';
 	import UsageExportStatus from '#lib/components/UsageExportStatus.svelte';
 	import UsageChart from '#lib/components/UsageChart.svelte';
 	import UsageHeatmap from '#lib/components/UsageHeatmap.svelte';
@@ -33,6 +34,7 @@
 		{ days: 90, label: '90d' }
 	];
 
+	const readUser = getConsoleUser();
 	let usage = $state<InstanceUsage | null>(null);
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
@@ -177,7 +179,7 @@
 		</div>
 
 		<DirectOutcomes servers={usage.servers} {days} />
-		<UsageExportStatus />
+		{#if readUser?.()?.role === 'admin'}<UsageExportStatus />{/if}
 
 		<!-- Series -->
 		<div
@@ -251,7 +253,7 @@
 		</div>
 
 		<!-- When it's used -->
-		<div
+		<div id="activity" style="scroll-margin-top: 6rem"
 			class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5"
 		>
 			<div class="flex flex-wrap items-baseline justify-between gap-2">

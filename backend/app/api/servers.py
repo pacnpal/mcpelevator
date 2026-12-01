@@ -55,6 +55,8 @@ from app import mcpb, sealed, usage
 from app.api.tool_artifacts import project_tool_content
 from app.api.util import copy_base_url, oauth_public_base, resync_groups
 from app.auth import oauth_flow, policy
+from app.auth.control_plane import enforcement_enabled
+from app.auth.middleware import provider_name, request_allowlist
 from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal
 from app.auth.oauth_store import ServerTokenStorage
@@ -68,6 +70,7 @@ from app.outcomes.calls import observe
 from app.plugins.comparison_jobs import comparison_key
 from app.plugins.serving_policy import visible_tools
 from app.plugins import detached, publication
+from app.util import host_only
 from app.registry import service
 from app.registry import settings as runtime_settings
 
@@ -354,6 +357,39 @@ def _detail(
         mcpb_exportable=mcpb.exportable(server),
         tools=tools or [],
     )
+
+
+@router.get("/shell/summary")
+async def shell_summary(
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_session),
+    principal: Principal = Depends(current_principal),
+):
+    """Configuration of direct /s URLs visible to this principal, independent of
+    group and controller routes. Enabled includes idle and recovering servers."""
+    response.headers["Cache-Control"] = "private, no-store"
+    managed_hosts = request.app.state.controllers.hosts
+    off_host_allowed = runtime_settings.allow_private_lan(session) or any(
+        host not in managed_hosts
+        for entry in request_allowlist(session)
+        if (host := host_only(entry).rstrip("."))
+    )
+    default = runtime_settings.default_auth_provider(session)
+    enforced = enforcement_enabled(session)
+    attention = no_auth = 0
+    for server in policy.visible_servers(principal, repo.list_servers(session)):
+        state, _, _, _, _, startup = _observed_state(server, request.app.state.supervisor, session)
+        if state in ("failed", "unhealthy") and startup is None:
+            attention += 1
+        if (
+            server.enabled and (server.mcp_http or server.rest_openapi)
+            and provider_name(server, default) == "none"
+            and not (server.runner == BUILTIN_RUNNER and enforced)
+            and not profile_key(server)
+        ):
+            no_auth += 1
+    return {"off_host_allowed": off_host_allowed, "attention": attention, "no_auth": no_auth}
 
 
 @router.get("/servers", response_model=list[ServerSummary])

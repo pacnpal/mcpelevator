@@ -1,12 +1,17 @@
 <script lang="ts">
 	import '../app.css';
+	import { flushSync } from 'svelte';
+	import { SLOW_POLL_MS } from '#lib/startup.js';
+	import ShellNavigation from '#lib/components/ShellNavigation.svelte';
+	import type { AuthStatus, ShellSummary } from '#lib/types.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { errorMessage, getAuthStatus, logout as endSession } from '#lib/api.js';
+	import { errorMessage, getAuthStatus, logout as endSession, request } from '#lib/api.js';
 	import { adoptSsoLanding, clearToken } from '#lib/auth.js';
 	import { completeOauthPopup } from '#lib/oauthPopup.js';
 	import favicon from '#lib/assets/favicon.svg';
 	import HealthDot from '#lib/components/HealthDot.svelte';
+	import { setConsoleUser } from '#lib/consoleAuth.js';
 	import { build } from '#lib/build.svelte.js';
 	import UserMenu from '#lib/components/UserMenu.svelte';
 	import Logo from '#lib/components/Logo.svelte';
@@ -28,39 +33,66 @@
 		completeOauthPopup(page.url);
 	});
 
-	// The health poller refreshes this after every successful request, including
-	// a control-plane restart that leaves this SPA tab open.
+	let auth = $state<AuthStatus | null>(null);
+	let summary = $state<ShellSummary | null>(null);
+	setConsoleUser(() => auth?.user ?? null);
+	const loggedIn = $derived(auth?.authenticated ?? false);
+	const inConsole = $derived(page.url.pathname !== '/login');
+	let drawer = $state<HTMLDialogElement>();
+	let drawerOpen = $state(false);
+	function openDrawer() {
+		flushSync(() => { drawerOpen = true; });
+		drawer?.showModal();
+	}
 
-	const onSettings = $derived(page.url.pathname.startsWith('/settings'));
-	const onCatalog = $derived(page.url.pathname.startsWith('/catalog'));
-	const onUsage = $derived(page.url.pathname.startsWith('/usage'));
-
-	// Auth guard: when the control plane enforces auth and this client isn't
-	// authenticated, bounce to /login. Re-runs on navigation (page.url is reactive);
-	// /api/auth/status is public, so this never loops.
-	let loggedIn = $state(false);
 	$effect(() => {
-		if (page.url.pathname === '/login') {
-			loggedIn = false; // on the login page there's no session yet, so hide "Log out"
+		const { pathname, search } = page.url;
+		if (pathname === '/login') {
+			auth = null;
+			summary = null;
 			return;
 		}
 		let cancelled = false;
-		getAuthStatus()
-			.then((status) => {
-				if (cancelled) return; // a newer navigation superseded this check
-				loggedIn = status.authenticated;
-				if (status.enforced && !status.authenticated) {
-					// Carry the page being opened, so signing in lands back on it.
-					goto(`/login?next=${encodeURIComponent(page.url.pathname + page.url.search)}`);
+		let timer: ReturnType<typeof setTimeout>;
+		async function refresh() {
+			try {
+				const status = await getAuthStatus().catch(() => null);
+				if (cancelled) return;
+				if (auth?.user?.id !== status?.user?.id || auth?.user?.role !== status?.user?.role) {
+					summary = null;
 				}
-			})
-			.catch(() => {
-				// status is public and best-effort; a transient failure shouldn't trap the user.
-			});
+				auth = status;
+				if (!status) {
+					summary = null;
+				} else if (status.enforced && !status.authenticated) {
+					summary = null;
+					void goto('/login?next=' + encodeURIComponent(pathname + search));
+					return;
+				} else if (status.user) {
+					const result = await request<ShellSummary>('/shell/summary');
+					if (!cancelled) summary = result;
+				} else {
+					summary = null;
+				}
+			} catch {
+				if (!cancelled) summary = null;
+			}
+			if (!cancelled) timer = setTimeout(refresh, SLOW_POLL_MS);
+		}
+		void refresh();
 		return () => {
 			cancelled = true;
+			clearTimeout(timer);
 		};
 	});
+
+	let instanceMenu: HTMLDetailsElement;
+	let instanceUrl = $state('');
+	function switchInstance(event: SubmitEvent) {
+		event.preventDefault();
+		const url = new URL(instanceUrl);
+		if (url.protocol === 'http:' || url.protocol === 'https:') window.location.assign(url.origin);
+	}
 
 	async function logout() {
 		clearToken();
@@ -73,7 +105,8 @@
 			flashToast(`Log out failed: ${errorMessage(err)}. Try again.`);
 			return;
 		}
-		loggedIn = false;
+		auth = null;
+		summary = null;
 	}
 </script>
 
@@ -82,96 +115,97 @@
 	<title>mcpelevator</title>
 </svelte:head>
 
+<svelte:window
+	onkeydown={(event) => {
+		if (auth?.user && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+			event.preventDefault();
+			if (drawer?.open) drawer.close();
+			else openDrawer();
+		}
+		if (event.key === 'Escape' && instanceMenu?.open) {
+			instanceMenu.open = false;
+			instanceMenu.querySelector('summary')?.focus();
+		}
+	}}
+	onpointerdown={(event) => {
+		if (instanceMenu?.open && !instanceMenu.contains(event.target as Node)) instanceMenu.open = false;
+	}}
+/>
+
 <div class="flex min-h-[100dvh] flex-col">
-	<header
-		class="sticky top-0 z-40 border-b border-line bg-top-bar"
-	>
-		<div
-			class="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-1 px-2 sm:gap-4 sm:px-6"
-		>
-			<a
-				href="/"
-				class="top-bar-control rounded-lg outline-offset-4 transition-opacity hover:opacity-90"
-				aria-label="mcpelevator home"
-			>
-				<Logo />
-			</a>
-			<div class="flex items-center gap-1 sm:gap-4">
-				<a
-					href="/catalog"
-					aria-label="Browse the registry"
-					aria-current={onCatalog ? 'page' : undefined}
-					class="nav-item top-bar-control size-9 sm:w-auto sm:px-3"
-				>
-					<svg
-						class="size-4"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<circle cx="11" cy="11" r="8" />
-						<path d="m21 21-4.3-4.3" />
-					</svg>
-					<span class="hidden sm:inline">Browse</span>
-				</a>
-				<a
-					href="/usage"
-					aria-label="Usage"
-					aria-current={onUsage ? 'page' : undefined}
-					class="nav-item top-bar-control size-9 sm:w-auto sm:px-3"
-				>
-					<svg
-						class="size-4"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M3 3v18h18" />
-						<rect x="7" y="12" width="3" height="6" />
-						<rect x="12" y="8" width="3" height="10" />
-						<rect x="17" y="4" width="3" height="14" />
-					</svg>
-					<span class="hidden sm:inline">Usage</span>
-				</a>
-				<a
-					href="/settings"
-					aria-label="Settings"
-					aria-current={onSettings ? 'page' : undefined}
-					class="nav-item top-bar-control size-9"
-				>
-					<svg
-						class="size-4"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<circle cx="12" cy="12" r="3" />
-						<path
-							d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
-						/>
-					</svg>
-				</a>
-				<UserMenu {loggedIn} {logout} />
-				<div class="top-bar-control"><HealthDot onhealth={(health) => (build.version = health.version)} /></div>
+	<header class="sticky top-0 z-40 flex min-h-14 flex-wrap items-center gap-2 border-b border-line bg-top-bar px-3 py-2 sm:gap-3 sm:px-5">
+		{#if auth?.user}
+			<button class="nav-item top-bar-control size-9 md:hidden" aria-label="Open navigation" onclick={openDrawer}>
+				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+			</button>
+		{/if}
+		<a href="/" class="top-bar-control shrink-0 rounded-lg" aria-label="mcpelevator home"><Logo compact /></a>
+		<details bind:this={instanceMenu} class="relative">
+			<summary class="nav-item top-bar-control max-w-44 cursor-pointer gap-1.5 px-2.5" aria-label="Switch instance">
+				<span class="max-w-28 truncate">{page.url.hostname}</span>
+				{#if build.version}<span class="hidden font-mono text-xs lg:inline">v{build.version}</span>{/if}
+				<span aria-hidden="true">▾</span>
+			</summary>
+			<div class="absolute left-0 mt-2 w-56 rounded-card border border-line bg-surface p-3 text-sm text-ink">
+				<strong>Current instance</strong>
+				<p class="break-all font-mono text-xs">{page.url.origin}</p>
+				{#if build.version}<p class="text-xs text-ink-muted">Version {build.version}</p>{/if}
+				<HealthDot onhealth={(health) => (build.version = health.version)} />
+				<form class="mt-3 grid gap-2 border-t border-line pt-3" onsubmit={switchInstance}>
+					<label class="grid gap-1">Open another instance
+						<input type="url" required pattern="https?://.+" placeholder="https://instance.example" bind:value={instanceUrl} class="min-w-0 rounded-lg border border-line bg-surface-2 p-2" />
+					</label>
+					<button class="rounded-lg border border-line py-1">Open instance</button>
+				</form>
 			</div>
+		</details>
+		<div class="ml-auto flex items-center gap-2">
+			{#if auth?.user}
+				<button class="nav-item top-bar-control hidden px-3 md:inline-flex" aria-label="Jump to page" onclick={openDrawer}>Jump to <kbd>⌘K</kbd></button>
+				<a href="/settings?tab=help" class="nav-item top-bar-control px-2.5" aria-label="Help">Help</a>
+			{/if}
+			<UserMenu {loggedIn} {logout} />
 		</div>
+		{#if inConsole}
+			<div aria-label="Authentication posture" role="status" class="posture">
+				{#if auth}
+					<span>Control-plane auth {auth.enforced ? 'enforced' : 'off'}</span>
+					{#if summary}
+						<span class:warning={summary.off_host_allowed && summary.no_auth > 0}>
+							{#if !summary.off_host_allowed}
+								No off-host access configured for direct server URLs
+							{:else if summary.no_auth}
+								{auth.user?.role === 'member' ? 'Your enabled direct URLs' : 'Enabled direct URLs'} off-host · {summary.no_auth} {summary.no_auth === 1 ? 'server' : 'servers'} without auth
+							{:else}
+								No {auth.user?.role === 'member' ? 'owned ' : ''}direct servers without auth off-host
+							{/if}
+						</span>
+					{:else}
+						<span>Direct server exposure unavailable</span>
+					{/if}
+				{:else}
+					<span>Authentication posture unavailable</span>
+				{/if}
+			</div>
+		{/if}
 	</header>
 
-	<main class="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
-		{@render children()}
-	</main>
+	<div class="flex flex-1">
+		{#if auth?.user}
+			<aside class="hidden w-64 shrink-0 border-r border-line bg-surface md:block">
+				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} sso={Boolean(auth.sso?.enabled)} />
+			</aside>
+			<dialog bind:this={drawer} onclose={() => (drawerOpen = false)} aria-label="Jump to page" class="shell-drawer">
+				{#if drawerOpen}
+				<button type="button" class="m-3 rounded-lg border border-line px-3 py-1.5" onclick={() => drawer?.close()}>Close navigation</button>
+				<ShellNavigation admin={auth.user.role === 'admin'} attention={summary?.attention} sso={Boolean(auth.sso?.enabled)} onfollow={() => drawer?.close()} />
+				{/if}
+			</dialog>
+		{/if}
+		<main class="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
+			{@render children()}
+		</main>
+	</div>
 
 	<footer class="border-t border-[var(--color-line)]">
 		<div class="mx-auto flex w-full max-w-6xl items-center justify-center gap-2 px-4 py-5 sm:px-6">
@@ -206,3 +240,35 @@
 		</div>
 	</div>
 {/if}
+
+<style>
+	.posture {
+		display: flex;
+		flex-wrap: wrap;
+		gap: .15rem .65rem;
+		width: fit-content;
+		max-width: 100%;
+		border: 1px solid color-mix(in srgb, var(--color-on-bar) 30%, transparent);
+		border-radius: .5rem;
+		padding: .2rem .5rem;
+		color: var(--color-on-bar);
+		font-size: .75rem;
+	}
+	.posture .warning { color: var(--color-bar-warning); }
+	.shell-drawer {
+		inset: 0 auto 0 0;
+		margin: 0;
+		width: min(18rem, 90vw);
+		max-height: 100dvh;
+		height: 100dvh;
+		overflow-y: auto;
+		background: var(--color-surface);
+		color: var(--color-ink);
+		border-right: 1px solid var(--color-line);
+	}
+	.shell-drawer::backdrop { background: var(--color-scrim); }
+	@media (min-width: 72rem) {
+		.posture { order: 0; width: auto; max-width: 40rem; }
+		header > div.ml-auto { order: 1; }
+	}
+</style>

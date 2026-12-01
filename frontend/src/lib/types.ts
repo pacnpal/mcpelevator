@@ -681,6 +681,13 @@ export interface AuthUser {
 	linked: boolean;
 }
 
+/** Direct server configuration and attention counts visible to this principal. */
+export interface ShellSummary {
+	off_host_allowed: boolean;
+	attention: number;
+	no_auth: number;
+}
+
 /** Shape of GET /api/auth/status — the SPA polls this to decide whether to show login. */
 export interface AuthStatus {
 	enforced: boolean;
