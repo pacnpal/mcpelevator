@@ -1783,7 +1783,7 @@
 											: 'bg-[var(--color-line)]'}"
 									>
 										<span
-											class="inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition {enabled
+											class="inline-block size-4 rounded-full switch-thumb transition {enabled
 												? 'translate-x-[18px]'
 												: 'translate-x-0.5'}"
 										></span>

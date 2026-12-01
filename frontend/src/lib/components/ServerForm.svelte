@@ -1152,7 +1152,7 @@
 							style="background-color: {pinMcp1 ? '' : 'var(--color-line-strong)'};"
 						>
 							<span
-								class="ml-0.5 inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition"
+								class="ml-0.5 inline-block size-4 rounded-full switch-thumb transition"
 								style={pinMcp1 ? 'transform: translateX(16px);' : ''}
 							></span>
 						</span>
@@ -2201,7 +2201,7 @@
 				style="background-color: {mcpHttp ? '' : 'var(--color-line-strong)'};"
 			>
 				<span
-					class="ml-0.5 inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition"
+					class="ml-0.5 inline-block size-4 rounded-full switch-thumb transition"
 					style={mcpHttp ? 'transform: translateX(16px);' : ''}
 				></span>
 			</span>
@@ -2224,7 +2224,7 @@
 					style="background-color: {restOpenapi ? '' : 'var(--color-line-strong)'};"
 				>
 					<span
-						class="ml-0.5 inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition"
+						class="ml-0.5 inline-block size-4 rounded-full switch-thumb transition"
 						style={restOpenapi ? 'transform: translateX(16px);' : ''}
 					></span>
 				</span>
@@ -2258,7 +2258,7 @@
 				style="background-color: {normalizeSchemaDialect ? '' : 'var(--color-line-strong)'};"
 			>
 				<span
-					class="ml-0.5 inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition"
+					class="ml-0.5 inline-block size-4 rounded-full switch-thumb transition"
 					style={normalizeSchemaDialect ? 'transform: translateX(16px);' : ''}
 				></span>
 			</span>
@@ -2286,7 +2286,7 @@
 					style="background-color: {serializeClientRequests ? '' : 'var(--color-line-strong)'};"
 				>
 					<span
-						class="ml-0.5 inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition"
+						class="ml-0.5 inline-block size-4 rounded-full switch-thumb transition"
 						style={serializeClientRequests ? 'transform: translateX(16px);' : ''}
 					></span>
 				</span>
@@ -2312,7 +2312,7 @@
 						style="background-color: {attachStderrOnError ? '' : 'var(--color-line-strong)'};"
 					>
 						<span
-							class="ml-0.5 inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition"
+							class="ml-0.5 inline-block size-4 rounded-full switch-thumb transition"
 							style={attachStderrOnError ? 'transform: translateX(16px);' : ''}
 						></span>
 					</span>
@@ -2665,7 +2665,7 @@
 				style="background-color: {startAfter ? '' : 'var(--color-line-strong)'};"
 			>
 				<span
-					class="ml-0.5 inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition"
+					class="ml-0.5 inline-block size-4 rounded-full switch-thumb transition"
 					style={startAfter ? 'transform: translateX(16px);' : ''}
 				></span>
 			</span>

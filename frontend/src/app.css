@@ -30,7 +30,6 @@
 	--color-state-stopped: var(--color-ink-dim);
 	--color-state-idle: light-dark(#27558b, #92bbef);
 	--color-on-failed: light-dark(#ffffff, #2b0811);
-	--color-switch-thumb: light-dark(#ffffff, #dae5df);
 	--color-scrim: rgb(0 0 0 / 50%);
 
 	--radius-card: 12px;
@@ -151,6 +150,14 @@
   by aria-current, so the active tint can never drift from the semantics.
 */
 @layer components {
+	.switch-thumb {
+		background-color: var(--color-ink);
+	}
+	input:checked + span > .switch-thumb,
+	[role="switch"][aria-checked="true"] > .switch-thumb {
+		background-color: var(--color-accent-ink);
+	}
+
 	/* Both top bars are dark. Keep the opened user menu on the page theme. */
 	.top-bar-control {
 		--color-ink: var(--color-on-bar);
