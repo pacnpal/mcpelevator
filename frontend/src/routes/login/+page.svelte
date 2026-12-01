@@ -162,5 +162,15 @@
 			{/if}
 			Sign in
 		</button>
+		{#if authStatus?.enforced}
+			<details class="text-xs leading-relaxed text-[var(--color-ink-muted)]">
+				<summary class="cursor-pointer font-medium">Signing in as the instance administrator?</summary>
+				<p class="mt-2">
+					If you set <code class="font-mono">MCPE_ADMIN_TOKEN</code>, enter its value.
+					Otherwise, use your saved Login token. A generated Login token is printed once
+					under <code class="font-mono">control-plane auth is ON</code> in the startup logs.
+				</p>
+			</details>
+		{/if}
 	</form>
 </section>

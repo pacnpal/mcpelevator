@@ -64,6 +64,21 @@ describe('login page', () => {
 		});
 	});
 
+	it('lets an instance administrator reveal bootstrap Login token help', async () => {
+		const target = mountLogin();
+		await vi.waitFor(() => {
+			expect(target.querySelector('summary')?.textContent?.trim())
+				.toBe('Signing in as the instance administrator?');
+		});
+		const help = target.querySelector('details')!;
+		expect(help.open).toBe(false);
+		help.querySelector('summary')!.click();
+		expect(help.open).toBe(true);
+		expect(help.textContent).toContain('MCPE_ADMIN_TOKEN');
+		expect(help.textContent).toContain('control-plane auth is ON');
+		expect(help.textContent).toContain('printed once');
+	});
+
 	it('follows URL changes without remounting', async () => {
 		page.url = new URL('http://localhost/login?next=/a&sso=error&reason=missing_claim&claim=email');
 		const target = mountLogin();
