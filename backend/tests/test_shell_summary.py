@@ -49,3 +49,29 @@ def test_off_host_summary_requires_control_auth_and_only_counts_visible_servers(
         finally:
             client.delete(f"/api/servers/{server['id']}", headers=admin)
             client.delete(user_path, headers=admin)
+
+
+def test_shell_counts_enabled_unprotected_servers_when_transport_flags_are_off(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "allowed_hosts", "shell.example")
+    monkeypatch.setattr(get_settings(), "admin_token", "shell-fixture")
+    with TestClient(app, headers={"authorization": "Bearer shell-fixture"}) as client:
+        path = "/api/shell/summary"
+        baseline = client.get(path, headers=LOOPBACK).json()["no_auth"]
+        server = create_server(client, name="shell transport flags", auth="inherit")
+        server_path = f"/api/servers/{server['id']}"
+        try:
+            assert client.get(path, headers=LOOPBACK).json()["no_auth"] == baseline
+            assert client.post(f"{server_path}/enable", headers=LOOPBACK).status_code == 200
+            assert client.get(path, headers=LOOPBACK).json()["no_auth"] == baseline + 1
+            flags = {"mcp_http": False, "rest_openapi": False}
+            updated = client.patch(server_path, headers=LOOPBACK, json=flags)
+            assert updated.status_code == 200
+            assert updated.json()["transports"] == flags
+            assert client.get(path, headers=LOOPBACK).json()["no_auth"] == baseline + 1
+            protected = client.patch(server_path, headers=LOOPBACK, json={"auth_provider": "bearer"})
+            assert protected.status_code == 200
+            assert client.get(path, headers=LOOPBACK).json()["no_auth"] == baseline
+        finally:
+            client.delete(server_path, headers=LOOPBACK)
