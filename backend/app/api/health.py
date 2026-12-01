@@ -17,11 +17,13 @@ gated control plane (``/api/servers``) instead.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import re
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlmodel import Session
 
-from app import __version__
+from app import __version__, public_url
 from app.auth import policy
 from app.auth.control_plane import require_control_plane
 from app.auth.principal import Principal, current_principal
@@ -31,7 +33,11 @@ router = APIRouter()
 
 
 @router.get("/health")
-async def health() -> dict:
+async def health(request: Request, response: Response) -> dict:
+    challenge = request.headers.get(public_url.CHALLENGE, "")
+    if re.fullmatch("[0-9a-f]{32}", challenge):
+        response.headers[public_url.PROOF] = public_url.proof(request.app.state.public_url_key, challenge)
+        response.headers["Cache-Control"] = "no-store"
     return {"status": "ok", "version": __version__}
 
 

@@ -17,7 +17,7 @@ from app.plugins.blueprints import (
 from app.plugins.mount import MAX_PACKAGE_BYTES, STATIC_LIMIT
 from app.plugins.recipes import parse_recipe
 from app.plugins.tool_policy import PolicyPackage
-from pydantic import Field, model_validator
+from pydantic import Field, RootModel, model_validator
 from sdk.mcpe_recipe.publisher import MANIFEST_PATH_PATTERN
 
 Coordinates = Annotated[
@@ -35,6 +35,14 @@ Number = Annotated[int, Field(gt=0)]
 Label = Annotated[str, Field(min_length=1, max_length=200)]
 WebLink = Annotated[str, Field(pattern=r"^https://[^\s]+$", max_length=2048)]
 ASSET = "plugin.mcpe.json"
+MAX_LISTINGS = 2048
+SOURCE_COMMITS_PATH = "v2/sources.json"
+TRUSTED_REPOSITORIES_PATH = "trusted-repositories.json"
+PUBLISHED_INDEX_PATH = "v3/index.json"
+
+
+class SourceCommits(RootModel):
+    root: dict[Digest, Commit] = Field(max_length=MAX_LISTINGS, json_schema_extra={"additionalProperties": False})
 
 
 class PublisherClaim(WireModel):
@@ -112,7 +120,7 @@ class RepositoryListing(RepositoryPackage, ListingDetails):
 
 class Index(WireModel):
     schema_version: Literal[1]
-    entries: list[Listing] = Field(max_length=2048)
+    entries: list[Listing] = Field(max_length=MAX_LISTINGS)
 
     @model_validator(mode="after")
     def unique_versions(self):
@@ -125,7 +133,18 @@ class Index(WireModel):
 
 class RepositoryIndex(Index):
     schema_version: Literal[2]
-    entries: list[RepositoryListing] = Field(max_length=2048)
+    entries: list[RepositoryListing] = Field(max_length=MAX_LISTINGS)
+
+
+class PinnedListing(RepositoryListing):
+    commit: Commit
+    publisher_trusted: bool = False
+
+
+class PublishedIndex(RepositoryIndex):
+    schema_version: Literal[3]
+    registry_commit: Commit
+    entries: list[PinnedListing] = Field(max_length=MAX_LISTINGS)
 
 
 def inspect_package(data):

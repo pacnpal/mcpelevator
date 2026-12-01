@@ -9,7 +9,7 @@ mkdir -p "$PLUGIN_DIR/org.mcpelevator"
 mcpe-recipe pack-blueprint manifest.json plugin.py > "$PLUGIN_DIR/org.mcpelevator/research-shelf.json"
 ```
 
-In **Settings → Plugins**, approve the digest and its `server.publish` grant. In **Add a server → Research Shelf**, enter `coast` or `inland` in **Collection**. In **Preview**, review the collection ID and gateway execution location. The provider reports the source revision and native execution target as `unknown`. Choose **Create Server**, then enable the Server.
+In **Instance → Plugins**, approve the digest and its `server.publish` grant. In **Add a server → Research Shelf**, enter `coast` or `inland` in **Collection**. In **Preview**, review the collection ID and gateway execution location. The provider reports the source revision and native execution target as `unknown`. Choose **Create Server**, then enable the Server.
 
 In the Server's **Library** tab, select a passage and use **Copy citation** to save its dashboard link. The link stays tied to the Server and its passage URI and requires normal Server access. A stock MCP client can connect to the Server's displayed URL with a Server-scoped bearer token, call `find_papers` with `{"query":"Coastal observations"}`, and read the selected `resource_link` URI. Bea Silva's dawn passage is `research://coast/tides/passages/dawn`. The same citation and URI appear as text for clients that only display text results. A group client can call a member's namespaced `find_papers` and follow the returned passage URI on the same group endpoint.
 

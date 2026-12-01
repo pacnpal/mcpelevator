@@ -13,6 +13,7 @@ from sqlmodel import Session
 
 from conftest import LOOPBACK, mint_token as _mint
 
+from app.config import get_settings
 from app.db import get_engine, init_db, repo
 from app.main import app
 from app.registry import settings as runtime_settings
@@ -26,6 +27,7 @@ def _reset() -> None:
             s,
             {
                 "bind_mode": "local",
+                "public_base_url": "",
                 "allowed_hosts": [],
                 "control_plane_auth": "auto",
                 "allow_private_lan": False,
@@ -180,7 +182,11 @@ def test_bootstrap_prints_recovery_notice_when_token_already_exists(capsys):
         out = capsys.readouterr().out
         assert "control-plane auth is ON" in out
         assert "An admin token already exists" in out
-        assert "Settings → Security" in out
+        assert "log in with the one you saved" in out
+        assert "MCPE_ADMIN_TOKEN to a known value" in out
+        assert "rotate it from Access → Tokens" in out
+        assert f"Log in at:  {get_settings().base_url}/login" in out
+        assert "Admin token (shown once" not in out
     finally:
         _reset()
 
@@ -209,7 +215,7 @@ def test_bootstrap_force_mints_a_fresh_token_when_env_set(monkeypatch, capsys):
             main,
             "get_settings",
             lambda: SimpleNamespace(
-                admin_token=None, mint_admin_token=True, base_url="http://127.0.0.1:8080"
+                admin_token=None, mint_admin_token=True, local_base_url="http://127.0.0.1:8080"
             ),
         )
         capsys.readouterr()  # drop setup output
@@ -353,13 +359,9 @@ def test_public_base_url_enforces_under_auto(monkeypatch):
                 lambda: SimpleNamespace(public_host=None, admin_token=None, extra_allowed_hosts=[]),
             )
             assert control_plane.enforcement_enabled(s) is False  # local + no public URL -> zero-config
-            monkeypatch.setattr(
-                control_plane, "get_settings",
-                lambda: SimpleNamespace(
-                    public_host="mcp.example.com", admin_token=None, extra_allowed_hosts=[]
-                ),
-            )
+            runtime_settings.write(s, {"public_base_url": "https://mcp.example.com"})
             assert control_plane.enforcement_enabled(s) is True  # public URL -> enforced
+            runtime_settings.write(s, {"public_base_url": ""})
             # MCPE_ALLOWED_HOSTS alone (no public URL) also makes the box reachable off-host
             # via that hostname, so `auto` must enforce too — the P1 fix.
             monkeypatch.setattr(

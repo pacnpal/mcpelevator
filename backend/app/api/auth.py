@@ -32,11 +32,10 @@ from app.api.schemas import AuthStatus, AuthUser, SsoInfo
 from app.api.util import oauth_public_base, request_scheme
 from app.auth import oauth_flow, oidc, principal as principal_mod, sign_in
 from app.auth.control_plane import control_auth, enforcement_enabled
-from app.config import get_settings
 from app.db import get_session, repo
 from app.db.models import User
 from app.registry import settings as runtime_settings
-from app.util import host_only
+from app.util import dashboard_login_url
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +96,12 @@ def _safe_next(value: str | None) -> str:
     return value
 
 
+def _flow_path(public_url: str) -> str:
+    return urlsplit(public_url).path.rstrip("/") + _FLOW_PATH
+
+
 def _sso_error(
-    reason: str, detail: str, state: str | None = None, claim: str | None = None
+    flow_path: str, reason: str, detail: str, state: str | None = None, claim: str | None = None
 ) -> RedirectResponse:
     """Failure redirect carrying one of oidc's literal reason codes, plus the configured
     identity claim's name for ``missing_claim`` (a validated setting, never provider
@@ -107,7 +110,7 @@ def _sso_error(
     query = urlencode({"sso": "error", "reason": reason, **({"claim": claim} if claim else {})})
     resp = RedirectResponse(f"/login?{query}", status_code=303)
     if state:
-        resp.delete_cookie(_flow_cookie(state), path=_FLOW_PATH)
+        resp.delete_cookie(_flow_cookie(state), path=flow_path)
     return resp
 
 
@@ -115,24 +118,31 @@ def _redirect_uri(request: Request) -> str:
     return f"{oauth_public_base(request)}/api/auth/oidc/callback"
 
 
+def _origin(url: str) -> tuple[str, str | None, int] | None:
+    try:
+        parts = urlsplit(url)
+        return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None
+
+
 @router.get("/auth/oidc/login")
 async def oidc_login(
     request: Request, next: str | None = None, session: Session = Depends(get_session)
 ):
     target = _safe_next(next)
-    config = get_settings()
-    if config.public_host and (
-        host_only(request.headers.get("host", "")) != config.public_host
-        or request_scheme(request) != urlsplit(config.base_url).scheme
-    ):
+    public_url = runtime_settings.public_base_url(session)
+    flow_path = _flow_path(public_url)
+    requested = f"{request_scheme(request)}://{request.headers.get('host', '')}"
+    if public_url and _origin(requested) != _origin(public_url):
         # Start on the canonical origin (host and scheme), so the flow cookie and the
         # session cookie land where the provider sends the browser back to.
         query = urlencode({"next": target})
-        return RedirectResponse(f"{config.base_url}/api/auth/oidc/login?{query}", status_code=303)
+        return RedirectResponse(f"{public_url}/api/auth/oidc/login?{query}", status_code=303)
     try:
         discovery = await oidc.begin(session)
     except oidc.SignInFailed as exc:
-        return _sso_error(exc.reason, str(exc))
+        return _sso_error(flow_path, exc.reason, str(exc))
     values = runtime_settings.read_all(session)
     state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
     redirect_uri = _redirect_uri(request)
@@ -145,12 +155,12 @@ async def oidc_login(
     )
     # Bound to the provider settings it started under: if they change before the
     # callback, the login is refused as expired.
-    flow = {"state": state, "nonce": nonce, "verifier": verifier, "next": target,
+    flow = {"state": state, "nonce": nonce, "verifier": verifier, "next": target, "cookie_path": flow_path,
             "exp": time.time() + _FLOW_TTL_S,
             "settings": runtime_settings.sign_in_settings(session)}
     resp.set_cookie(
         _flow_cookie(state), sealed.seal(json.dumps(flow)), max_age=_FLOW_TTL_S,
-        path=_FLOW_PATH, secure=sign_in.https(request), httponly=True,
+        path=flow_path, secure=sign_in.https(request), httponly=True,
         samesite="lax",
     )
     return resp
@@ -185,18 +195,22 @@ async def oidc_callback(
     """Finish an SSO sign-in and start a Sign-in session. Every redirect target is a
     literal or the ``next`` path checked at login: no query value reaches the Location."""
     flow = _flow(request, state)
+    flow_path = (
+        flow.get("cookie_path", _FLOW_PATH) if flow
+        else _flow_path(runtime_settings.public_base_url(session))
+    )
     if error:
-        return _sso_error(oidc.provider_error_reason(error), f"provider error {error!r}", state)
+        return _sso_error(flow_path, oidc.provider_error_reason(error), f"provider error {error!r}", state)
     if flow is None:
-        return _sso_error(oidc.EXPIRED, "unknown or expired state", state)
+        return _sso_error(flow_path, oidc.EXPIRED, "unknown or expired state", state)
     if not code:
-        return _sso_error(oidc.PROVIDER_REJECTED, "callback carried no code", state)
+        return _sso_error(flow_path, oidc.PROVIDER_REJECTED, "callback carried no code", state)
 
     def same_provider(s: Session) -> bool:
         return flow.get("settings") == runtime_settings.sign_in_settings(s)
 
     if not same_provider(session):
-        return _sso_error(oidc.EXPIRED, "the SSO settings changed since this login began", state)
+        return _sso_error(flow_path, oidc.EXPIRED, "the SSO settings changed since this login began", state)
     redirect_uri = _redirect_uri(request)
     try:
         user, grant = await oidc.finish(
@@ -204,12 +218,12 @@ async def oidc_callback(
             redirect_uri=redirect_uri, iss=iss, bound=flow.get("settings"),
         )
     except oidc.SignInFailed as exc:
-        return _sso_error(exc.reason, str(exc), state, exc.claim)
+        return _sso_error(flow_path, exc.reason, str(exc), state, exc.claim)
     # The validated issuer and subject: ``_link`` refuses the sign-in unless the
     # committed link is exactly that pair, so an unlink can't leave it empty here.
     pair = (user.oidc_issuer, user.oidc_subject)
     if None in pair:  # fail closed: no linked identity is never "still linked"
-        return _sso_error(oidc.EXPIRED, "the link was cleared as this login finished", state)
+        return _sso_error(flow_path, oidc.EXPIRED, "the link was cleared as this login finished", state)
 
     deactivated = False
 
@@ -227,11 +241,11 @@ async def oidc_callback(
     # started after must not survive (a deactivated user's would revive on reactivation).
     raw = sign_in.start(session, user.id, grant, flow.get("settings"), still_valid=still_linked)
     if raw is None and deactivated:
-        return _sso_error(oidc.DEACTIVATED, f"{user.name!r} was deactivated during sign-in", state)
+        return _sso_error(flow_path, oidc.DEACTIVATED, f"{user.name!r} was deactivated during sign-in", state)
     if raw is None:
-        return _sso_error(oidc.EXPIRED, "the SSO settings changed while this login finished", state)
+        return _sso_error(flow_path, oidc.EXPIRED, "the SSO settings changed while this login finished", state)
     resp = RedirectResponse(_safe_next(flow.get("next")), status_code=303)
-    resp.delete_cookie(_flow_cookie(state), path=_FLOW_PATH)
+    resp.delete_cookie(_flow_cookie(state), path=flow_path)
     sign_in.set_cookie(
         resp, raw, https=sign_in.https(request), max_age=sign_in.max_age(session)
     )
@@ -249,7 +263,7 @@ async def logout(request: Request, session: Session = Depends(get_session)) -> J
     browser to end the provider session too (None: ends here only, see ``oidc.logout_url``)."""
     id_token = sign_in.end(request, session)
     url = None if id_token is None else oidc.logout_url(
-        session, id_token=id_token, post_logout_redirect_uri=f"{oauth_public_base(request)}/login"
+        session, id_token=id_token, post_logout_redirect_uri=dashboard_login_url(oauth_public_base(request))
     )
     resp = JSONResponse({"ok": True, "provider_logout_url": url})
     sign_in.clear_cookie(resp)

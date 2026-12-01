@@ -1,12 +1,11 @@
 <script lang="ts">
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { onDestroy } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import {
-		disableServer, enableServer, errorMessage, getAuthStatus, getInstanceUsage, listServers, restartServer
-	} from '#lib/api.js';
-	import { getConsoleUser } from '#lib/consoleAuth.js';
 	import { serverLabel } from '#lib/serverLabel.js';
+	import { disableServer, enableServer, errorMessage, getInstanceUsage, listServers, restartServer } from '#lib/api.js';
+	import { getConsole } from '#lib/consoleAuth.js';
 	import {
 		PROBLEM_STATES,
 		RUNNER_LABEL,
@@ -23,16 +22,19 @@
 		type SortKey,
 		type StateFilter
 	} from '#lib/serverFilter.js';
-	import { pollingInterval } from '#lib/startup.js';
-	import type { AuthUser, Runner, ServerSummary } from '#lib/types.js';
+	import { pollingInterval, primaryServerAction } from '#lib/startup.js';
+	import type { InstanceUsage, ListedServer, Runner, ServerSummary } from '#lib/types.js';
 	import NotebookReview from '#lib/components/NotebookReview.svelte';
 	import ServerRow from '#lib/components/ServerRow.svelte';
+	import FirstClientChecklist from '#lib/components/FirstClientChecklist.svelte';
+	import ServersOverview from '#lib/components/ServersOverview.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
+	import { exportFilename, exportServers, saveJson } from '#lib/serverExport.js';
 
 	type LoadState = 'loading' | 'ready' | 'error';
 
 	const reviewId = $derived(page.url.searchParams.get('review'));
-	let servers = $state<ServerSummary[]>([]);
+	let servers = $state<ListedServer[]>([]);
 	let loadState = $state<LoadState>('loading');
 
 	// Search, filter and sort live in the URL query, so a filtered view can be
@@ -48,9 +50,11 @@
 		const q = query.q;
 		if (ownNavigations === 0) search = q;
 	});
-	const readUser = getConsoleUser();
-	let initialUser = $state<AuthUser | null>(null);
-	const me = $derived(readUser ? readUser() : initialUser);
+	const shell = getConsole();
+	const me = $derived(shell?.readUser());
+	const firstClient = shell?.firstClient;
+	const lifetime = new AbortController();
+	onDestroy(() => lifetime.abort());
 	const isAdmin = $derived(me?.role === 'admin');
 	// Offered to admins only, and only when there's more than one owner to pick.
 	const owners = $derived(isAdmin ? ownerOptions(servers, me?.id ?? null) : []);
@@ -64,25 +68,30 @@
 	$effect(() => {
 		if (query.sort !== 'used' || weeklyCalls !== null) return;
 		weeklyCalls = {};
-		getInstanceUsage(7)
-			.then((u) => (weeklyCalls = Object.fromEntries(u.servers.map((r) => [r.server_id, r.tool_calls]))))
-			.catch(() => flashToast('Could not load usage, so most used falls back to name.'));
+		getInstanceUsage(7, lifetime.signal)
+			.then((u) => {
+				if (!lifetime.signal.aborted) weeklyCalls = Object.fromEntries(u.servers.map((r) => [r.server_id, r.tool_calls]));
+			})
+			.catch(() => {
+				if (!lifetime.signal.aborted) flashToast('Could not load usage, so most used falls back to name.');
+			});
 	});
 
 	// The one-day rollup is scoped to the viewer and includes quiet servers. Refresh
 	// it independently so an expensive aggregation cannot hold up lifecycle polling.
-	let dailyCalls = $state<Record<string, number>>({});
+	let dailyUsage = $state<InstanceUsage | null | undefined>(undefined);
+	const dailyCalls = $derived(Object.fromEntries((dailyUsage?.servers ?? []).map((s) => [s.server_id, s.tool_calls])));
 	const hasServers = $derived(servers.length > 0);
 	$effect(() => {
-		if (!hasServers) return;
+		if (loadState !== 'ready') return;
 		let cancelled = false;
 		let timer: ReturnType<typeof setTimeout>;
 		async function refresh() {
 			try {
-				const usage = await getInstanceUsage(1);
-				if (!cancelled) dailyCalls = Object.fromEntries(usage.servers.map((s) => [s.server_id, s.tool_calls]));
+				const usage = await getInstanceUsage(1, lifetime.signal);
+				if (!cancelled) dailyUsage = usage;
 			} catch {
-				if (!cancelled) dailyCalls = {};
+				if (!cancelled) dailyUsage = null;
 			} finally {
 				if (!cancelled) timer = setTimeout(refresh, 60_000);
 			}
@@ -113,9 +122,13 @@
 		{ label: 'Restart', enabled: true, request: restartServer }
 	] as const;
 	const available = $derived(selected.length
-		? operations.filter((operation) => selected.every((server) => server.enabled === operation.enabled))
+		? operations.filter(operation => selected.every(server => canApply(operation, server)))
 		: []);
 	type Operation = (typeof operations)[number];
+	function canApply(operation: Operation, server: ListedServer) {
+		if (operation.enabled) return server.enabled;
+		return server.can_start === true && primaryServerAction(server) === 'start' && server.state !== 'running';
+	}
 	type Outcome = 'pending' | 'accepted' | 'failed' | 'skipped';
 	type BatchReport = {
 		scope: string;
@@ -123,9 +136,9 @@
 		rows: { id: string; name: string; outcome: Outcome; detail?: string }[];
 	};
 
-	const rowPending = new SvelteSet<string>();
-	let pending = $state(new Set<string>());
-	const bulkBusy = $derived(pending.size > 0);
+	const pendingServerActions = shell?.pendingServerActions ?? new SvelteSet<string>();
+	let bulkBusy = $state(false);
+	const pendingClones = new SvelteSet<string>();
 	let report = $state<BatchReport>();
 	const visibleReport = $derived(report?.scope === scope ? report : undefined);
 
@@ -142,16 +155,18 @@
 	});
 
 	async function runBulk(operation: Operation) {
-		if (bulkBusy || !scope || !available.includes(operation)) return;
+		if (bulkBusy || pendingClones.size || !scope || !available.includes(operation)) return;
 		const actor = scope;
 		const targets: BatchReport['rows'] = selected.map((server) => {
 			const name = serverLabel(server, selectable);
-			return rowPending.has(server.id)
+			return pendingServerActions.has(server.id)
 				? { id: server.id, name, outcome: 'skipped', detail: 'A server action is already in progress.' }
 				: { id: server.id, name, outcome: 'pending' };
 		});
 		report = { scope: actor, label: operation.label, rows: targets };
-		pending = new Set(targets.filter(row => row.outcome === 'pending').map(row => row.id));
+		const reserved = targets.filter(row => row.outcome === 'pending');
+		for (const row of reserved) pendingServerActions.add(row.id);
+		bulkBusy = true;
 		try {
 			for (const row of report.rows) {
 				if (pollingStopped || scope !== actor) break;
@@ -159,11 +174,11 @@
 				// An earlier request may have waited while the view or the server changed.
 				const current = selectable.find((server) => server.id === row.id);
 				const checked = checkedIds.has(row.id);
-				if (!current || !checked || current.enabled !== operation.enabled) {
+				if (!current || !checked || !canApply(operation, current)) {
 					row.outcome = 'skipped';
 					if (!current) row.detail = 'Server left the current view.';
 					else if (!checked) row.detail = 'Selection changed.';
-					else row.detail = 'Server state changed.';
+					else row.detail = 'This action is no longer available.';
 					continue;
 				}
 				try {
@@ -178,7 +193,8 @@
 				}
 			}
 		} finally {
-			pending = new Set();
+			for (const row of reserved) pendingServerActions.delete(row.id);
+			bulkBusy = false;
 		}
 	}
 
@@ -263,6 +279,29 @@
 		return on ? rest : [...rest, ...items];
 	}
 
+	// Export what's on screen: every server, or just the filtered list. Secret values
+	// never leave the backend; the file names the ones to set again after an import.
+	let exporting = $state(false);
+	async function exportList() {
+		if (exporting) return;
+		const ids = filtering ? visible.map((s) => s.id) : undefined;
+		if (ids && ids.length === 0) return;
+		exporting = true;
+		try {
+			const doc = await exportServers(ids, lifetime.signal);
+			if (lifetime.signal.aborted) return;
+			saveJson(exportFilename(), doc);
+			const n = doc.servers.length;
+			let msg = `Exported ${n} ${n === 1 ? 'server' : 'servers'}`;
+			if (doc.omitted.length) msg += ` · left out ${doc.omitted.map((o) => `${o.name} (${o.reason})`).join(', ')}`;
+			flashToast(msg, 'info');
+		} catch (err) {
+			if (!lifetime.signal.aborted) flashToast(errorMessage(err), 'error');
+		} finally {
+			exporting = false;
+		}
+	}
+
 	function clearFilters() {
 		search = '';
 		setQuery({ q: '', states: [], runners: [], owner: '' });
@@ -285,12 +324,12 @@
 		const revision = mutationRevision;
 		if (!silent) loadState = 'loading';
 		try {
-			const result = await listServers();
-			if (revision !== mutationRevision) return;
+			const result = await listServers(lifetime.signal);
+			if (lifetime.signal.aborted || revision !== mutationRevision) return;
 			servers = result;
 			loadState = 'ready';
 		} catch (err) {
-			if (!silent) {
+			if (!silent && !lifetime.signal.aborted) {
 				loadState = 'error';
 				const detail = err instanceof Error ? err.message : 'Unknown error';
 				flashToast(`Could not reach the backend — ${detail}`);
@@ -311,8 +350,9 @@
 
 	// Replace a single server in-place after a toggle returns its fresh state.
 	function applyUpdate(next: ServerSummary) {
+		// Mutation responses omit the viewer’s Start decision. The next list poll supplies it.
 		mutationRevision += 1;
-		servers = servers.map((s) => (s.id === next.id ? next : s));
+		servers = servers.map((s) => (s.id === next.id ? { ...next, can_start: false } : s));
 		schedulePoll();
 	}
 
@@ -324,14 +364,6 @@
 		flashToast(removed ? `Deleted ${removed.name}` : 'Server deleted');
 		schedulePoll();
 	}
-
-	$effect(() => {
-		if (!readUser) {
-			getAuthStatus()
-				.then((status) => (initialUser = status.user))
-				.catch(() => undefined);
-		}
-	});
 
 	$effect(() => {
 		pollingStopped = false;
@@ -377,25 +409,57 @@
 		</div>
 
 		{#if hasServers}
-			<a
-				href="/add"
-				class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-semibold text-[var(--color-accent-ink)] transition active:translate-y-px hover:bg-[var(--color-accent-strong)]"
-			>
-				<svg
-					class="size-4"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2.5"
-					stroke-linecap="round"
-					aria-hidden="true"
+			<div class="flex items-center gap-2">
+				<button
+					type="button"
+					onclick={exportList}
+					disabled={exporting || (filtering && visible.length === 0)}
+					aria-busy={exporting}
+					title="Download these servers' configs as JSON. Secret values are left out."
+					class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-sm font-medium text-[var(--color-ink)] transition active:translate-y-px hover:border-[var(--color-line-strong)] disabled:cursor-not-allowed disabled:opacity-50"
 				>
-					<path d="M12 5v14M5 12h14" />
-				</svg>
-				Add server
-			</a>
+					<svg
+						class="size-4"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+					</svg>
+					{exporting ? 'Exporting' : filtering ? `Export ${visible.length} shown` : 'Export all'}
+				</button>
+				<a
+					href="/add"
+					class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-semibold text-[var(--color-accent-ink)] transition active:translate-y-px hover:bg-[var(--color-accent-strong)]"
+				>
+					<svg
+						class="size-4"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2.5"
+						stroke-linecap="round"
+						aria-hidden="true"
+					>
+						<path d="M12 5v14M5 12h14" />
+					</svg>
+					Add server
+				</a>
+			</div>
 		{/if}
 	</div>
+
+	{#if loadState === 'ready'}
+		{#if firstClient && firstClient.progress !== undefined}
+			<FirstClientChecklist {firstClient} progress={firstClient.progress} server={servers.find(server => server.id === firstClient.setup?.server_id)} onupdated={applyUpdate} />
+		{:else}
+			<ServersOverview {servers} usage={dailyUsage} onupdated={applyUpdate} />
+		{/if}
+	{/if}
 
 	<!-- Content states -->
 	{#if loadState === 'loading'}
@@ -619,10 +683,10 @@
 				<p class="text-sm font-semibold tabular-nums">{selected.length} selected</p>
 				{#each available as operation (operation.label)}
 					<button type="button" class="nav-item px-2.5 py-1.5 text-xs disabled:opacity-50"
-						disabled={bulkBusy} onclick={() => runBulk(operation)}>{operation.label}</button>
+						disabled={bulkBusy || pendingClones.size > 0} onclick={() => runBulk(operation)}>{operation.label}</button>
 				{:else}
 					{#if !bulkBusy}
-						<p class="text-xs text-ink-muted">Select either enabled or disabled servers for a shared action.</p>
+						<p class="text-xs text-ink-muted">No action is available for every selected server.</p>
 					{/if}
 				{/each}
 				<button type="button" class="nav-item px-2.5 py-1.5 text-xs disabled:opacity-50"
@@ -690,11 +754,8 @@
 							<ServerRow
 								{server}
 								dailyCalls={dailyCalls[server.id]}
-								lifecyclePending={pending.has(server.id) || rowPending.has(server.id)}
-								onLifecyclePending={(busy) => {
-									if (busy) rowPending.add(server.id);
-									else rowPending.delete(server.id);
-								}}
+								{pendingServerActions}
+								{bulkBusy} {pendingClones}
 								onchange={applyUpdate}
 								ondelete={removeServer}
 								onerror={flashToast}

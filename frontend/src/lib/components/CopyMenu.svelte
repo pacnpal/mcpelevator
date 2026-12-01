@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { writeClipboard } from '#lib/clipboard.js';
+	import { getConsole } from '#lib/consoleAuth.js';
 	import { installOptions, INSTALL_GROUP_ORDER, type InstallOption } from '#lib/install.js';
 	import RecipeMenu from './RecipeMenu.svelte';
 	import type { ServerSummary } from '#lib/types.js';
@@ -15,7 +16,8 @@
 
 	const panelId = $props.id();
 
-	const all = $derived(installOptions(server));
+	const shell = getConsole();
+	const all = $derived(installOptions(server, shell?.readControlPlaneEnforced()));
 	// The bare endpoint URL is what most people want, so it leads the menu on its own
 	// rather than trailing the client list under "Generic".
 	const direct = $derived(all.filter((o) => o.group === 'Generic' && o.kind === 'url'));
@@ -48,16 +50,20 @@
 	function measure() {
 		if (!trigger || typeof window === 'undefined') return;
 		const rect = trigger.getBoundingClientRect();
-		const spaceAbove = rect.top - viewportMargin;
+		// The app header stays above page menus as the page scrolls. A modal
+		// lives in the browser's top layer and can use the whole viewport.
+		const header = trigger.closest('dialog[open]') ? null : document.querySelector('header.sticky');
+		const visibleTop = Math.max(0, header?.getBoundingClientRect().bottom ?? 0);
+		const spaceAbove = rect.top - visibleTop - viewportMargin;
 		const spaceBelow = window.innerHeight - rect.bottom - viewportMargin;
 		// Prefer opening upward (the trigger usually sits at a card's bottom), but
 		// flip down when there's meaningfully more room below.
 		if (spaceAbove >= spaceBelow) {
 			placement = 'up';
-			maxH = Math.max(160, Math.min(448, spaceAbove));
+			maxH = Math.max(0, Math.min(448, spaceAbove));
 		} else {
 			placement = 'down';
-			maxH = Math.max(160, Math.min(448, spaceBelow));
+			maxH = Math.max(0, Math.min(448, spaceBelow));
 		}
 
 		if (root && panel) {
@@ -238,7 +244,9 @@
 					{@render item(opt)}
 				{/each}
 			{/each}
-			{#if server.urls.mcp}<RecipeMenu target={server.id} {item} />{/if}
+			{#if server.urls.mcp}
+				<RecipeMenu target={server.id} endpoint={server.urls.mcp} {item} />
+			{/if}
 		</div>
 	{/if}
 </div>

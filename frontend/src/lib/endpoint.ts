@@ -7,8 +7,7 @@
  *   (Claude web/mobile) refuse non-https connectors.
  * - `public`: https on a public host.
  *
- * The server's own base URL decides this, so the fix is always the same setting:
- * `MCPE_PUBLIC_BASE_URL`.
+ * The advertised base URL is configured in Instance → Network.
  */
 export type EndpointReach = 'local' | 'insecure' | 'public';
 

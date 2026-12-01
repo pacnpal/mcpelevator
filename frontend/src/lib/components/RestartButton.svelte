@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getConsole } from '#lib/consoleAuth.js';
 	// The one restart control in the UI. Every place that offers a restart — a server's
 	// detail header, its dashboard card, a row on the Groups page — renders THIS component,
 	// so what "restart" means (which endpoint, the in-flight state, the wording, the error
@@ -42,8 +43,15 @@
 			: "Restart this server so it picks up the upstream's current tools"
 	);
 
+	const shell = getConsole();
+	const actionId = $derived(target.kind === 'server' ? target.id : undefined);
+	const reserved = $derived(actionId !== undefined && shell?.pendingServerActions?.has(actionId));
+
 	async function run() {
-		if (busy || disabled) return;
+		const id = actionId;
+		const requests = shell?.pendingServerActions;
+		if (busy || disabled || (id && requests?.has(id))) return;
+		if (id) requests?.add(id);
 		busy = true;
 		try {
 			if (target.kind === 'server') {
@@ -77,6 +85,7 @@
 			if (onerror) onerror(message);
 			else flashToast(message);
 		} finally {
+			if (id) requests?.delete(id);
 			// Always clear: a caller may renavigate mid-flight (this component is reused
 			// across same-route navigations), and a stuck-busy button would outlive the request.
 			busy = false;
@@ -114,7 +123,7 @@
 		type="button"
 		role="menuitem"
 		onclick={run}
-		disabled={busy || disabled}
+		disabled={busy || disabled || reserved}
 		aria-busy={busy}
 		{title}
 		class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--color-ink-muted)] transition hover:bg-[var(--color-surface-2)] hover:text-[var(--color-ink)] disabled:cursor-wait disabled:opacity-70"
@@ -126,7 +135,7 @@
 	<button
 		type="button"
 		onclick={run}
-		disabled={busy || disabled}
+		disabled={busy || disabled || reserved}
 		aria-busy={busy}
 		{title}
 		class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] font-medium text-[var(--color-ink-muted)] transition hover:border-[var(--color-line-strong)] hover:text-[var(--color-ink)] disabled:cursor-wait disabled:opacity-70 {size ===

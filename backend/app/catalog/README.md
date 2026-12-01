@@ -259,7 +259,7 @@ Mount a manifest at `<MCPE_DATA_DIR>/plugins/org.example/handbook.json`.
 }
 ```
 
-In **Settings → Runtime → Plugins**, review and approve the manifest digest and
+In **Instance → Plugins**, review and approve the manifest digest and
 `catalog.read` grant. The qualified source ID is `org.example/internal`. The catalog
 shows approved contributions after the built-in sources. Disabling a package or
 changing its manifest removes the source until an admin approves it again.

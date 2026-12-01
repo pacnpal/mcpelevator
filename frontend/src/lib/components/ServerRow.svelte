@@ -3,10 +3,11 @@
 	import type { Snippet } from 'svelte';
 
 	import { cloneServer, deleteServer, errorMessage } from '#lib/api.js';
-	import { formatCountdown, formatElapsed, startupPhaseLabel } from '#lib/startup.js';
+	import { formatCountdown, formatElapsed } from '#lib/startup.js';
 	import type { ServerSummary } from '#lib/types.js';
 	import CopyButton from './CopyButton.svelte';
 	import CopyMenu from './CopyMenu.svelte';
+	import StartupFloors from './StartupFloors.svelte';
 	import RestartButton from './RestartButton.svelte';
 	import ServerActionButton from './ServerActionButton.svelte';
 	import RunnerBadge from './RunnerBadge.svelte';
@@ -15,8 +16,9 @@
 	let {
 		server,
 		dailyCalls,
-		lifecyclePending = false,
-		onLifecyclePending,
+		pendingServerActions,
+		bulkBusy = false,
+		pendingClones,
 		selection,
 		onchange,
 		ondelete,
@@ -24,8 +26,9 @@
 	}: {
 		server: ServerSummary;
 		dailyCalls?: number;
-		lifecyclePending?: boolean;
-		onLifecyclePending?: (busy: boolean) => void;
+		pendingServerActions?: Set<string>;
+		bulkBusy?: boolean;
+		pendingClones?: Set<string>;
 		selection?: Snippet;
 		/** Called with the updated summary after a successful primary action. */
 		onchange?: (next: ServerSummary) => void;
@@ -41,7 +44,8 @@
 	let cloning = $state(false);
 	let primaryBusy = $state(false);
 	let restartBusy = $state(false);
-	const lifecycleLocked = $derived(lifecyclePending || primaryBusy || restartBusy || deleting || cloning);
+	const cloneLocked = $derived(cloning || bulkBusy || pendingClones?.has(server.id));
+	const lifecycleLocked = $derived(pendingServerActions?.has(server.id) || primaryBusy || restartBusy || deleting || cloning);
 	let menuEl = $state<HTMLElement>();
 	let menuButton = $state<HTMLButtonElement>();
 
@@ -86,10 +90,13 @@
 	});
 
 	async function doClone() {
-		if (cloning) return;
+		if (cloneLocked) return;
+		const id = server.id;
+		const requests = pendingClones;
+		requests?.add(id);
 		cloning = true;
 		try {
-			const copy = await cloneServer(server.id);
+			const copy = await cloneServer(id);
 			closeMenu();
 			// Land on the copy so it can be reviewed/edited, then enabled.
 			await goto(`/server/${copy.id}`);
@@ -98,6 +105,7 @@
 		} finally {
 			// goto resolves `false` (no throw) when a navigation is aborted, so reset
 			// in finally — otherwise the Clone button could stay stuck disabled.
+			requests?.delete(id);
 			cloning = false;
 		}
 	}
@@ -105,7 +113,9 @@
 	async function doDelete() {
 		if (lifecycleLocked) return;
 		deleting = true;
-		onLifecyclePending?.(true);
+		const id = server.id;
+		const requests = pendingServerActions;
+		requests?.add(id);
 		try {
 			await deleteServer(server.id);
 			ondelete?.(server.id);
@@ -116,7 +126,7 @@
 			closeMenu();
 		} finally {
 			deleting = false;
-			onLifecyclePending?.(false);
+			requests?.delete(id);
 		}
 	}
 </script>
@@ -157,11 +167,12 @@
 			</span>
 		{/if}
 		{#if startup}
-			<p class="mt-1 text-xs">{startupPhaseLabel(startup.phase)}</p>
-			<p class="mt-1 text-xs">attempt {startup.attempt}/{startup.max_attempts}
-				{#if startupElapsed} · {startupElapsed} elapsed{/if}
-				{#if startupCountdown} · {startup.next_retry_at ? `retry in ${startupCountdown}` : `${startupCountdown} until timeout`}{/if}
-			</p>
+			<StartupFloors status={startup} compact />
+			{#if startupElapsed || startupCountdown}
+				<p class="mt-1 text-xs">{startupElapsed ? `${startupElapsed} elapsed` : ''}
+					{#if startupCountdown} {startup.next_retry_at ? `retry in ${startupCountdown}` : `${startupCountdown} until timeout`}{/if}
+				</p>
+			{/if}
 			{#if startup.message}<p class="mt-1 break-words text-xs">{startup.message}</p>{/if}
 		{:else if server.last_error}
 			<p class="mt-1 break-words text-xs text-state-failed">{server.last_error}</p>
@@ -197,10 +208,7 @@
 		<div class="flex items-center justify-end gap-1">
 			<ServerActionButton
 				{server}
-				bind:busy={() => primaryBusy, (busy) => {
-					primaryBusy = busy;
-					onLifecyclePending?.(busy);
-				}}
+				bind:busy={primaryBusy}
 				disabled={lifecycleLocked}
 				size="sm"
 				{onchange}
@@ -282,10 +290,7 @@
 								<RestartButton
 									target={{ kind: 'server', id: server.id }}
 									variant="menuitem"
-									bind:busy={() => restartBusy, (busy) => {
-										restartBusy = busy;
-										onLifecyclePending?.(busy);
-									}}
+									bind:busy={restartBusy}
 									disabled={lifecycleLocked}
 									onrestarted={(next) => {
 										closeMenu();
@@ -299,7 +304,7 @@
 									type="button"
 									role="menuitem"
 									onclick={doClone}
-									disabled={cloning}
+									disabled={cloneLocked}
 									aria-busy={cloning}
 									class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--color-ink-muted)] transition hover:bg-[var(--color-surface-2)] hover:text-[var(--color-ink)] disabled:cursor-wait disabled:opacity-70"
 								>

@@ -33,7 +33,11 @@ export type StartupPhase =
 	| 'health'
 	| 'retry_wait';
 
+export type StartupFloor = Exclude<StartupPhase, 'queued' | 'retry_wait'> | 'ready';
+
 export interface StartupStatus {
+	/** Absent from older supervisors. */
+	floors?: StartupFloor[];
 	phase: StartupPhase;
 	attempt: number;
 	max_attempts: number;
@@ -67,6 +71,10 @@ export interface ServerSummary {
 	auth: AuthProvider;
 	/** Whether this enabled server accepts unauthenticated requests in Expose mode. */
 	no_auth_when_exposed?: boolean;
+	/** Direct access to a managed personal account requires its named owner’s scoped token. */
+	requires_owner_token?: boolean;
+	/** Current direct request policy, including the built-in control-plane gate. */
+	accepts_unauthenticated_requests?: boolean;
 	last_error: string | null;
 	pid: number | null;
 	port: number | null;
@@ -79,6 +87,11 @@ export interface ServerSummary {
 	 * synthetic summaries (e.g. the group copy-menu shim) need not carry it. */
 	owner_id?: string | null;
 	owner_name?: string | null;
+}
+
+export interface ListedServer extends ServerSummary {
+	/** The current viewer and configuration permit starting this stopped server. */
+	can_start: boolean;
 }
 
 /** A tool discovered on a running server. */
@@ -209,6 +222,8 @@ export interface InstanceUsage {
 	servers: UsageServerRow[];
 	tools: UsageToolRow[];
 	series: UsagePoint[];
+	/** First recorded unhealthy transition and count in each affected hour of the one-day series. */
+	unhealthy_onsets?: { first_at: string; count: number }[] | null;
 	/** The same window split by server, for the stacked view. */
 	series_by_server: UsageBand[];
 	/** Hourly call counts (UTC) for an activity-by-hour view the client buckets
@@ -232,6 +247,7 @@ export interface OAuthStatus {
 
 // Superset of ServerSummary returned by GET /api/servers/{id}.
 export interface ServerDetail extends ServerSummary {
+	public_url_check?: PublicUrlCheck | null;
 	execution?: 'detached' | 'plugin-backed' | null;
 	missing_bindings?: string[];
 	command: string;
@@ -568,7 +584,16 @@ export type UpstreamOauthClientMode = 'auto' | 'cimd' | 'dcr';
 export type ServerOauthClientMode = 'inherit' | UpstreamOauthClientMode;
 
 /** Shape of GET/PATCH /api/settings. */
+export interface PublicUrlCheck {
+	url: string;
+	status: 'unchecked' | 'reachable' | 'unreachable' | 'not_https';
+	reason: string;
+	checked_at: string | null;
+}
+
 export interface SettingsInfo {
+	public_base_url?: string;
+	public_url_check?: PublicUrlCheck | null;
 	bind_mode: BindMode;
 	allowed_hosts: string[];
 	default_auth_provider: AuthProvider;
@@ -686,7 +711,13 @@ export interface AuthUser {
 }
 
 /** Direct server configuration and attention counts visible to this principal. */
+export interface FirstClientSetup {
+	server_id: string | null;
+	started: boolean;
+}
+
 export interface ShellSummary {
+	first_client_setup?: FirstClientSetup;
 	token_count: number;
 	user_count?: number;
 	off_host_allowed: boolean;

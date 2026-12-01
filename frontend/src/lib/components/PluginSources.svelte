@@ -105,7 +105,7 @@
 						</select></label>
 					{:else}<span> · {entry.version}</span>{/if}
 					<p>{entry.summary}</p>
-					<p>Published by {entry.repository} · Reviewed by {entry.reviewed_by}</p>
+					<p>Published by {entry.repository} · {entry.publisher_trusted ? 'Trusted by this registry' : 'Reviewed by ' + entry.reviewed_by}</p>
 					<p>Host API {entry.host_api} · {entry.runtime === 'static' ? 'Static package' : entry.runtime + ' · runs with the gateway OS identity'}</p>
 					{#if entry.status === 'withdrawn'}<p>Withdrawn · {entry.reason} <a class="underline" href={entry.advisory}>Advisory</a></p>
 					{/if}

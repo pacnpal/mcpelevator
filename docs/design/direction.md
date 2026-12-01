@@ -33,17 +33,17 @@ Help and About sit at the bottom. Live flags communicate attention counts, SSO s
 
 ### Destinations during the rollout
 
-The instance menu shows the current origin and running version. Opening another instance navigates to its origin. ⌘K (Ctrl-K on other keyboards) opens the page navigation until the command palette lands.
+The instance menu shows the current origin and running version. Opening another instance navigates to its origin. ⌘K (Ctrl-K on other keyboards) opens command search for the current user’s pages, settings, and workloads. Use the arrow keys and Enter to select a result, or Alt plus its displayed number. A slash outside an editor focuses the current page’s search field.
 
 | Navigation item | Working destination |
 | --- | --- |
 | Servers, Catalog, Usage | Existing dashboard, catalog and usage pages |
-| Groups, Users, Single sign-on | Matching Settings tab, for administrators |
-| Tokens | Access tokens in Settings, scoped to the current user |
+| Groups, Users, Single sign-on | Dedicated administrator pages |
+| Tokens | `/tokens`, scoped to the current user |
 | Network, Server auth, Runtime | First-class administrator pages under `/instance` |
-| Plugins | Settings tab, for administrators |
+| Plugins | `/instance/plugins`, for administrators |
 | Activity | Activity by hour on Usage until the lifecycle event page lands |
-| Help, About | Matching Settings tab |
+| Help, About | `/help` and `/about`, for all roles |
 
 The posture chip covers control-plane enforcement and direct server URLs. The warning counts enabled, directly accessible MCP or REST configurations in the current user's scope, including servers that can wake or recover. Personal-account owner checks and the built-in server’s control-plane gate still apply. The off-host flag reflects configured Host/Origin and LAN allowances. Groups and controller-managed routes have separate policies.
 

@@ -4,6 +4,7 @@
 	import InstanceSwitch from '#lib/components/instance/InstanceSwitch.svelte';
 	import { normalizeHost, isLoopbackHost, isPrivateIpHost } from '#lib/host.js';
 	import type { BindMode, ControlPlaneAuth } from '#lib/types.js';
+	import { recheckPublicUrl, errorMessage } from '#lib/api.js';
 
 	function pendingHost(text: string) {
 		const input = text.trim();
@@ -15,7 +16,7 @@
 		return name && !hosts.some(host => normalizeHost(host) === name) ? [...hosts, name] : hosts;
 	}
 	const form = new InstanceForm(
-		s => ({ bind_mode: s.bind_mode, control_plane_auth: s.control_plane_auth,
+		s => ({ public_base_url: s.public_base_url ?? '', bind_mode: s.bind_mode, control_plane_auth: s.control_plane_auth,
 			allow_private_lan: s.allow_private_lan, allowed_hosts: [...s.allowed_hosts], hostInput: '' }),
 		({ hostInput, ...values }) => {
 			const name = pendingHost(hostInput);
@@ -31,6 +32,11 @@
 		const current = normalizeHost(window.location.hostname);
 		if (isLoopbackHost(current)) return '';
 		const effects = [];
+		if (form.settings.public_base_url && pendingHost(form.settings.public_base_url) === current &&
+			pendingHost(form.draft.public_base_url) !== current &&
+			!(form.draft.bind_mode === 'expose' && hosts.some(h => normalizeHost(h) === current)) &&
+			!(form.draft.allow_private_lan && isPrivateIpHost(current)))
+			effects.push(`Changing the public URL can disconnect this browser from ${current}.`);
 		if (form.settings.bind_mode !== 'local' && form.draft.bind_mode === 'local')
 			effects.push('Local mode accepts loopback hostnames only.');
 		if (form.settings.allowed_hosts.some(h => normalizeHost(h) === current) &&
@@ -42,6 +48,18 @@
 		local.hostname = 'localhost';
 		return effects.length ? [...effects, `Open ${local.origin} first to keep access. Save these changes?`].join('\n\n') : '';
 	});
+	async function checkAgain() {
+		if (form.dirty || form.saving || !form.settings?.public_base_url) return;
+		form.saving = true;
+		try {
+			form.settings = await recheckPublicUrl();
+			form.discard();
+		} catch (error) {
+			form.error = errorMessage(error);
+		} finally {
+			form.saving = false;
+		}
+	}
 	function addHost() {
 		if (!form.draft) return;
 		if (pendingHost(form.draft.hostInput) === null) {
@@ -55,6 +73,24 @@
 </script>
 <InstancePage {form} {warning} title="Network" description="Control which hosts can reach this instance and when the control plane requires a login.">
 	{#if form.draft}
+		<div class="space-y-2 p-5">
+			<label for="public-base-url" class="block text-sm font-semibold">Public base URL</label>
+			<p id="public-base-url-help" class="text-sm text-ink-muted">Use the address clients reach through your reverse proxy. Leave it blank to use the request host for links. Changes apply immediately.</p>
+			<input id="public-base-url" type="url" aria-describedby="public-base-url-help" placeholder="https://mcp.example.com"
+				bind:value={form.draft.public_base_url} disabled={!form.authenticated} spellcheck="false" autocomplete="off"
+				class="w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm" />
+			{#if !form.authenticated}<p class="text-sm text-ink-muted"><a class="text-accent underline" href="/tokens">Sign in with an admin token</a> to set the public URL.</p>{/if}
+			{#if form.settings?.public_base_url}
+				<div class="space-y-2 text-sm" aria-live="polite">
+					{#if form.settings.public_url_check?.url === form.settings.public_base_url && form.settings.public_url_check.reason}
+						<p>{form.settings.public_url_check.reason}
+							{#if form.settings.public_url_check.checked_at}<time datetime={form.settings.public_url_check.checked_at}>{new Date(form.settings.public_url_check.checked_at).toLocaleString()}</time>{/if}
+						</p>
+					{:else}<p>This gateway has not checked the saved URL yet.</p>{/if}
+					<button type="button" disabled={form.dirty || form.saving} onclick={checkAgain} class="rounded-lg border border-line px-3 py-1.5 disabled:opacity-50">Check again</button>
+				</div>
+			{/if}
+		</div>
 		<div id="bind-mode" class="space-y-3 p-5">
 			<fieldset><legend class="mb-2 text-sm font-semibold">Bind mode</legend>
 				<div class="grid gap-2 sm:grid-cols-2">

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The Settings page's About section: what this is, which build is running, and where
+	// About shows what this is, which build is running, and where
 	// it lives. The version is the layout's health poll result (`build`), the same value the
 	// footer shows, so it names the release tag the image was built from and follows an
 	// upgrade on the next poll (never a hardcoded string).

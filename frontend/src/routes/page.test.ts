@@ -10,12 +10,13 @@ const nav = vi.hoisted(() => ({ goto: vi.fn(), pending: [] as (() => void)[] }))
 
 vi.mock('$app/state', async () => ({ page: (await import('./login/fakePage.svelte')).page }));
 vi.mock('$app/navigation', () => ({ goto: nav.goto, beforeNavigate: vi.fn() }));
-const server = (name: string, state: ServerState): ServerSummary => ({
+const server = (name: string, state: ServerState): ServerSummary & {can_start: boolean} => ({
 	id: name,
 	slug: name,
 	name,
 	runner: 'npx',
 	enabled: state !== 'stopped',
+	can_start: state === 'stopped',
 	state,
 	startup_status: null,
 	transports: { mcp_http: true, rest_openapi: false },
@@ -30,7 +31,7 @@ const server = (name: string, state: ServerState): ServerSummary => ({
 	owner_name: null
 });
 
-let servers: ServerSummary[];
+let servers: (ServerSummary & {can_start?: boolean})[];
 let user: AuthUser | null;
 beforeEach(() => {
 	user = null;
@@ -38,6 +39,8 @@ beforeEach(() => {
 	vi.stubGlobal('fetch', async (url: string) => {
 		if (url === '/api/servers') return Response.json(servers);
 		if (url === '/api/auth/status') return Response.json({ user });
+		if (url === '/api/shell/summary') return Response.json({attention: 0});
+		if (url === '/api/health') return Response.json({status: 'ok'});
 		if (url === '/api/usage?days=1') return Response.json({ servers: [
 			{ server_id: 'files', tool_calls: 12 }, { server_id: 'fetch', tool_calls: 0 }
 		] });
@@ -58,7 +61,7 @@ afterEach(() => {
 	nav.pending = [];
 });
 
-async function render(url: string, withShell = false) {
+async function render(url: string, withShell = user !== null) {
 	page.url = new URL(url);
 	const target = document.createElement('div');
 	document.body.append(target);
@@ -146,7 +149,7 @@ it('copies the advertised MCP endpoint from its server row', async () => {
 	vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
 	servers[0].urls.mcp = 'https://edge.example:8443/install/s/files/mcp';
 	await render('http://localhost/');
-	const row = document.querySelector('a[href="/server/files"]')?.closest('tr');
+	const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')?.closest('tr');
 	expect(row?.textContent).toContain('https://edge.example:8443/install/s/files/mcp');
 	row!.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!.click();
 	await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('https://edge.example:8443/install/s/files/mcp'));
@@ -160,7 +163,7 @@ it('reports clipboard failure without claiming the endpoint was copied', async (
 	Object.defineProperty(document, 'execCommand', { configurable: true, value: legacyCopy });
 	try {
 		await render('http://localhost/');
-		const row = document.querySelector('a[href="/server/files"]')!.closest('tr')!;
+		const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')!.closest('tr')!;
 		const button = row.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!;
 		button.focus();
 		button.click();
@@ -180,7 +183,7 @@ it('reports clipboard failure without claiming the endpoint was copied', async (
 
 it('closes the client and row action menus one level at a time with Escape', async () => {
 	await render('http://localhost/');
-	const row = document.querySelector('a[href="/server/files"]')!.closest('tr')!;
+	const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')!.closest('tr')!;
 	const actions = row.querySelector<HTMLButtonElement>('button[aria-label="Server actions"]')!;
 	actions.click();
 	flushSync();
@@ -208,14 +211,14 @@ it('closes the client and row action menus one level at a time with Escape', asy
 });
 
 function cell(id: string, column: string) {
-	const index = [...document.querySelectorAll('th')].findIndex(th => th.textContent === column);
-	return document.querySelector(`a[href="/server/${id}"]`)!.closest('tr')!.cells[index];
+	const index = [...document.querySelectorAll('table[aria-label="Servers"] th')].findIndex(th => th.textContent === column);
+	return document.querySelector(`table[aria-label="Servers"] a[href="/server/${id}"]`)!.closest('tr')!.cells[index];
 }
 
 it('shows tools and one-day calls while sorting by seven-day usage', async () => {
 	servers[0].tools_count = 8;
 	await render('http://localhost/?sort=used');
-	const rows = [...document.querySelectorAll('tbody tr')];
+	const rows = [...document.querySelectorAll('table[aria-label="Servers"] tbody tr')];
 	expect(rows.map(row => row.querySelector('a')?.textContent)).toEqual(['fetch', 'files']);
 	const value = (id: string, column: string) => cell(id, column).textContent?.replace(column, '').trim();
 	expect(value('fetch', 'Calls · 24h')).toBe('0');
@@ -260,7 +263,7 @@ it('shows the parked glyph and wake explanation alongside the idle state', async
 	expect(state.textContent).toContain('Idle');
 	expect(state.textContent).toContain('parked · wakes on the next request');
 	expect(state.querySelector('svg')).toBeTruthy();
-	expect(document.querySelector('a[href="/server/fetch"]')!.closest('tr')!.textContent).not.toContain('parked');
+	expect(document.querySelector('table[aria-label="Servers"] a[href="/server/fetch"]')!.closest('tr')!.textContent).not.toContain('parked');
 });
 
 it('updates a stopped server to running while the operator stays on the page', async () => {
@@ -358,6 +361,28 @@ it('offers only lifecycle actions shared by every selected server', async () => 
 	expect(actions()).toEqual(['Start']);
 });
 
+it('withholds bulk Start when one selected server lacks permission or has no decision', async () => {
+	user = admin;
+	servers = [
+		{...server('remote', 'stopped'), runner: 'remote', can_start: true},
+		{...server('container', 'stopped'), runner: 'docker', can_start: false},
+		{...server('unknown', 'stopped'), can_start: undefined}
+	];
+	await render('http://localhost/');
+	const start = () => bulkButtons().find(button => button.textContent?.trim() === 'Start');
+	checkbox('remote').click();
+	flushSync();
+	expect(start()).toBeDefined();
+	for (const blocked of ['container', 'unknown']) {
+		checkbox(blocked).click();
+		flushSync();
+		expect(start()).toBeUndefined();
+		checkbox(blocked).click();
+		flushSync();
+		expect(start()).toBeDefined();
+	}
+});
+
 it('keeps the pending batch guarded and reports failed and successful servers individually', async () => {
 	user = admin;
 	servers = [server('beta', 'stopped'), server('alpha', 'stopped')];
@@ -380,7 +405,7 @@ it('keeps the pending batch guarded and reports failed and successful servers in
 	await vi.waitFor(() => expect(writes).toEqual(['/api/servers/alpha/enable']));
 	expect(start.disabled).toBe(true);
 	expect(checkbox('alpha').disabled).toBe(true);
-	const row = document.querySelector('a[href="/server/alpha"]')!.closest('tr')!;
+	const row = document.querySelector('table[aria-label="Servers"] a[href="/server/alpha"]')!.closest('tr')!;
 	expect([...row.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Start')?.disabled).toBe(true);
 	expect(row.querySelector<HTMLButtonElement>('[aria-label="Copy MCP URL"]')?.disabled).toBe(false);
 	start.click();
@@ -394,7 +419,7 @@ it('keeps the pending batch guarded and reports failed and successful servers in
 			expect.stringMatching(/beta.*Request accepted/s)
 		]);
 		expect(writes).toEqual(['/api/servers/alpha/enable', '/api/servers/beta/enable']);
-		const beta = document.querySelector('a[href="/server/beta"]')!.closest('tr')!;
+		const beta = document.querySelector('table[aria-label="Servers"] a[href="/server/beta"]')!.closest('tr')!;
 		expect(beta.textContent).toContain('Running');
 		expect(checkbox('beta').disabled).toBe(false);
 	});
@@ -450,6 +475,70 @@ it('reconciles selection on a live role change and dispatches only to currently 
 	});
 });
 
+it('waits for a fresh list decision after a row Stop before offering bulk Start', async () => {
+	user = admin;
+	servers = [server('alpha', 'running')];
+	const fetch = globalThis.fetch;
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url !== '/api/servers/alpha/disable') return fetch(url, init);
+		servers = [server('alpha', 'stopped')];
+		const {can_start, ...summary} = servers[0];
+		return Response.json(summary);
+	});
+	vi.useFakeTimers();
+	try {
+		const ready = render('http://localhost/');
+		await vi.advanceTimersByTimeAsync(0);
+		await ready;
+		checkbox('alpha').click();
+		const row = checkbox('alpha').closest('tr')!;
+		const stop = [...row.querySelectorAll('button')].find(button => button.textContent.trim() === 'Stop')!;
+		stop.click();
+		await vi.advanceTimersByTimeAsync(0);
+		const start = () => bulkButtons().find(button => button.textContent.trim() === 'Start');
+		expect(row.textContent).toContain('Stopped');
+		expect(start()).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(start()).toBeDefined();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('skips a queued Start when a poll withdraws that server’s permission', async () => {
+	user = admin;
+	servers = [server('alpha', 'stopped'), server('beta', 'stopped')];
+	const first = Promise.withResolvers<Response>();
+	const fetch = globalThis.fetch;
+	const writes: string[] = [];
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (init?.method !== 'POST') return fetch(url, init);
+		writes.push(url);
+		return url.endsWith('/alpha/enable') ? first.promise : Response.json(server('beta', 'running'));
+	});
+	vi.useFakeTimers();
+	try {
+		const ready = render('http://localhost/');
+		await vi.advanceTimersByTimeAsync(0);
+		await ready;
+		checkbox('alpha').click();
+		checkbox('beta').click();
+		flushSync();
+		bulkButtons().find(button => button.textContent?.trim() === 'Start')!.click();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(writes).toEqual(['/api/servers/alpha/enable']);
+		servers[1] = {...servers[1], can_start: false};
+		await vi.advanceTimersByTimeAsync(5000);
+		first.resolve(Response.json(server('alpha', 'running')));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(writes).toEqual(['/api/servers/alpha/enable']);
+		expect(document.querySelector('[aria-label="Server action results"]')?.textContent)
+			.toMatch(/beta.*Skipped/s);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it('skips a queued row if filtering removed its selection before it returned', async () => {
 	user = admin;
 	servers = [server('alpha', 'stopped'), server('beta', 'stopped')];
@@ -502,7 +591,7 @@ it.each(['Restart', 'Stop', 'Delete'] as const)('skips a server with an individu
 		return writes.length === 1 ? first : Response.json(server('beta', 'running'));
 	});
 	await render('http://localhost/');
-	const row = document.querySelector('a[href="/server/alpha"]')!.closest('tr')!;
+	const row = document.querySelector('table[aria-label="Servers"] a[href="/server/alpha"]')!.closest('tr')!;
 	if (action !== 'Stop') {
 		row.querySelector<HTMLButtonElement>('[aria-label="Server actions"]')!.click();
 		flushSync();
@@ -542,6 +631,89 @@ it.each(['Restart', 'Stop', 'Delete'] as const)('skips a server with an individu
 	}
 });
 
+it('keeps a queued table restart from being submitted again through command search', async () => {
+	user = admin;
+	servers = [server('alpha', 'running'), server('beta', 'running')];
+	const first = Promise.withResolvers<Response>();
+	const fetch = globalThis.fetch;
+	const writes: string[] = [];
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/groups') return Response.json([]);
+		if (init?.method !== 'POST') return fetch(url, init);
+		writes.push(url);
+		return url.endsWith('/alpha/restart') ? first.promise : Response.json(server('beta', 'running'));
+	});
+	await render('http://localhost/');
+	checkbox('alpha').click();
+	checkbox('beta').click();
+	flushSync();
+	bulkButtons().find(button => button.textContent.trim() === 'Restart')!.click();
+	document.querySelector<HTMLButtonElement>('[aria-label="Jump to page"]')!.click();
+	const search = document.querySelector<HTMLInputElement>('dialog[open] [role="combobox"]')!;
+	search.value = 'Restart beta';
+	search.dispatchEvent(new Event('input', {bubbles: true}));
+	const option = () => document.querySelector<HTMLButtonElement>('dialog[open] [role="option"]');
+	await vi.waitFor(() => expect(option()?.textContent).toContain('Restart beta'));
+	option()!.click();
+	flushSync();
+	const confirm = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')]
+		.find(button => button.textContent.trim() === 'Restart')!;
+	confirm.click();
+	await new Promise(resolve => setTimeout(resolve, 0));
+	expect(writes).toEqual(['/api/servers/alpha/restart']);
+	expect(confirm.disabled).toBe(true);
+	first.resolve(Response.json(server('alpha', 'running')));
+	await vi.waitFor(() => expect(confirm.disabled).toBe(false));
+	expect(writes).toEqual(['/api/servers/alpha/restart', '/api/servers/beta/restart']);
+});
+
+it('keeps Clone and a batch from starting while the other owns navigation', async () => {
+	user = admin;
+	servers = [server('alpha', 'running'), server('beta', 'running')];
+	const first = Promise.withResolvers<Response>(), cloned = Promise.withResolvers<Response>();
+	const writes: string[] = [];
+	const fetch = globalThis.fetch;
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (init?.method !== 'POST') return fetch(url, init);
+		writes.push(url);
+		return url.endsWith('/clone') ? cloned.promise : first.promise;
+	});
+	await render('http://localhost/');
+	checkbox('alpha').click();
+	flushSync();
+	const restart = bulkButtons().find(button => button.textContent.trim() === 'Restart')!;
+	restart.click();
+	const row = checkbox('beta').closest('tr')!;
+	row.querySelector<HTMLButtonElement>('[aria-label="Server actions"]')!.click();
+	flushSync();
+	const clone = [...row.querySelectorAll('button')].find(button => button.textContent.trim() === 'Clone')!;
+	clone.click();
+	await new Promise(resolve => setTimeout(resolve, 0));
+	expect(writes).toEqual(['/api/servers/alpha/restart']);
+	expect(clone.disabled).toBe(true);
+	first.resolve(Response.json(server('alpha', 'running')));
+	await vi.waitFor(() => expect(clone.disabled).toBe(false));
+	clone.click();
+	await vi.waitFor(() => expect(writes).toContain('/api/servers/beta/clone'));
+	expect(restart.disabled).toBe(true);
+	page.url = new URL('http://localhost/?q=alpha');
+	flushSync();
+	expect(checkbox('beta')).toBeNull();
+	page.url = new URL('http://localhost/');
+	flushSync();
+	const restored = checkbox('beta').closest('tr')!;
+	restored.querySelector<HTMLButtonElement>('[aria-label="Server actions"]')!.click();
+	flushSync();
+	const cloneAgain = [...restored.querySelectorAll('button')].find(button => button.textContent.trim() === 'Clone')!;
+	cloneAgain.click();
+	await new Promise(resolve => setTimeout(resolve, 0));
+	expect(writes.filter(url => url.endsWith('/clone'))).toHaveLength(1);
+	expect(cloneAgain.disabled).toBe(true);
+	cloned.resolve(Response.json(server('copy', 'stopped')));
+	await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/server/copy'));
+	await vi.waitFor(() => expect(restart.disabled).toBe(false));
+});
+
 it('disables single actions on a queued target while leaving other rows usable', async () => {
 	user = admin;
 	servers = [server('alpha', 'running'), server('beta', 'running'), server('gamma', 'running')];
@@ -559,7 +731,7 @@ it('disables single actions on a queued target while leaving other rows usable',
 	flushSync();
 	bulkButtons().find(button => button.textContent?.trim() === 'Restart')!.click();
 	flushSync();
-	const row = (id: string) => document.querySelector(`a[href="/server/${id}"]`)!.closest('tr')!;
+	const row = (id: string) => document.querySelector(`table[aria-label="Servers"] a[href="/server/${id}"]`)!.closest('tr')!;
 	const action = (id: string, label: string) =>
 		[...row(id).querySelectorAll('button')].find(button => button.textContent?.trim() === label);
 	row('beta').querySelector<HTMLButtonElement>('[aria-label="Server actions"]')!.click();

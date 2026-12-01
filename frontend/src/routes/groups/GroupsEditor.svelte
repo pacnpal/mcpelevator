@@ -154,7 +154,10 @@
 	function scheduleMemberRefresh() {
 		clearTimeout(memberPollTimer);
 		if (!memberPollingLive) return;
-		memberPollTimer = setTimeout(() => void refreshServers(true), pollingInterval(servers));
+		memberPollTimer = setTimeout(() => {
+			void refreshGroups(true);
+			void refreshServers(true);
+		}, pollingInterval(servers));
 	}
 
 	$effect(() => () => {
@@ -168,11 +171,19 @@
 			: newGroupSelection.filter((x) => x !== id);
 	}
 
-	async function refreshGroups() {
+	let pendingGroups: Promise<GroupInfo[]> | undefined;
+	async function refreshGroups(silent = false) {
+		// Polls share the pending read. A completed edit starts a fresh authoritative read.
+		if (silent && pendingGroups) return;
+		const read = listGroups();
+		pendingGroups = read;
 		try {
-			groups = await listGroups();
+			const next = await read;
+			if (pendingGroups === read) groups = next;
 		} catch (err) {
-			flashToast(errorMessage(err));
+			if (!silent && pendingGroups === read) flashToast(errorMessage(err));
+		} finally {
+			if (pendingGroups === read) pendingGroups = undefined;
 		}
 	}
 
@@ -250,6 +261,7 @@
 		deletingGroup = name;
 		try {
 			await deleteGroup(name);
+			pendingGroups = undefined; // Discard reads started before the deletion.
 			onRegistryChange?.();
 			groups = groups.filter((g) => g.name !== name);
 		} catch (err) {

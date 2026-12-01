@@ -22,7 +22,7 @@ from app.main import app
 from app.registry import service
 from app.db.models import utcnow
 from app.supervisor.supervisor import Supervisor, _Quarantine
-from app.supervisor.unit import ServerUnit
+from app.supervisor.unit import ServerUnit, StartupSnapshot
 
 
 
@@ -323,6 +323,67 @@ def test_tool_overrides_echo_only_the_fields_that_are_set():
             c.delete(f"/api/servers/{server_id}", headers=LOOPBACK)
 
 
+def test_queued_list_exposes_only_the_ordered_startup_floors(monkeypatch):
+    async def parked_reconciler(self):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(Supervisor, "run_forever", parked_reconciler)
+    with TestClient(app, headers=LOOPBACK) as c:
+        server = c.post("/api/servers", json={
+            "name": "Prepared checkout", "runner": "command", "command": "/bin/true",
+            "repo_url": "https://github.com/example/fixture",
+            "setup_script": "true", "health_check_tool": "check", "enabled": True,
+        })
+        assert server.status_code == 201, server.text
+        server_id = server.json()["id"]
+        try:
+            item = next(s for s in c.get("/api/servers").json() if s["id"] == server_id)
+            assert item["startup_status"]["floors"] == [
+                "checkout", "setup", "bridge", "readiness", "health", "ready",
+            ]
+            assert "setup_script" not in item and "repo_url" not in item
+        finally:
+            c.delete(f"/api/servers/{server_id}")
+
+
+def test_active_floors_follow_the_unit_until_it_receives_a_changed_health_check(monkeypatch):
+    async def parked_reconciler(self):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(Supervisor, "run_forever", parked_reconciler)
+    with TestClient(app, headers=LOOPBACK) as c:
+        created = c.post("/api/servers", json={
+            "name": "Active floors", "runner": "command", "command": "/bin/true",
+        }).json()
+        server_id = created["id"]
+        try:
+            with Session(get_engine()) as session:
+                server = service.set_enabled(session, server_id, True)
+                unit = ServerUnit(server)
+                unit.state = "starting"
+                unit.startup_status = StartupSnapshot(
+                    phase="retry_wait", attempt=2, max_attempts=4, activation_started_at=utcnow(),
+                )
+                c.app.state.supervisor.units[server_id] = unit
+            # Health edits do not restart the child. The active unit still has no check.
+            assert c.patch(f"/api/servers/{server_id}", json={"health_check_tool": "probe"}).is_success
+            for item in (c.get(f"/api/servers/{server_id}").json(),
+                         next(s for s in c.get("/api/servers").json() if s["id"] == server_id)):
+                status = item["startup_status"]
+                assert status["phase"] == "retry_wait" and status["attempt"] == 2
+                assert status["floors"] == ["bridge", "readiness", "ready"]
+            # A readiness health probe snapshots its check before awaiting it. The
+            # supervisor can remove the configured check while that probe finishes.
+            unit.startup_status = StartupSnapshot(
+                phase="health", attempt=3, max_attempts=4, activation_started_at=utcnow(),
+            )
+            unit.tick_health_check(None)
+            health = c.get(f"/api/servers/{server_id}").json()["startup_status"]
+            assert health["floors"] == ["bridge", "readiness", "health", "ready"]
+        finally:
+            c.delete(f"/api/servers/{server_id}")
+
+
 def test_enabled_create_returns_queued_without_stale_runtime(monkeypatch):
     async def parked_reconciler(self):
         await asyncio.Event().wait()
@@ -524,6 +585,9 @@ def test_enable_docker_server_gated_returns_400():
         server_id = imported.json()["created"][0]["id"]
 
         try:
+            listed = c.get("/api/servers", headers=LOOPBACK).json()
+            assert next(s for s in listed if s["id"] == server_id)["can_start"] is False
+
             # Enabling while docker is off must be a 400 with a useful message — not a 500.
             # (The docker-on enable path is covered at the service level in test_registry;
             # we avoid it here so the reconciler never attempts a real container spawn.)

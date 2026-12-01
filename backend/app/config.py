@@ -59,8 +59,7 @@ class Settings(BaseSettings):
     # --- control plane / edge ---
     host: str = "127.0.0.1"  # socket bind for the control plane (in Docker: 0.0.0.0)
     port: int = 8080
-    # Absolute base URL clients use to reach this instance. If unset, derived from
-    # host:port. Set MCPE_PUBLIC_BASE_URL to e.g. https://mcp.example.com behind a tunnel.
+    # First-boot seed for the public URL managed in Instance → Network.
     public_base_url: str | None = None
     # Comma-separated CIDRs whose peer IPs are treated as loopback for the Host/Origin
     # guard — e.g. a reverse proxy or the Docker bridge gateway forwarding a
@@ -234,8 +233,13 @@ class Settings(BaseSettings):
 
     @property
     def base_url(self) -> str:
+        """Bootstrap-only URL for standalone config users. Running apps read the registry."""
         if self.public_base_url:
             return self.public_base_url.rstrip("/")
+        return self.local_base_url
+
+    @property
+    def local_base_url(self) -> str:
         # 0.0.0.0 / :: are bind addresses, not reachable hosts — a client following
         # such a URL would send Host: 0.0.0.0 and fail the allowlist. Advertise
         # loopback instead; set MCPE_PUBLIC_BASE_URL for a real off-host URL.
@@ -246,9 +250,7 @@ class Settings(BaseSettings):
 
     @property
     def public_host(self) -> str | None:
-        """Hostname of MCPE_PUBLIC_BASE_URL, if set — an operator-declared trusted
-        host that the Host/Origin guard always allows (so the advertised public URL
-        doesn't 403 itself before the operator can add it to the allowlist)."""
+        """Hostname in the bootstrap seed. The Host/Origin guard reads the registry."""
         return host_only(self.public_base_url) if self.public_base_url else None
 
     @property

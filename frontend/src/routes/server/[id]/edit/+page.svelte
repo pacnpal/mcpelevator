@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { guardServerDraft } from '#lib/serverEditGuard.js';
 	import { page } from '$app/state';
 	import { errorMessage, getAuthStatus, getServer, listUsers, updateServer } from '#lib/api.js';
 	import type { ServerCreate, ServerDetail, ServerUpdate, UserInfo } from '#lib/types.js';
@@ -24,6 +25,12 @@
 	let usersList = $state<UserInfo[]>([]);
 	let canReassign = $state(false);
 	let ownerChoice = $state('');
+
+	let form = $state<ReturnType<typeof ServerForm>>();
+	guardServerDraft({
+		leaving: (to) => (to?.origin !== page.url.origin || to.pathname !== page.url.pathname) &&
+			(Boolean(form?.hasUnsavedChanges()) || (canReassign && ownerChoice !== (server?.owner_id ?? '')))
+	});
 
 	async function load() {
 		loadState = 'loading';
@@ -93,7 +100,8 @@
 	);
 
 	async function handleSave(payload: ServerCreate & { slug?: string }) {
-		if (!server || saving) return;
+		if (!server || !form || saving) return;
+		const snapshot = form.draftSnapshot();
 		saving = true;
 		saveError = null;
 		// PATCH accepts any subset of create fields except `enabled` (plus an optional
@@ -109,7 +117,10 @@
 		}
 		try {
 			await updateServer(server.id, body);
+			form.markSaved(snapshot);
+			if ('owner_id' in body) server.owner_id = body.owner_id;
 			await goto(`/server/${server.id}`);
+			saving = false;
 		} catch (err) {
 			saveError = errorMessage(err);
 			saving = false;
@@ -214,6 +225,7 @@
 		{/if}
 
 		<ServerForm
+			bind:this={form}
 			mode="edit"
 			{initial}
 			oauthHasSecret={server.oauth_has_client_secret}

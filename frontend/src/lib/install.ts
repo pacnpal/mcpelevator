@@ -7,6 +7,7 @@ import { isPrivateIpHost } from './host';
 import type { ServerSummary } from './types';
 
 export type InstallKind = 'url' | 'cmd' | 'json';
+export const BEARER_TOKEN_PLACEHOLDER = '<YOUR_TOKEN>';
 
 // Menu groups, in display order. Snippets are bucketed by ecosystem so the
 // (now longer) list stays scannable.
@@ -66,7 +67,19 @@ function isLocalUrl(value: string): boolean {
 	);
 }
 
-export function installOptions(server: Pick<ServerSummary, 'slug' | 'urls' | 'auth'>): InstallOption[] {
+export function bearerCredential(runner: ServerSummary['runner'] | undefined, controlPlaneEnforced?: boolean, requiresOwnerToken?: boolean): string {
+	if (requiresOwnerToken) return "a token created by this server’s owner and scoped to this server";
+	const serverToken = 'a token scoped to this server';
+	if (runner !== 'mcpelevator') return serverToken;
+	const loginToken = 'a login token with access to the built-in server';
+	return controlPlaneEnforced === false ? `${loginToken} or ${serverToken}` : loginToken;
+}
+
+export function installOptions(
+	server: Pick<ServerSummary, 'slug' | 'urls' | 'auth'> & Partial<Pick<ServerSummary, 'runner' | 'requires_owner_token'>>,
+	controlPlaneEnforced?: boolean,
+	issued?: { token: string; serverId: string }
+): InstallOption[] {
 	const { mcp } = server.urls;
 	const name = server.slug;
 	const bearer = server.auth === 'bearer';
@@ -78,11 +91,12 @@ export function installOptions(server: Pick<ServerSummary, 'slug' | 'urls' | 'au
 		// Bearer-protected servers reject unauthenticated clients, so each snippet
 		// carries the Authorization header with a placeholder for the user's token
 		// (tokens are shown once at creation and can't be read back here).
-		const claudeAuth = bearer ? ' --header "Authorization: Bearer <YOUR_TOKEN>"' : '';
+		const tokenHeader = `Bearer ${issued?.token ?? BEARER_TOKEN_PLACEHOLDER}`;
+		const claudeAuth = bearer ? ` --header "Authorization: ${tokenHeader}"` : '';
 		// Streamable-HTTP entry for clients that speak remote MCP natively
 		// (mcpServers, VS Code, Codex JSON, etc.).
 		const httpEntry = bearer
-			? { type: 'http', url: mcp, headers: { Authorization: 'Bearer <YOUR_TOKEN>' } }
+			? { type: 'http', url: mcp, headers: { Authorization: tokenHeader } }
 			: { type: 'http', url: mcp };
 		const local = isLocalUrl(mcp);
 		// Claude Desktop's config validates stdio entries only — a bare `url` is
@@ -102,12 +116,12 @@ export function installOptions(server: Pick<ServerSummary, 'slug' | 'urls' | 'au
 			? {
 					command: 'npx',
 					args: [...remoteArgs, '--header', 'Authorization:${AUTH_HEADER}'],
-					env: { AUTH_HEADER: 'Bearer <YOUR_TOKEN>' }
+					env: { AUTH_HEADER: tokenHeader }
 				}
 			: { command: 'npx', args: remoteArgs };
 		// Gemini CLI uses `httpUrl` (not `url`/`type`) for Streamable HTTP.
 		const geminiEntry = bearer
-			? { httpUrl: mcp, headers: { Authorization: 'Bearer <YOUR_TOKEN>' } }
+			? { httpUrl: mcp, headers: { Authorization: tokenHeader } }
 			: { httpUrl: mcp };
 		// URL-only connector UIs (claude.ai, ChatGPT) dial the server from the
 		// vendor's cloud, so a local URL is unreachable there; and they handle auth
@@ -142,12 +156,23 @@ export function installOptions(server: Pick<ServerSummary, 'slug' | 'urls' | 'au
 		});
 
 		// — OpenAI —
+		// Keep ordinary UUIDs readable and encode other ID characters without collisions.
+		const codexTokenEnv = issued
+			? 'MCPE_TOKEN_' + issued.serverId.replace(/[^a-z0-9]/gu, c => '_' + c.codePointAt(0)!.toString(16) + '_')
+			: 'MCPE_TOKEN';
+		const codexEnvSetup = issued ? `export ${codexTokenEnv}=${shellQuote(issued.token)}\n` : '';
+		const codexCredential = (server.requires_owner_token || server.runner === 'mcpelevator')
+			? bearerCredential(server.runner, controlPlaneEnforced, server.requires_owner_token)
+			: 'your server token';
 		out.push({
 			kind: 'cmd',
 			group: 'OpenAI',
 			label: 'Codex',
+			hint: bearer
+				? `Set ${codexTokenEnv} to ${codexCredential} in the environment running Codex.`
+				: undefined,
 			value: bearer
-				? `codex mcp add ${qName} --url ${qMcp} --bearer-token-env-var MCPE_TOKEN`
+				? `${codexEnvSetup}codex mcp add ${qName} --url ${qMcp} --bearer-token-env-var ${codexTokenEnv}`
 				: `codex mcp add ${qName} --url ${qMcp}`
 		});
 		out.push({

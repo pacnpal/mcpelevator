@@ -9,10 +9,14 @@ from urllib.parse import quote
 import httpx
 import yaml
 from sdk.mcpe_recipe.publisher import descriptor, manifest_path, pack_source, source_file
-from app.plugins.distribution import ASSET, Index, Release, RepositoryIndex, RepositoryPackage, inspect_package
+from app.plugins.distribution import (
+    ASSET, PUBLISHED_INDEX_PATH, SOURCE_COMMITS_PATH, TRUSTED_REPOSITORIES_PATH, Commit, Index,
+    PublishedIndex, Release, RepositoryIndex, RepositoryPackage,
+    SourceCommits, inspect_package,
+)
 from app.plugins.mount import MAX_PACKAGE_BYTES
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 COMMUNITY = "mcpelevator/plugin-registry"
 COMMUNITY_IDS = (363257414, 1478158232)
@@ -45,13 +49,60 @@ def package_info(data):
     return info
 
 
+def packages_from_tree(repo, files, read_blob, *, identity=None):
+    manifests = [p for p in sorted(files) if manifest_path(p)]
+    if len(manifests) > 64 or sum(files[p]["size"] for p in manifests) > INDEX_LIMIT:
+        raise ValueError("Repository exceeds the YAML discovery limit")
+    remaining = INDEX_LIMIT * 4
+
+    def blob(path, limit):
+        nonlocal remaining
+        file = files.get(path)
+        if not file or not re.fullmatch(r"[0-9a-f]{40}", file["sha"]) or file["size"] > min(limit, remaining):
+            raise ValueError(f"Expected a bounded ordinary file: {path}")
+        data = read_blob(file["sha"], min(limit, remaining))
+        remaining -= len(data)
+        return data
+
+    found = {}
+    names = set()
+    for path in manifests:
+        try:
+            doc = descriptor(blob(path, 131072))
+        except (yaml.YAMLError, RecursionError, ValueError) as exc:
+            raise ValueError(f"Invalid YAML at {path}") from exc
+        if doc is None:
+            continue
+        name = doc["name"]
+        if name in names:
+            raise ValueError(f"Duplicate plugin name {name}")
+        names.add(name)
+        package_id = f"{doc['namespace']}/{name}"
+        if identity is not None and identity != package_id:
+            continue
+        filename = source_file(doc)
+        source = blob(path.split("/")[0] + "/" + filename, MAX_PACKAGE_BYTES) if filename else None
+        data = pack_source(doc, source)
+        info = package_info(data)
+        if (info.id, info.version) != (package_id, doc["version"]):
+            raise ValueError("Package identity differs from its YAML")
+        package = RepositoryPackage(**info.model_dump(), repository=repo["full_name"],
+            owner_id=repo["owner"]["id"], repository_id=repo["id"], path=path,
+            size=len(data), digest=hashlib.sha256(data).hexdigest())
+        found[package_id] = (package, data, {k: doc[k] for k in ("summary", "license", "support")})
+    return found
+
+
 class GitHub:
     def __init__(self, client):
         self.client = client
 
-    def read(
+    def read(self, path, **options):
+        return self.read_url("https://api.github.com" + path, **options)
+
+    def read_url(
         self,
-        path,
+        url,
         *,
         limit=INDEX_LIMIT,
         accept="application/vnd.github+json",
@@ -62,7 +113,6 @@ class GitHub:
         headers = {"Accept": accept, "Accept-Encoding": "identity"}
         if etag:
             headers["If-None-Match"] = etag
-        url = "https://api.github.com" + path
         deadline = monotonic() + 25
         for _ in range(3):
             with self.client.stream(
@@ -112,54 +162,43 @@ class GitHub:
             raise ValueError("Repository moved or is not public")
         return repo
 
-    def folder_packages(self, repository, *, identity=None):
+    def default_commit(self, repo):
+        branch = quote(repo["default_branch"], safe="")
+        return TypeAdapter(Commit).validate_python(
+            self.json(f"/repos/{repo['full_name']}/branches/{branch}")["commit"]["sha"]
+        )
+
+    def published_index(self, name, *, optional=False):
+        owner, project = name.split("/")
+        host = f"{owner}.github.io"
+        prefix = "" if project == host else f"/{project}"
+        raw, _ = self.read_url(f"https://{host}{prefix}/{PUBLISHED_INDEX_PATH}", optional=optional)
+        return raw
+
+    def reviewed_commit(self, snapshot, digest):
+        raw, _ = self.read(
+            f"/repos/{snapshot['repository']}/contents/{SOURCE_COMMITS_PATH}?ref={snapshot['revision']}",
+            accept="application/vnd.github.raw+json", optional=True,
+        )
+        if raw is None:
+            return None  # Registries predating source pins can still serve matching bytes.
+        commits = SourceCommits.model_validate_json(raw).root
+        if digest not in commits:
+            raise ValueError("The registry has no reviewed source commit for this package")
+        return commits[digest]
+
+    def folder_packages(self, repository, *, identity=None, commit=None):
         repo = self.repository(repository)
-        tree = self.json(f"/repos/{repository}/git/trees/HEAD?recursive=1")
+        ref = "HEAD" if commit is None else TypeAdapter(Commit).validate_python(commit)
+        tree = self.json(f"/repos/{repository}/git/trees/{ref}?recursive=1")
         if tree["truncated"]:
             raise ValueError("GitHub returned an incomplete repository tree")
         files = {f["path"]: f for f in tree["tree"] if f["type"] == "blob" and f["mode"] in {"100644", "100755"}}
-        manifests = [p for p in sorted(files) if manifest_path(p)]
-        if len(manifests) > 64 or sum(files[p]["size"] for p in manifests) > INDEX_LIMIT:
-            raise ValueError("Repository exceeds the YAML discovery limit")
-        remaining = INDEX_LIMIT * 4
-
-        def blob(path, limit):
-            nonlocal remaining
-            file = files.get(path)
-            if not file or not re.fullmatch(r"[0-9a-f]{40}", file["sha"]) or file["size"] > min(limit, remaining):
-                raise ValueError(f"Expected a bounded ordinary file: {path}")
-            data, _ = self.read(f"/repos/{repository}/git/blobs/{file['sha']}",
-                                accept="application/vnd.github.raw+json", limit=min(limit, remaining))
-            remaining -= len(data)
+        def read_blob(sha, limit):
+            data, _ = self.read(f"/repos/{repository}/git/blobs/{sha}", accept="application/vnd.github.raw+json", limit=limit)
             return data
 
-        found = {}
-        names = set()
-        for path in manifests:
-            try:
-                doc = descriptor(blob(path, 131072))
-            except (yaml.YAMLError, RecursionError, ValueError) as exc:
-                raise ValueError(f"Invalid YAML at {path}") from exc
-            if doc is None:
-                continue
-            name = doc["name"]
-            if name in names:
-                raise ValueError(f"Duplicate plugin name {name}")
-            names.add(name)
-            package_id = f"{doc['namespace']}/{name}"
-            if identity is not None and identity != package_id:
-                continue
-            filename = source_file(doc)
-            source = blob(path.split("/")[0] + "/" + filename, MAX_PACKAGE_BYTES) if filename else None
-            data = pack_source(doc, source)
-            info = package_info(data)
-            if (info.id, info.version) != (package_id, doc["version"]):
-                raise ValueError("Package identity differs from its YAML")
-            package = RepositoryPackage(**info.model_dump(), repository=repo["full_name"],
-                owner_id=repo["owner"]["id"], repository_id=repo["id"], path=path,
-                size=len(data), digest=hashlib.sha256(data).hexdigest())
-            found[package_id] = (package, data, {k: doc[k] for k in ("summary", "license", "support")})
-        return found
+        return packages_from_tree(repo, files, read_blob, identity=identity)
 
     def discover(self, url):
         repository, tag = coordinates(url)
@@ -279,23 +318,35 @@ class GitHub:
             raise ValueError(
                 "Registry ownership changed. Review the source before adding it again."
             )
-        raw, etag = self.read(f"/repos/{name}/contents/v2/index.json",
-                              accept="application/vnd.github.raw+json", optional=True,
-                              etag=(previous or {}).get("etag") if (previous or {}).get("schema_version") == 2 else None)
+        revision = self.default_commit(repo)
+        trust, _ = self.read(
+            f"/repos/{name}/contents/{TRUSTED_REPOSITORIES_PATH}?ref={revision}",
+            accept="application/vnd.github.raw+json", optional=True,
+        )
+        if trust is not None:
+            raw = self.published_index(name)
+            index = PublishedIndex.model_validate_json(raw)
+            if index.registry_commit != revision:
+                raise HTTPException(503, "The registry is publishing its updated trusted catalog. Try again shortly.")
+            return {
+                "repository": name, "owner_id": ids[0], "repository_id": ids[1],
+                "revision": hashlib.sha256(raw).hexdigest(), "schema_version": index.schema_version,
+                "entries": [entry.model_dump() for entry in index.entries],
+            }
+        cached = previous if previous and previous.get("revision") == revision else {}
+        raw, etag = self.read(
+            f"/repos/{name}/contents/v2/index.json?ref={revision}",
+            accept="application/vnd.github.raw+json", optional=True,
+            etag=cached.get("etag") if cached.get("schema_version") == 2 else None,
+        )
         if raw is None and etag:
             return previous.copy()
         if raw is not None:
             index = RepositoryIndex.model_validate_json(raw)
-            revision = hashlib.sha256(raw).hexdigest()
         else:
-            branch = quote(repo["default_branch"], safe="")
-            commit = self.json(f"/repos/{name}/branches/{branch}")["commit"]["sha"]
-            if not re.fullmatch("[0-9a-f]{40}", commit):
-                raise ValueError("Invalid registry snapshot commit")
-            raw, _ = self.read(f"/repos/{name}/contents/v1/index.json?ref={commit}",
+            raw, _ = self.read(f"/repos/{name}/contents/v1/index.json?ref={revision}",
                                accept="application/vnd.github.raw+json")
             index = Index.model_validate_json(raw)
-            revision = commit
         return {
             "repository": name,
             "owner_id": ids[0],

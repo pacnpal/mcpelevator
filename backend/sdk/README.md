@@ -36,7 +36,7 @@ Compare a candidate descriptor with an archived baseline from either installed C
 
 Mount the prepared `plugins/` directory read-only at `<MCPE_DATA_DIR>/plugins/`. Each file must be named `<namespace>/<name>.json` and contain one matching static contribution. The gateway reads regular files up to 16 KiB. Unsupported or malformed bundles contribute no recipes.
 
-Open **Settings → Plugins**, review the version, SHA-256 digest and grants, then choose **Approve and enable**. The approval persists in SQLite across restarts. Replacing a file changes its digest and suspends the recipe until an admin approves the replacement. **Disable** revokes the approval. Open **Add to client** on a Server or group to copy its rendered recipe.
+Open **Instance → Plugins**, review the version, SHA-256 digest and grants, then choose **Approve and enable**. The approval persists in SQLite across restarts. Replacing a file changes its digest and suspends the recipe until an admin approves the replacement. **Disable** revokes the approval. Open **Add to client** on a Server or group to copy its rendered recipe.
 
 For a separate skill contribution, use `mcpe-recipe pack-skills manifest.json guide.md` to embed the guide into the declared `skill.pack@1` manifest. Both SDKs accept the same inputs. See the [Shift checklist package](examples/shift-checklist/README.md).
 
@@ -50,7 +50,7 @@ The check builds with the caller’s cache, then installs the wheel and npm tarb
 
 ## Preview an executable Server blueprint
 
-A trusted operator can mount a self-contained Python or TypeScript authoring package at `plugins/<namespace>/<package>.json`. Approval uses the same Settings workflow as a static recipe. The digest covers the manifest, author code and worker adapter. Executable workers run with the gateway OS identity. Mount only code trusted at that level. The host gives each preview a temporary working directory, an empty environment and a private stdio channel.
+A trusted operator can mount a self-contained Python or TypeScript authoring package at `plugins/<namespace>/<package>.json`. Approval uses the same Plugins workflow as a static recipe. The digest covers the manifest, author code and worker adapter. Executable workers run with the gateway OS identity. Mount only code trusted at that level. The host gives each preview a temporary working directory, an empty environment and a private stdio channel.
 
 Create a blueprint project with the installed wheel or npm tarball. Each produces an editable manifest, a preview handler in the SDK's language, and a shared request/response fixture.
 
@@ -72,7 +72,7 @@ mkdir -p plugins/org.example
 
 **Offline fixture.** `test` runs the packed worker with the corresponding Python or Node interpreter. Run it only on trusted author code. Each entry in `fixture.json` contains a JSON-RPC request and the exact expected response. The starter negotiates `blueprint/1`, previews the title “On call” without service handles, and checks the resulting catalog. Edit the fixture alongside your handler, repack and rerun. A mismatched reply identifies the failing method and exits unsuccessfully. This check works without a gateway or credentials.
 
-**Local gateway preview.** Mount the packed file, approve it in **Settings → Plugins**, then send a preview request to the running host. Either installed CLI can preview either language. Set `MCPE_PREVIEW_TOKEN` to the caller's control token when authentication is enabled. `GET /api/blueprints` lists the approved contributions and their input schemas.
+**Local gateway preview.** Mount the packed file, approve it in **Instance → Plugins**, then send a preview request to the running host. Either installed CLI can preview either language. Set `MCPE_PREVIEW_TOKEN` to the caller's control token when authentication is enabled. `GET /api/blueprints` lists the approved contributions and their input schemas.
 
 ```sh
 echo '{"input":{"title":"On call"}}' > input.json

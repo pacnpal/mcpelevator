@@ -1,0 +1,34 @@
+# Host dependency trees and generated frontend output must never overwrite
+# the clean Linux dependencies created in the frontend stage.
+**/node_modules/
+frontend/.svelte-kit/
+frontend/build/
+
+# Python environments, bytecode, and test/lint caches are host-specific.
+**/.venv/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+**/*.egg-info/
+
+# Runtime state and local credentials are not image inputs.
+data/
+backend/data/
+*.db
+*.db-journal
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Local OS, editor, browser, and deployment-tool state.
+**/.DS_Store
+**/*.icloud
+**/*.log
+.claude/
+.impeccable/
+**/.impeccable/
+.remember/
+.playwright-mcp/
+site/cloudflare/.wrangler/

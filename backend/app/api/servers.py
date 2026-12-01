@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import timezone
+from functools import cache
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -40,12 +42,14 @@ from app.api.schemas import (
     GraphqlPreviewRequest,
     OpenapiPreview,
     OpenapiPreviewRequest,
+    ListedServer,
     ServerClone,
     ServerCreate,
     ServerDetail,
     ServerSummary,
     ServerUpdate,
     ServerUsage,
+    StartupFloor,
     StartupStatus,
     ToolCallRequest,
     ToolCallResult,
@@ -62,7 +66,7 @@ from app.auth import principal as principal_mod
 from app.auth.principal import Principal, current_principal
 from app.auth.oauth_store import ServerTokenStorage
 from app.config import get_settings
-from app.db import get_engine, get_session, repo
+from app.db import FIRST_CLIENT_PENDING, get_engine, get_session, repo
 from app.db.models import BUILTIN_RUNNER, Server, Token, User
 from app.runners import cache as server_cache
 from app.runners import repo as repo_checkout
@@ -72,19 +76,38 @@ from app.plugins.comparison_jobs import comparison_key
 from app.plugins.serving_policy import visible_tools
 from app.plugins import detached, publication
 from app.util import host_only
-from app.registry import service
+from app.supervisor.unit import HealthCheck
+from app.registry import portable, service
 from app.registry import settings as runtime_settings
 
 router = APIRouter()
 router.include_router(library.router)
 
 
+def _startup_floors(checkout: bool, setup: bool, health: bool) -> list[StartupFloor]:
+    floors: list[StartupFloor] = []
+    if checkout:
+        floors.append("checkout")
+    if setup:
+        floors.append("setup")
+    floors.extend(("bridge", "readiness"))
+    if health:
+        floors.append("health")
+    floors.append("ready")
+    return floors
+
+
 def _queued_status(server: Server, started_at=None, message=None) -> StartupStatus:
     started_at = started_at or server.updated_at
     if started_at.tzinfo is None:
         started_at = started_at.replace(tzinfo=timezone.utc)
+    local = server.runner in service.LOCAL_EXEC_RUNNERS
     return StartupStatus(
         phase="queued",
+        floors=_startup_floors(
+            local and bool(server.repo_url), local and bool(server.setup_script),
+            HealthCheck.from_server(server) is not None,
+        ),
         attempt=1,
         max_attempts=get_settings().restart_budget,
         activation_started_at=started_at,
@@ -135,7 +158,15 @@ def _observed_state(server: Server, sup, session: Session):
         if runtime is not None and runtime.state != "stopped":
             return "stopping", None, None, None, [], None
     if unit is not None:
-        status = StartupStatus(**vars(unit.startup_status)) if unit.startup_status else None
+        status = None
+        if unit.startup_status is not None:
+            status = StartupStatus(
+                **vars(unit.startup_status),
+                floors=_startup_floors(
+                    bool(unit.spec.repo), bool(unit.spec.setup_script),
+                    unit.health_check is not None or unit.startup_status.phase == "health",
+                ),
+            )
         return unit.state, unit.last_error, unit.pid, unit.port, unit.tools, status
     if runtime is not None:
         return runtime.state, runtime.last_error, runtime.pid, runtime.port, runtime.tools, None
@@ -209,6 +240,13 @@ def _fresh(session: Session, principal: Principal) -> Principal:
     return fresh
 
 
+def _require_start_access(
+    session: Session, server: Server, principal: Principal, load_approved: Callable[[], dict] | None = None
+) -> None:
+    publication.require_dependencies(session, server, load_approved)
+    if server.required_env is not None:
+        policy.require_runner_allowed(principal, service.effective_runner(server.runner, server.command))
+
 
 def _set_enabled_visible(
     session: Session, server_id: str, principal: Principal, enabled: bool
@@ -223,10 +261,16 @@ def _set_enabled_visible(
         fresh = _fresh(session, principal)
         server = policy.require_visible_server(fresh, repo.get_server(session, server_id))
         if enabled:
-            publication.require_dependencies(session, server)
-            if server.required_env is not None:
-                policy.require_runner_allowed(fresh, service.effective_runner(server.runner, server.command))
+            _require_start_access(session, server, fresh)
         return service.set_enabled(session, server_id, enabled)
+
+
+def _requires_owner_token(server: Server) -> bool:
+    try:
+        return bool(profile_key(server))
+    except OSError:
+        # An unreadable legacy profile binding cannot establish anonymous access.
+        return True
 
 
 def _accepts_unauthenticated_requests(server: Server, provider: str, *, control_enforced: bool) -> bool:
@@ -235,7 +279,7 @@ def _accepts_unauthenticated_requests(server: Server, provider: str, *, control_
         server.enabled
         and provider == "none"
         and not (server.runner == BUILTIN_RUNNER and control_enforced)
-        and not profile_key(server)
+        and not _requires_owner_token(server)
     )
 
 
@@ -247,6 +291,9 @@ def _summary(server: Server, sup, session: Session, base: str, live=None) -> Ser
     if auth == "inherit":
         auth = runtime_settings.default_auth_provider(session)
     no_auth_when_exposed = _accepts_unauthenticated_requests(server, auth, control_enforced=True)
+    current_no_auth = _accepts_unauthenticated_requests(
+        server, auth, control_enforced=server.runner == BUILTIN_RUNNER and enforcement_enabled(session)
+    )
     # Legacy DBs (the old schema accepted any string) may hold e.g. "Bearer"; coerce
     # to the response model's Literal so a single bad row can't 500 the whole dashboard.
     auth = (auth or "").strip().lower()
@@ -266,6 +313,8 @@ def _summary(server: Server, sup, session: Session, base: str, live=None) -> Ser
         ),
         auth=auth,
         no_auth_when_exposed=no_auth_when_exposed,
+        accepts_unauthenticated_requests=current_no_auth,
+        requires_owner_token=_requires_owner_token(server),
         last_error=last_error,
         pid=pid,
         port=port,
@@ -327,6 +376,7 @@ def _detail(
         execution = "plugin-backed"
     return ServerDetail(
         **summary.model_dump(),
+        public_url_check=repo.setting_get(session, "public_url_check"),
         execution=execution,
         missing_bindings=service.missing_bindings(server),
         command=server.command,
@@ -376,6 +426,7 @@ def _detail(
 async def shell_summary(
     request: Request,
     response: Response,
+    overview: bool = False,
     session: Session = Depends(get_session),
     principal: Principal = Depends(current_principal),
 ):
@@ -389,25 +440,59 @@ async def shell_summary(
     )
     default = runtime_settings.default_auth_provider(session)
     enforced = enforcement_enabled(session)
+    setup = None
+    if principal.is_admin and repo.setting_get(session, FIRST_CLIENT_PENDING, False):
+        setup = {"server_id": None, "started": False}
+    setup_rank = None
     attention = no_auth = 0
     for server in policy.visible_servers(principal, repo.list_servers(session)):
         state, _, _, _, _, startup = _observed_state(server, request.app.state.supervisor, session)
+        if setup is not None and server.runner != BUILTIN_RUNNER:
+            started = state in ("running", "idle") and startup is None
+            # Prefer a connectable transport, then a Server already serving it.
+            rank = (server.mcp_http, started)
+            if setup_rank is None or rank > setup_rank:
+                setup_rank = rank
+                setup = {"server_id": server.id, "started": started}
         if state in ("failed", "unhealthy") and startup is None:
             attention += 1
         if _accepts_unauthenticated_requests(server, provider_name(server, default), control_enforced=enforced):
             no_auth += 1
     summary = {"off_host_allowed": off_host_allowed, "attention": attention, "no_auth": no_auth}
     if principal.is_admin:
+        if setup is not None:
+            summary["first_client_setup"] = setup
         summary["group_count"] = len(group_registry.read(session))
         summary["user_count"] = session.exec(select(func.count()).select_from(User)).one()
     token_count = select(func.count()).select_from(Token)
     if not principal.is_admin:
         token_count = token_count.where(Token.user_id.is_not(None), Token.user_id == principal.user_id)
     summary["token_count"] = session.exec(token_count).one()
+    if overview:
+        summary["posture"] = {
+            "default_server_auth": default,
+            "control_plane_auth": runtime_settings.control_plane_auth(session),
+            "control_enforced": enforced,
+            "public_url": runtime_settings.public_base_url(session) or None,
+            "sso_enabled": bool(repo.setting_get(session, "oidc_enabled", False)),
+        }
     return summary
 
 
-@router.get("/servers", response_model=list[ServerSummary])
+def _can_start(
+    session: Session, server: Server, principal: Principal, load_approved: Callable[[], dict]
+) -> bool:
+    if server.enabled:
+        return False
+    try:
+        _require_start_access(session, server, principal, load_approved)
+        service.require_startable(session, server)
+    except (OSError, ValueError, HTTPException):
+        return False
+    return True
+
+
+@router.get("/servers", response_model=list[ListedServer])
 async def list_servers(
     request: Request,
     session: Session = Depends(get_session),
@@ -416,7 +501,40 @@ async def list_servers(
     sup = request.app.state.supervisor
     base = copy_base_url(request)
     servers = policy.visible_servers(principal, repo.list_servers(session))
-    return [_summary(s, sup, session, base) for s in servers]
+
+    @cache
+    def load_approved():
+        return publication.approved_packages(session)
+
+    return [
+        ListedServer(
+            **_summary(server, sup, session, base).model_dump(),
+            can_start=_can_start(session, server, principal, load_approved),
+        )
+        for server in servers
+    ]
+
+
+@router.get("/servers/export", response_model=portable.ServerExport)
+def export_servers(
+    response: Response,
+    ids: list[str] | None = Query(default=None),
+    session: Session = Depends(get_session),
+    principal: Principal = Depends(current_principal),
+):
+    """Every server the caller can see (or just ``ids``) in mcpelevator's own export
+    format. Secret values are left out and named under ``withheld_env``; re-import the
+    document with ``POST /servers/import``."""
+    servers = policy.visible_servers(principal, repo.list_servers(session))
+    if ids:
+        wanted = set(ids)
+        servers = [s for s in servers if s.id in wanted]
+        missing = wanted - {s.id for s in servers}
+        if missing:
+            raise HTTPException(404, "server not found")
+    # Scoped to who asked (a member sees only their own servers).
+    response.headers["Cache-Control"] = "no-store"
+    return portable.export_servers(servers)
 
 
 @router.get("/servers/{server_id}/definition", response_model=detached.Definition)
@@ -572,6 +690,7 @@ async def update_server(
     server_id: str,
     payload: ServerUpdate,
     request: Request,
+    if_unprotected_running: bool = False,
     session: Session = Depends(get_session),
     principal: Principal = Depends(current_principal),
 ):
@@ -667,6 +786,14 @@ async def update_server(
             current = policy.require_visible_server(
                 fresh, repo.get_server(session, server_id)
             )
+            if if_unprotected_running:
+                provider = provider_name(current, runtime_settings.default_auth_provider(session))
+                accepts = _accepts_unauthenticated_requests(
+                    current, provider, control_enforced=enforcement_enabled(session)
+                )
+                state, *_, startup = _observed_state(current, sup, session)
+                if not accepts or state != "running" or startup is not None:
+                    raise HTTPException(409, "Server is no longer running without authentication.")
             # Baselines for the post-write cleanup decisions, captured from the
             # LOCKED row — a pre-lock snapshot could belong to a state another
             # PATCH already changed, and misattributing that request's OAuth
@@ -1360,7 +1487,8 @@ async def import_servers(
     session: Session = Depends(get_session),
     principal: Principal = Depends(current_principal),
 ):
-    """Bulk-create from a standard mcpServers JSON config. Imported servers are
+    """Bulk-create from a standard mcpServers JSON config, or from a document
+    ``GET /servers/export`` wrote (told apart by its ``format``). Imported servers are
     disabled by default — the user reviews, then enables. The importer owns every
     created row; local-runner entries a restricted member may not create land in
     ``skipped`` (per entry), so their remote entries still import."""
@@ -1371,7 +1499,11 @@ async def import_servers(
         with service.config_write_lock():
             session.expire_all()
             fresh = _fresh(session, principal)
-            return service.import_mcp_servers(
+            importer = (
+                portable.import_servers if portable.is_portable(payload)
+                else service.import_mcp_servers
+            )
+            return importer(
                 session,
                 payload,
                 owner_id=principal.user_id,

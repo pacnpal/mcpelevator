@@ -13,7 +13,6 @@ from __future__ import annotations
 import base64
 import json
 import time
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -44,6 +43,7 @@ def session(monkeypatch):
     SQLModel.metadata.create_all(engine)
     # the provider opens its own Session(get_engine()) — point it at this store
     monkeypatch.setattr(oauth_mod, "get_engine", lambda: engine)
+    monkeypatch.setattr(runtime_settings, "get_engine", lambda: engine)
     with Session(engine) as s:
         yield s
 
@@ -156,14 +156,10 @@ async def test_challenge_honors_forwarded_https(session, keypair, monkeypatch):
     runtime_settings.write(
         session, {"oauth_config_url": CONFIG_URL, "oauth_audience": AUDIENCE}
     )
-    monkeypatch.setattr(oauth_mod, "base_url", lambda request: "http://mcp.example.com")
-    monkeypatch.setattr(
-        oauth_mod, "get_settings", lambda: SimpleNamespace(public_base_url=None)
-    )
 
     with pytest.raises(HTTPException) as exc:
         await OAuthProvider().authenticate(
-            _request({"X-Forwarded-Proto": "https"}), _server()
+            _request({"Host": "mcp.example.com", "X-Forwarded-Proto": "https"}), _server()
         )
 
     assert 'resource_metadata="https://mcp.example.com/' in (
@@ -560,17 +556,14 @@ async def test_metadata_route_advertises_issuer(session, monkeypatch):
     session.add(_server())
     session.commit()
     runtime_settings.write(
-        session, {"oauth_config_url": CONFIG_URL, "oauth_audience": AUDIENCE}
+        session, {"oauth_config_url": CONFIG_URL, "oauth_audience": AUDIENCE,
+                  "public_base_url": "https://mcp.example.com"}
     )
 
     async def fake_discovery(config_url: str):
         return {"issuer": ISSUER, "jwks_uri": f"{ISSUER}/jwks"}
 
     monkeypatch.setattr(oauth_mod, "_discovery", fake_discovery)
-    monkeypatch.setattr(oauth_mod, "base_url", lambda request: "http://mcp.example.com")
-    monkeypatch.setattr(
-        oauth_mod, "get_settings", lambda: SimpleNamespace(public_base_url=None)
-    )
     out = await protected_resource_metadata(
         "s",
         "svc",
