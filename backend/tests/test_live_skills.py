@@ -15,8 +15,9 @@ SKILLS = "io.modelcontextprotocol/skills"
 
 
 @asynccontextmanager
-async def direct_client(*args, skills=True):
+async def direct_bridge(*args, serialized=False):
     spec = {"command": sys.executable, "args": [str(PEER), *map(str, args)]}
+    spec["serialize_client_requests"] = serialized
     app = build_app(spec, build_proxy(spec))
 
     def http_client(**kwargs):
@@ -25,11 +26,15 @@ async def direct_client(*args, skills=True):
     transport = StreamableHttpTransport(
         "http://localhost/mcp", httpx_client_factory=http_client
     )
+    async with app.router.lifespan_context(app):
+        yield transport
+
+
+@asynccontextmanager
+async def direct_client(*args, skills=True):
     async with (
-        app.router.lifespan_context(app),
-        Client(
-            transport, extensions=[SkillsClientExtension()] if skills else []
-        ) as client,
+        direct_bridge(*args) as transport,
+        Client(transport, extensions=[SkillsClientExtension()] if skills else []) as client,
     ):
         yield client
 
@@ -39,6 +44,17 @@ async def test_direct_skill_server_negotiates_resources_and_skills():
         assert client.protocol_version == "2026-07-28"
         assert client.server_capabilities.resources is not None
         assert SKILLS in (client.server_capabilities.extensions or {})
+
+
+async def test_serialized_skill_server_keeps_its_catalog_after_ordinary_readiness():
+    async with direct_bridge(serialized=True) as transport:
+        async with Client(transport) as readiness:
+            assert await readiness.list_tools() == []
+        async with Client(transport, extensions=[SkillsClientExtension()]) as client:
+            assert [entry.uri for entry in await client.list_skills()] == [
+                "skill://lab/review/SKILL.md",
+                "skill://lab/units/SKILL.md",
+            ]
 
 
 async def test_both_pages_are_available_without_fetching_any_file_body(tmp_path):
