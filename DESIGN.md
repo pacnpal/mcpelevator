@@ -169,7 +169,7 @@ The Servers overview groups lifecycle counts, calls and security posture above f
 
 ## Elevation & Depth
 
-One-pixel borders separate panels, fields and rows. Raised surfaces mark menus and dialogs. The command palette and mobile navigation use a modal backdrop. The header stays visible as the page scrolls. The base keyboard focus style uses a 2px accent outline with a 2px offset. Servers search and sort currently override it with a border change.
+One-pixel borders separate panels, fields and rows. Raised surfaces mark menus and dialogs. The command palette and mobile navigation use a modal backdrop. The header stays visible as the page scrolls. The base keyboard focus style uses a 2px accent outline with a 2px offset.
 
 ## Shapes
 
