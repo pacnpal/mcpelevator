@@ -327,6 +327,7 @@ def _detail(
         execution = "plugin-backed"
     return ServerDetail(
         **summary.model_dump(),
+        public_url_check=repo.setting_get(session, "public_url_check"),
         execution=execution,
         missing_bindings=service.missing_bindings(server),
         command=server.command,

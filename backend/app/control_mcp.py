@@ -177,7 +177,7 @@ def build(app: FastAPI) -> "_Gate":
 
     @mcp.tool(annotations=_READ)
     async def get_settings() -> Any:
-        """Runtime settings: bind mode, allowed hosts, default auth provider,
+        """Runtime settings: public base URL and latest reachability check, bind mode, allowed hosts, default auth provider,
         control-plane auth, idle timeout, usage retention, OAuth, docker runner."""
         return await api("GET", "/api/settings")
 
@@ -185,6 +185,9 @@ def build(app: FastAPI) -> "_Gate":
     async def update_settings(changes: SettingsUpdate) -> Any:
         """Change runtime settings (admin only). Only the fields given change. A change
         that would turn on control-plane auth without an admin credential is refused.
+
+        public_base_url sets the advertised origin and optional path prefix immediately.
+        An empty string clears it. Saving a URL returns the gateway’s reachability check.
 
         Single sign-on (one OpenID Connect provider): oidc_discovery_url (the
         provider's discovery URL; a bare issuer works), oidc_client_id,

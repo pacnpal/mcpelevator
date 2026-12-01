@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 from starlette.staticfiles import StaticFiles
 
-from app import __version__, control_mcp, debug, logconfig, usage
+from app import __version__, control_mcp, debug, logconfig, public_url, usage
 from app.api import auth as auth_api
 from app.api import catalog as catalog_api
 from app.account_setup import router as account_setup_api
@@ -195,7 +195,7 @@ def _bootstrap_control_plane_auth() -> None:
     print(
         f"\n{bar}\n  mcpelevator control-plane auth is ON."
         f"{credential}"
-        f"\n  Log in at:  {get_settings().base_url}/login\n{bar}\n",
+        f"\n  Log in at:  {runtime_settings.public_base_url() or get_settings().local_base_url}/login\n{bar}\n",
         flush=True,
     )
 
@@ -212,6 +212,11 @@ async def lifespan(app: FastAPI):
         logconfig.configure()
     logconfig.quiet_client_disconnects()
     init_db()
+    app.state.public_url_key = public_url.installation_key()
+    with Session(get_engine()) as session:
+        if repo.setting_get(session, "public_base_url", _UNSET) is _UNSET:
+            seed = runtime_settings.normalize_public_url(get_settings().public_base_url or "")
+            repo.setting_seed(session, "public_base_url", seed)
     cf_access.prewarm()
     with Session(get_engine()) as session:
         service.normalize_auth_providers(session)  # canonicalize legacy auth_provider values
@@ -224,7 +229,7 @@ async def lifespan(app: FastAPI):
                 # Its slug is "mcpelevator" unless a server already took it; say where it is.
                 print(
                     f"[mcpelevator] built-in control-plane MCP server ready at "
-                    f"{get_settings().base_url}/s/{created.slug}/mcp",
+                    f"{runtime_settings.public_base_url(session) or get_settings().local_base_url}/s/{created.slug}/mcp",
                     flush=True,
                 )
         # The group registry is the single source of truth for /g/<name>. Validate it

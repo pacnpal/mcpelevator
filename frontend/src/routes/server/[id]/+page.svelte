@@ -33,6 +33,7 @@
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import DetachedDefinitionActions from '#lib/components/DetachedDefinitionActions.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
+	import { getConsoleUser } from '#lib/consoleAuth.js';
 	import { endpointReach } from '#lib/endpoint.js';
 	import LogViewer from '#lib/components/LogViewer.svelte';
 	import RestartButton from '#lib/components/RestartButton.svelte';
@@ -194,6 +195,8 @@
 	const showReady = $derived(ready && readyShown);
 	const readyUrl = $derived(server?.urls.mcp ?? server?.urls.rest);
 	const toolCount = $derived(server?.tools_count ?? server?.tools.length ?? 0);
+	const readUser = getConsoleUser();
+	const isAdmin = $derived(readUser?.()?.role === 'admin');
 	const reach = $derived(endpointReach(server?.urls.mcp));
 
 	// One polite line for assistive tech: the visual state changes (pill, panel,
@@ -1469,32 +1472,25 @@
 					</span>
 				</p>
 			{/if}
-			{#if reach === 'local' || reach === 'insecure'}
-				<p class="flex items-start gap-1.5 text-xs text-[var(--color-ink-dim)]">
-					<svg
-						class="mt-px size-3.5 shrink-0 text-[var(--color-ink-muted)]"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<circle cx="12" cy="12" r="9" />
-						<path d="M12 11v5M12 8h.01" />
-					</svg>
-					<span>
-						{#if reach === 'local'}
-							This address only works from this machine or network. Claude web and mobile
-							need a public HTTPS URL:
-						{:else}
-							Plain http: Claude web and mobile only connect over HTTPS. Serve this box over
-							HTTPS and
-						{/if}
-						set <code class="font-mono text-[var(--color-ink-muted)]">MCPE_PUBLIC_BASE_URL</code>.
-					</span>
-				</p>
+			{#if reach}
+				<div class="space-y-1 text-xs text-ink-muted">
+					<p class="font-semibold">Claude web and mobile</p>
+					{#if reach === 'local'}
+						<p>This address only works from this machine or network. Hosted clients need a public HTTPS URL.</p>
+					{:else if reach === 'insecure'}
+						<p>This endpoint uses plain HTTP. Hosted clients require HTTPS.</p>
+					{:else if server.public_url_check?.url && server.urls.mcp?.startsWith(server.public_url_check.url + '/') && server.public_url_check.reason}
+						<p>{server.public_url_check.reason}
+							{#if server.public_url_check.checked_at}<time datetime={server.public_url_check.checked_at}>{new Date(server.public_url_check.checked_at).toLocaleString()}</time>{/if}
+						</p>
+						{#if server.public_url_check.status === 'reachable'}<p>Claude still needs network access to this MCP endpoint and any required credentials.</p>{/if}
+					{:else}
+						<p>This endpoint uses HTTPS. The gateway has not verified the public URL.</p>
+					{/if}
+					{#if isAdmin}<a href="/instance/network#public-base-url" class="text-accent underline">Public URL settings</a>{/if}
+				</div>
+			{:else}
+				<p class="text-xs text-ink-muted">Claude web and mobile need an enabled MCP endpoint.</p>
 			{/if}
 			{#if !server.enabled}
 				<p class="flex items-start gap-1.5 text-xs text-[var(--color-ink-dim)]">

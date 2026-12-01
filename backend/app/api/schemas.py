@@ -268,7 +268,15 @@ class InstanceUsage(BaseModel):
     hourly: list[UsageHour] = []
 
 
+class PublicUrlCheck(BaseModel):
+    url: str
+    status: Literal["unchecked", "reachable", "unreachable", "not_https"]
+    reason: str = ""
+    checked_at: datetime | None = None
+
+
 class ServerDetail(ServerSummary):
+    public_url_check: PublicUrlCheck | None = None
     execution: Literal["detached", "plugin-backed"] | None = None
     missing_bindings: list[str] = []
     command: str
@@ -593,6 +601,8 @@ class TokenCreated(TokenInfo):
 
 
 class SettingsInfo(BaseModel):
+    public_url_check: PublicUrlCheck | None = None
+    public_base_url: str = ""
     bind_mode: str
     allowed_hosts: list[str]
     default_auth_provider: str
@@ -637,6 +647,7 @@ class SettingsInfo(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    public_base_url: str | None = None
     bind_mode: Optional[str] = None
     allowed_hosts: Optional[list[str]] = None
     default_auth_provider: Optional[str] = None

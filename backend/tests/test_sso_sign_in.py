@@ -57,7 +57,7 @@ def idp(monkeypatch):
                 s.delete(row)
         s.commit()
         runtime_settings.write(s, {
-            "control_plane_auth": "auto", "bind_mode": "local", "groups": {},
+            "control_plane_auth": "auto", "bind_mode": "local", "public_base_url": "", "groups": {},
             "default_auth_provider": "none",
         })
         for model in (SignInSession, Token, User, Server):
@@ -166,9 +166,8 @@ def test_next_must_be_a_same_origin_path(idp):
 
 
 def test_login_on_a_non_canonical_host_goes_to_the_public_base_first(idp, monkeypatch):
-    from app.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "public_base_url", "https://mcp.example.com")
+    with Session(get_engine()) as s:
+        runtime_settings.write(s, {"public_base_url": "https://mcp.example.com"})
     with TestClient(app) as client:
         r = client.get(
             "/api/auth/oidc/login", params={"next": "/users"}, headers=LOOPBACK,
@@ -839,9 +838,8 @@ def test_a_logout_whose_delete_fails_is_not_success(idp, monkeypatch):
 
 
 def test_login_over_http_on_an_https_public_host_moves_to_https_first(idp, monkeypatch):
-    from app.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "public_base_url", "https://mcp.example.com")
+    with Session(get_engine()) as s:
+        runtime_settings.write(s, {"public_base_url": "https://mcp.example.com"})
     host = {"host": "mcp.example.com"}
     with TestClient(app) as client:
         r = client.get(
@@ -851,6 +849,12 @@ def test_login_over_http_on_an_https_public_host_moves_to_https_first(idp, monke
         assert r.status_code == 303
         assert r.headers["location"] == "https://mcp.example.com/api/auth/oidc/login?next=%2Fusers"
         assert not r.headers.get_list("set-cookie")  # no flow cookie on the http origin
+        other_port = client.get(
+            "/api/auth/oidc/login", headers={"host": "mcp.example.com:8443", "x-forwarded-proto": "https"},
+            follow_redirects=False,
+        )
+        assert other_port.headers["location"].startswith("https://mcp.example.com/api/auth/oidc/login?")
+
         r = client.get(
             "/api/auth/oidc/login", headers={**host, "x-forwarded-proto": "https"},
             follow_redirects=False,

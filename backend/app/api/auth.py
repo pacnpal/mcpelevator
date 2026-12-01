@@ -32,11 +32,9 @@ from app.api.schemas import AuthStatus, AuthUser, SsoInfo
 from app.api.util import oauth_public_base, request_scheme
 from app.auth import oauth_flow, oidc, principal as principal_mod, sign_in
 from app.auth.control_plane import control_auth, enforcement_enabled
-from app.config import get_settings
 from app.db import get_session, repo
 from app.db.models import User
 from app.registry import settings as runtime_settings
-from app.util import host_only
 
 logger = logging.getLogger(__name__)
 
@@ -115,20 +113,26 @@ def _redirect_uri(request: Request) -> str:
     return f"{oauth_public_base(request)}/api/auth/oidc/callback"
 
 
+def _origin(url: str) -> tuple[str, str | None, int] | None:
+    try:
+        parts = urlsplit(url)
+        return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None
+
+
 @router.get("/auth/oidc/login")
 async def oidc_login(
     request: Request, next: str | None = None, session: Session = Depends(get_session)
 ):
     target = _safe_next(next)
-    config = get_settings()
-    if config.public_host and (
-        host_only(request.headers.get("host", "")) != config.public_host
-        or request_scheme(request) != urlsplit(config.base_url).scheme
-    ):
+    public_url = runtime_settings.public_base_url(session)
+    requested = f"{request_scheme(request)}://{request.headers.get('host', '')}"
+    if public_url and _origin(requested) != _origin(public_url):
         # Start on the canonical origin (host and scheme), so the flow cookie and the
         # session cookie land where the provider sends the browser back to.
         query = urlencode({"next": target})
-        return RedirectResponse(f"{config.base_url}/api/auth/oidc/login?{query}", status_code=303)
+        return RedirectResponse(f"{public_url}/api/auth/oidc/login?{query}", status_code=303)
     try:
         discovery = await oidc.begin(session)
     except oidc.SignInFailed as exc:

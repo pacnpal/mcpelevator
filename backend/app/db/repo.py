@@ -470,6 +470,23 @@ def setting_get(session: Session, key: str, default: Any = None) -> Any:
     return json.loads(row.value)
 
 
+def setting_seed(session: Session, key: str, value: Any) -> None:
+    session.execute(
+        sqlite_insert(Setting).values(key=key, value=json.dumps(value))
+        .on_conflict_do_nothing(index_elements=["key"])
+    )
+    session.commit()
+
+
+def setting_replace_if_current(session: Session, key: str, before: Any, after: Any) -> None:
+    """Publish an asynchronous result only while the original settings revision is current."""
+    session.execute(
+        update(Setting).where(Setting.key == key, Setting.value == json.dumps(before))
+        .values(value=json.dumps(after))
+    )
+    session.commit()
+
+
 def setting_set_many(
     session: Session,
     items: dict[str, Any],

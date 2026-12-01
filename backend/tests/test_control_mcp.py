@@ -1335,3 +1335,13 @@ def test_bridge_calls_pass_the_host_check_behind_a_forwarding_proxy():
         with pytest.raises(HTTPException) as exc:
             enforce_host(request(internal=False), s)  # a real remote peer still doesn't
     assert exc.value.status_code == 403
+
+
+def test_admin_settings_tools_set_read_and_clear_the_public_url(client):
+    auth = {"authorization": f"Bearer {mint_token('control')}"}
+    error, saved = _call(client, "update_settings", {"changes": {"public_base_url": "http://edge.example/site/"}}, auth)
+    assert not error and saved["public_url_check"]["status"] == "not_https"
+    error, settings = _call(client, "get_settings", headers=auth)
+    assert not error and settings["public_base_url"] == "http://edge.example/site"
+    error, cleared = _call(client, "update_settings", {"changes": {"public_base_url": ""}}, auth)
+    assert not error and cleared["public_url_check"] is None

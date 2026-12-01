@@ -279,14 +279,15 @@ def host_allowed(
 def request_allowlist(session: Session) -> list[str]:
     """Hosts allowed beyond loopback for the Host/Origin guard: the runtime allowlist
     (only when ``bind_mode`` is ``expose``) plus the operator-configured public host and
-    any MCPE_ALLOWED_HOSTS. ``MCPE_PUBLIC_BASE_URL`` / ``MCPE_ALLOWED_HOSTS`` are explicit
+    any MCPE_ALLOWED_HOSTS. The public URL and ``MCPE_ALLOWED_HOSTS`` are explicit
     "these are my origins" declarations, so their hosts are always trusted — otherwise the
     advertised URL would 403 itself before the operator could add it to the allowlist."""
     mode = runtime_settings.bind_mode(session)
     allowed = list(runtime_settings.allowed_hosts(session)) if mode == "expose" else []
     settings = get_settings()
-    if settings.public_host:
-        allowed.append(settings.public_host)
+    public_host = host_only(runtime_settings.public_base_url(session))
+    if public_host:
+        allowed.append(public_host)
     allowed.extend(settings.extra_allowed_hosts)
     return allowed
 

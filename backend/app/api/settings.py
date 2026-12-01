@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session
 from starlette.requests import Request
 
+from app import public_url
 from app.api.schemas import SettingsInfo, SettingsUpdate
 from app.api.util import oauth_public_base, resync_groups
 from app.auth import oidc
@@ -16,7 +17,7 @@ from app.auth.control_plane import (
     would_lock_out,
 )
 from app.auth.principal import Principal, require_admin
-from app.db import get_engine, get_session
+from app.db import get_engine, get_session, repo
 from app.plugins.policy_routes import router as policy_router
 from app.plugins.preview import router as blueprint_router
 from app.plugins.router import router as plugins_router
@@ -76,7 +77,10 @@ async def update_settings(
         session, changes
     )
 
+    pending_check = None
+
     def guard(s: Session) -> None:
+        nonlocal pending_check
         # control_mcp is the built-in row's enabled flag, staged in this same
         # transaction (and flushed, so even a toggle-only patch takes the write
         # lock): the checks below then cover it, and it commits or rolls back with
@@ -123,6 +127,9 @@ async def update_settings(
         elif not principal_mod.admin_now(s, principal):
             raise HTTPException(status_code=403, detail="admin role required")
 
+        if "public_base_url" in changes:
+            pending_check = repo.setting_get(s, "public_url_check")
+
     auth_changed = "default_auth_provider" in changes
     try:
         if auth_changed:
@@ -154,6 +161,14 @@ async def update_settings(
         else:
             sup.cancel_activation_request(toggled[0])
             sup.nudge()
+    if pending_check:
+        # The new Host must already be committed when the health request comes back.
+        # A concurrent save or clear supersedes this revision, even for the same URL.
+        outcome = await public_url.check(pending_check["url"], request.app.state.public_url_key)
+        repo.setting_replace_if_current(
+            session, "public_url_check", pending_check, {**pending_check, **outcome}
+        )
+        values = runtime_settings.read_all(session)
     result = _info(values, session, request)
     # A default-auth change must converge the group hub BEFORE this returns, not on the
     # next reconcile: every /g dispatcher enforces the NEW default auth on the very next

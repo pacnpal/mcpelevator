@@ -49,7 +49,6 @@ from sqlmodel import Session
 from starlette.requests import Request
 
 from app.api.util import base_url
-from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import BUILTIN_RUNNER, Server
 from app.registry import settings as runtime_settings
@@ -219,14 +218,10 @@ def _metadata_url(base: str, server: Server) -> str:
 
 def _oauth_base_url(request: Request) -> str:
     """Use the public HTTPS scheme reported by a TLS-terminating proxy."""
-    base = base_url(request)
-    if not get_settings().public_base_url and base.startswith("http://"):
-        from app.auth.middleware import is_loopback_client
+    from app.auth.middleware import is_loopback_client
 
-        forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-        if forwarded == "https" and is_loopback_client(request):
-            base = "https://" + base[len("http://"):]
-    return base
+    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return base_url(request, forwarded_https=forwarded == "https" and is_loopback_client(request))
 
 
 def _challenge(base: str, server: Server, error: Optional[str] = None) -> dict[str, str]:
