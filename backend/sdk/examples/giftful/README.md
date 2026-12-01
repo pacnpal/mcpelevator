@@ -4,7 +4,7 @@ Run the gateway under the OS account that will own the Giftful session, with acc
 
 On a default local installation, open Settings, generate an admin control token, create a named user with local-runner permission, and issue that user a sign-in credential. Set Control-plane auth to Always. For an existing unowned Server, use the admin credential to select the named user in Edit Server. Sign in with the named user’s credential before building or connecting the account.
 
-1. Copy `desktop.json` to `<data_dir>/plugins/giftful/desktop.json`. Review and approve the digest and `setup.execute` grant in Settings → Plugins.
+1. Copy `desktop.json` to `<data_dir>/plugins/giftful/desktop.json`. Review and approve the digest and `setup.execute` grant in Instance → Plugins.
 2. As the owner with local-runner permission, create a disabled command Server using the manifest's repository URL and full commit. Set the post-clone script to `npm ci && npm run build` and the launch command to `node dist/index.js`.
 3. On Server detail, build the pinned checkout. Sign in using the browser on the serving machine, verify the account, then start the Server. Use Disconnect to end access.
 

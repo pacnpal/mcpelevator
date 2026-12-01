@@ -12,7 +12,7 @@ mkdir -p "$PLUGIN_DIR/org.words" "$PLUGIN_DIR/org.flows"
 
 To reverse their roles, use the Python formatter and TypeScript builder files with their corresponding CLIs.
 
-In **Settings → Plugins**, approve the formatter first. Then approve the builder's exact provider dependency, publication grant and qualified step invocation grant. In **Add a server → Workflow Builder**, enter a title and add a step. Choose its input, formatter and prefix. Preview the graph and create the Server. Enable it and connect a stock MCP client with a token scoped to the Server. Calling `run_workflow` with `{"text":"  minutes "}` and a single formatter with prefix `Reviewed ` returns `Reviewed minutes`.
+In **Instance → Plugins**, approve the formatter first. Then approve the builder's exact provider dependency, publication grant and qualified step invocation grant. In **Add a server → Workflow Builder**, enter a title and add a step. Choose its input, formatter and prefix. Preview the graph and create the Server. Enable it and connect a stock MCP client with a token scoped to the Server. Calling `run_workflow` with `{"text":"  minutes "}` and a single formatter with prefix `Reviewed ` returns `Reviewed minutes`.
 
 ## Step contract
 
