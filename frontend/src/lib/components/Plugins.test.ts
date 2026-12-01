@@ -131,7 +131,7 @@ it('checks the publisher, stages its update and waits for local grant approval',
 		await vi.waitFor(() => expect(button('Check for updates')).toBeDefined());
 		button('Check for updates')!.click();
 		await vi.waitFor(() => expect(button('Review update')).toBeDefined());
-		expect(root.textContent).toContain('Newer release · v1.1.0');
+		expect(root.textContent).toContain('Newer version · v1.1.0');
 		button('Review update')!.click();
 		await vi.waitFor(() => expect(button('Approve update')).toBeDefined());
 		expect(requests).toEqual(['check', 'stage']);
