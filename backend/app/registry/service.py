@@ -242,7 +242,7 @@ _DOCKER_LAUNCHERS = {"docker", "docker.exe"}
 # full env). If any of these is pointed straight at the docker CLI it IS the docker runner and
 # must be routed through it — otherwise it would launch containers ungated/unhardened with the
 # control plane's full environment. (``remote`` is excluded: its command is a URL.)
-_LOCAL_EXEC_RUNNERS = {"npx", "uvx", "command"}
+LOCAL_EXEC_RUNNERS = {"npx", "uvx", "command"}
 
 
 def _is_docker_launcher(command: str) -> bool:
@@ -967,7 +967,7 @@ def local_exec_invokes_docker(runner: str, command: str, args: Optional[list[str
     (``{docker,run}`` / ``$'docker'``); and cross-segment function/alias shadowing. These are
     obfuscation vectors, not the shapes a real config uses; the environment the child inherits carries
     none of the elevator's secrets regardless (see ``bridge.host._child_env`` and docs/security.md)."""
-    if runner not in _LOCAL_EXEC_RUNNERS:
+    if runner not in LOCAL_EXEC_RUNNERS:
         return False
     try:
         return _shell_invokes_docker(command, args)
@@ -979,7 +979,7 @@ def local_exec_invokes_docker(runner: str, command: str, args: Optional[list[str
 def setup_script_invokes_docker(runner: str, setup_script: Optional[str]) -> bool:
     """True when a local-exec server's setup script (run as ``/bin/sh -e -c``) would invoke the docker
     CLI. Best-effort literal check; the env scrub is the real containment."""
-    if runner not in _LOCAL_EXEC_RUNNERS or not setup_script:
+    if runner not in LOCAL_EXEC_RUNNERS or not setup_script:
         return False
     try:
         return _shell_command_invokes_docker(setup_script)
@@ -1559,7 +1559,7 @@ def normalize_docker_servers(session: Session) -> int:
         is_docker_cmd = _is_docker_launcher(server.command or "")
         if server.runner == "docker":
             pass  # always re-normalize existing docker rows (idempotent for canonical ones)
-        elif server.runner in _LOCAL_EXEC_RUNNERS and is_docker_cmd:
+        elif server.runner in LOCAL_EXEC_RUNNERS and is_docker_cmd:
             pass  # a docker-CLI command misclassified as a passthrough runner — convert + gate it
         else:
             continue
@@ -1772,7 +1772,7 @@ def normalize_health_check(
                 "Health check commands are not supported for Docker servers; "
                 "use a tool health check (health_check_tool) instead."
             )
-        if runner not in _LOCAL_EXEC_RUNNERS:
+        if runner not in LOCAL_EXEC_RUNNERS:
             raise ValueError(
                 "Health check commands are supported only by the npx, uvx, and command "
                 "local runners; use a tool health check (health_check_tool) instead."
@@ -2039,7 +2039,7 @@ def _normalize_setup_script(runner: str, setup_script: str) -> str:
         return ""
     if runner == "docker":
         raise ValueError("Setup scripts are not supported for Docker servers; add setup to the Docker image.")
-    if runner not in _LOCAL_EXEC_RUNNERS:
+    if runner not in LOCAL_EXEC_RUNNERS:
         raise ValueError("Setup scripts are supported only by the npx, uvx, and command local runners.")
     return setup_script
 
@@ -2055,7 +2055,7 @@ def _normalize_repo_fields(
         if post_clone_script.strip():
             raise ValueError("a post-clone script needs a repository URL")
         return "", "", ""
-    if runner not in _LOCAL_EXEC_RUNNERS:
+    if runner not in LOCAL_EXEC_RUNNERS:
         raise ValueError(
             "Repositories are supported only by the npx, uvx, and command local runners."
         )
@@ -2101,7 +2101,7 @@ def published_server(session, *, server_id, title, owner_id, blueprint, revision
 
 
 def effective_runner(runner: str, command: str) -> str:
-    if runner in _LOCAL_EXEC_RUNNERS and _is_docker_launcher(command):
+    if runner in LOCAL_EXEC_RUNNERS and _is_docker_launcher(command):
         return "docker"
     return runner
 
@@ -2467,7 +2467,7 @@ def update_server(
         raise ValueError(f"unknown runner {server.runner!r}")
     # A local-exec runner (npx/uvx/command) pointed at the docker CLI IS the docker runner (see
     # create) — reclassify so it can't launch containers ungated/unhardened via passthrough.
-    if server.runner in _LOCAL_EXEC_RUNNERS and _is_docker_launcher(server.command):
+    if server.runner in LOCAL_EXEC_RUNNERS and _is_docker_launcher(server.command):
         server.runner = "docker"
     elif server.enabled and local_exec_invokes_docker(
             server.runner, server.command, server.args):

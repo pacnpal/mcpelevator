@@ -22,7 +22,8 @@
 		hasActiveStartup,
 		IDLE_SERVER_MESSAGE,
 		pollingInterval,
-		startupPhaseLabel
+		startupPhaseLabel,
+		startupProgress
 	} from '#lib/startup.js';
 	import { HIDDEN_ENV } from '#lib/types.js';
 	import type { ServerDetail, ServerTool, ServerUsage, ToolOverride } from '#lib/types.js';
@@ -33,6 +34,7 @@
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import DetachedDefinitionActions from '#lib/components/DetachedDefinitionActions.svelte';
 	import CopyMenu from '#lib/components/CopyMenu.svelte';
+	import StartupFloors from '#lib/components/StartupFloors.svelte';
 	import { endpointReach } from '#lib/endpoint.js';
 	import LogViewer from '#lib/components/LogViewer.svelte';
 	import RestartButton from '#lib/components/RestartButton.svelte';
@@ -200,7 +202,10 @@
 	// strip) are otherwise silent to a screen reader.
 	const liveStatus = $derived.by(() => {
 		if (!server) return '';
-		if (activeStartup && startup) return `${server.name}: ${startupPhaseLabel(startup.phase)}`;
+		if (activeStartup && startup) {
+			const { position, attempt } = startupProgress(startup);
+			return `${server.name}: ${[startupPhaseLabel(startup.phase), position, attempt].filter(Boolean).join(', ')}`;
+		}
 		if (showReady)
 			return `${server.name} is ready, ${toolCount} tool${toolCount === 1 ? '' : 's'}.`;
 		if (server.state === 'failed') return `${server.name} failed to start.`;
@@ -1042,7 +1047,7 @@
 					>
 						{server.name}
 					</h1>
-					<StatePill state={server.state} startupStatus={startup} />
+					<StatePill state={startup ? 'starting' : server.state} />
 					<RunnerBadge runner={server.runner} />
 				</div>
 				<p class="mt-1 truncate font-mono text-sm text-[var(--color-ink-dim)]">
@@ -1151,14 +1156,7 @@
 				class="flex flex-col gap-2 rounded-[var(--radius-card)] border px-4 py-3"
 				style="border-color: color-mix(in oklab, var(--color-state-starting) 35%, transparent); background-color: color-mix(in oklab, var(--color-state-starting) 8%, transparent);"
 			>
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<p class="text-sm font-semibold text-[var(--color-ink)]">
-						{startupPhaseLabel(startup.phase)}
-					</p>
-					<span class="font-mono text-xs text-[var(--color-ink-muted)]">
-						Attempt {startup.attempt} of {startup.max_attempts}
-					</span>
-				</div>
+				<StartupFloors status={startup} />
 				<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--color-ink-dim)]">
 					{#if startupElapsed}<span>{startupElapsed} elapsed</span>{/if}
 					{#if startupCountdown}
