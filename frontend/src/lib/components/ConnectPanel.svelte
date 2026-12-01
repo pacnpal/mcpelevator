@@ -211,7 +211,7 @@
 					<div class="flex min-w-0 flex-col gap-3">
 						{#each client.options as option}
 							<div class="flex min-w-0 flex-col items-start gap-2">
-								{#if option.hint}<p class="text-xs text-ink-muted">{option.hint}</p>{/if}
+								{#if option.hint}<p class="text-xs text-ink-muted [overflow-wrap:anywhere]">{option.hint}</p>{/if}
 								<pre class="w-full rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-ink [overflow-wrap:anywhere]"><code>{option.value}</code></pre>
 								{#key option.value}
 									<CopyButton value={option.value} label={option.label} kind={kindLabels[option.kind]} text="Copy" />
