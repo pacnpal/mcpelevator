@@ -1189,6 +1189,7 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
                             self.session,
                             prefer_handshake=not remote or legacy_caller or can_supply_input,
                             remote_tools=remote and method in ("tools/list", "tools/call"),
+                            handshake_first=legacy_caller and self._routing() is None,
                         )
                     await super()._negotiate(timeout)
         except TimeoutError as e:

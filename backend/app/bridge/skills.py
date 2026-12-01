@@ -12,6 +12,7 @@ from mcp.client._probe import negotiate_auto
 from mcp.shared.exceptions import MCPError
 from mcp_types import (
     METHOD_NOT_FOUND,
+    UNSUPPORTED_PROTOCOL_VERSION,
     DiscoverResult,
     ListResourcesResult,
     PaginatedRequestParams,
@@ -66,9 +67,21 @@ class _SkillNegotiation:
         )
 
 
-async def negotiate_direct(session, *, prefer_handshake, remote_tools):
+async def negotiate_direct(session, *, prefer_handshake, remote_tools, handshake_first):
+    policy = session
+    if handshake_first:
+        # A successful discover pins a stateful SDK peer to the modern protocol.
+        # A legacy caller needs its handshake metadata on this per-request connection.
+        try:
+            await session.initialize()
+            return
+        except MCPError as exc:
+            if exc.code not in (HEADER_MISMATCH, METHOD_NOT_FOUND, UNSUPPORTED_PROTOCOL_VERSION):
+                raise
+    else:
+        policy = _SkillNegotiation(session, prefer_handshake, remote_tools)
     async with _conformant_discover_only(session):
-        await negotiate_auto(_SkillNegotiation(session, prefer_handshake, remote_tools))
+        await negotiate_auto(policy)
 
 
 def negotiated_settings(client):
