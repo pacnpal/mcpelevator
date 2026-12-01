@@ -8,7 +8,7 @@ vi.mock('$app/state', async () => ({ page: (await import('../login/fakePage.svel
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 it('shows the Plugins panel through its admin Settings link', async () => {
-	page.url = new URL('/settings?tab=network', window.location.href);
+	page.url = new URL('/settings?tab=help', window.location.href);
 	const responses: Record<string, unknown> = {
 		'/api/auth/status': { authenticated: true, user: { role: 'admin' } },
 		'/api/settings': {

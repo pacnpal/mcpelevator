@@ -40,7 +40,8 @@ The instance menu shows the current origin and running version. Opening another 
 | Servers, Catalog, Usage | Existing dashboard, catalog and usage pages |
 | Groups, Users, Single sign-on | Matching Settings tab, for administrators |
 | Tokens | Access tokens in Settings, scoped to the current user |
-| Network, Server auth, Runtime, Plugins | Matching Settings tab, for administrators |
+| Network, Server auth, Runtime | First-class administrator pages under `/instance` |
+| Plugins | Settings tab, for administrators |
 | Activity | Activity by hour on Usage until the lifecycle event page lands |
 | Help, About | Matching Settings tab |
 

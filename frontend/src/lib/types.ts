@@ -65,6 +65,8 @@ export interface ServerSummary {
 	urls: ServerUrls;
 	/** Effective auth (per-server `inherit` resolved to the global default). */
 	auth: AuthProvider;
+	/** Whether this enabled server accepts unauthenticated requests in Expose mode. */
+	no_auth_when_exposed?: boolean;
 	last_error: string | null;
 	pid: number | null;
 	port: number | null;

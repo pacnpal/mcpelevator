@@ -9,6 +9,9 @@ vi.mock('$app/state', async () => ({ page: (await import('../login/fakePage.svel
 
 it.each([
 	['/settings', '/tokens'],
+	['/settings?tab=network#allowed-hosts', '/instance/network#allowed-hosts'],
+	['/settings?tab=auth#default-auth', '/instance/server-auth#default-auth'],
+	['/settings?tab=runtime&from=server#idle-shutdown', '/instance/runtime?from=server#idle-shutdown'],
 	['/settings?source=first&tab=groups&source=second#group-name', '/groups?source=first&source=second#group-name'],
 	['/settings?tab=tokens#create-token', '/tokens#create-token'],
 	['/settings?tab=users#create-user', '/users#create-user'],
