@@ -31,6 +31,21 @@ The top bar holds the instance switcher, command search (⌘K), auth posture chi
 
 Help and About sit at the bottom. Live flags communicate attention counts, SSO status and failing servers. Use [the glossary](../../GLOSSARY.md) for product terms, count unhealthy servers separately from running servers, display only recorded data, and name the exact scope of each protection.
 
+### Destinations during the rollout
+
+The instance menu shows the current origin and running version. Opening another instance navigates to its origin. ⌘K (Ctrl-K on other keyboards) opens the page navigation until the command palette lands.
+
+| Navigation item | Working destination |
+| --- | --- |
+| Servers, Catalog, Usage | Existing dashboard, catalog and usage pages |
+| Groups, Users, Single sign-on | Matching Settings tab, for administrators |
+| Tokens | Access tokens in Settings, scoped to the current user |
+| Network, Server auth, Runtime, Plugins | Matching Settings tab, for administrators |
+| Activity | Activity by hour on Usage until the lifecycle event page lands |
+| Help, About | Matching Settings tab |
+
+The posture chip covers control-plane enforcement and direct server URLs. The warning counts enabled, directly accessible MCP or REST configurations in the current user's scope, including servers that can wake or recover. Personal-account owner checks and the built-in server’s control-plane gate still apply. The off-host flag reflects configured Host/Origin and LAN allowances. Groups and controller-managed routes have separate policies.
+
 ## Elevator details
 
 1. **Startup floor indicator.** Show the phases a server actually runs, in order. Checkout, setup, bridge, readiness and health are possible phases. Mark the current one with ▲ and use R for ready. A Docker server shows bridge, readiness, R.

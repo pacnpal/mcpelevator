@@ -10,7 +10,12 @@ from test_direct_outcomes import Chunks
 
 
 @pytest.fixture
-def gateway():
+def gateway(monkeypatch):
+    from app.supervisor.supervisor import Supervisor
+    from test_control_mcp import _parked
+
+    # These cases supply their own bridge. Live readiness tests start their own app.
+    monkeypatch.setattr(Supervisor, "run_forever", _parked)
     with TestClient(app, headers=LOOPBACK) as client:
         created = client.post("/api/servers", json={
             "name": "route-sample", "command": "echo", "auth_provider": "none",
@@ -56,15 +61,27 @@ def test_unavailable_rest_server_reports_only_a_refusal(gateway):
     ]
 
 
-def test_group_counts_only_the_tool_dispatched_to_its_member(gateway, monkeypatch):
+@pytest.fixture
+def running_server(gateway, monkeypatch):
+    from app.db import get_engine, repo
+    from app.supervisor.unit import ServerUnit
+    from sqlmodel import Session
+
+    client, server = gateway
+    with Session(get_engine()) as session:
+        unit = ServerUnit(repo.get_server(session, server["id"]))
+    unit.state, unit.host, unit.port = "running", "bridge", 80
+    monkeypatch.setitem(app.state.supervisor.units, unit.id, unit)
+    return client, server
+
+
+def test_group_counts_only_the_tool_dispatched_to_its_member(running_server, monkeypatch):
     from fastmcp.client.transports import FastMCPTransport
     from test_groups import _INIT_PARAMS, _make_upstream
 
-    client, server = gateway
+    client, server = running_server
     upstream = _make_upstream("member", "sample")
     monkeypatch.setattr(app.state.groups, "_transport_factory", lambda _: FastMCPTransport(upstream))
-    monkeypatch.setattr(app.state.supervisor, "running_endpoints",
-                        lambda: [(server["id"], server["slug"], "bridge", 80)])
     group = "/api/groups/outcome-test"
     assert client.put(group, json={"members": [server["id"]]}).status_code == 200
     try:
@@ -87,7 +104,6 @@ def test_group_counts_only_the_tool_dispatched_to_its_member(gateway, monkeypatc
 
         from app.bridge.host import build_app
         bridge = build_app({"rest_openapi": True}, upstream)
-        monkeypatch.setattr(app.state.supervisor, "endpoint", lambda _: ("bridge", 80))
         monkeypatch.setitem(app.state._state, "http", httpx.AsyncClient(transport=httpx.ASGITransport(app=bridge)))
         with client.portal.wrap_async_context_manager(bridge.router.lifespan_context(bridge)):
             direct = f"/s/{server['slug']}"
@@ -133,15 +149,14 @@ def test_configured_readiness_check_has_its_own_outcome_route():
 
 
 @pytest.mark.parametrize(("arguments", "outcome"), [({"q": "verified"}, "complete"), ({}, "tool_error")])
-def test_playground_run_reports_verification_separately(gateway, monkeypatch, arguments, outcome):
+def test_playground_run_reports_verification_separately(running_server, monkeypatch, arguments, outcome):
     from fastmcp.client.transports import FastMCPTransport, StreamableHttpTransport
     from test_groups import _make_upstream
-    from test_playground import _running_unit
 
-    client, server = gateway
+    client, server = running_server
     upstream = FastMCPTransport(_make_upstream("member", "sample"))
     monkeypatch.setattr(StreamableHttpTransport, "connect_session", lambda *a, **kw: upstream.connect_session(**kw))
-    monkeypatch.setitem(app.state.supervisor.units, server["id"], _running_unit([{"name": "sample"}]))
+    client.app.state.supervisor.unit(server["id"]).tools = [{"name": "sample"}]
     response = client.post(f"/api/servers/{server['id']}/tools/sample/call",
                            json={"arguments": arguments})
     assert response.status_code == 200, response.text
@@ -226,8 +241,8 @@ def test_rest_report_keeps_only_the_measured_activation_wait(gateway, monkeypatc
 
     client, server = gateway
     sup = app.state.supervisor
-    ready = iter([None, None, ("bridge", 80)])
-    monkeypatch.setattr(sup, "endpoint", lambda _: next(ready))
+    ready = iter([None, None])
+    monkeypatch.setattr(sup, "endpoint", lambda _: next(ready, ("bridge", 80)))
     monkeypatch.setattr(sup, "wake", lambda _: True)
     bridge = build_app({"rest_openapi": True}, _upstream())
     monkeypatch.setitem(app.state._state, "http", httpx.AsyncClient(transport=httpx.ASGITransport(app=bridge)))
@@ -239,16 +254,15 @@ def test_rest_report_keeps_only_the_measured_activation_wait(gateway, monkeypatc
     assert row["p95_ms"] >= row["activation_p95_ms"] >= 250
 
 
-def test_playground_connection_refusal_records_no_tool_attempt(gateway, monkeypatch):
+def test_playground_connection_refusal_records_no_tool_attempt(running_server, monkeypatch):
     from fastmcp.client.transports import StreamableHttpTransport
-    from test_playground import _running_unit
 
-    client, server = gateway
+    client, server = running_server
     def refuse(*args, **kwargs):
         raise ConnectionRefusedError("bridge unavailable")
 
     monkeypatch.setattr(StreamableHttpTransport, "connect_session", refuse)
-    monkeypatch.setitem(app.state.supervisor.units, server["id"], _running_unit([{"name": "sample"}]))
+    client.app.state.supervisor.unit(server["id"]).tools = [{"name": "sample"}]
     response = client.post(f"/api/servers/{server['id']}/tools/sample/call", json={})
     assert response.status_code == 502
     assert outcomes(client, server)["hours"] == []
@@ -272,7 +286,7 @@ def test_closed_bridge_listener_cannot_receive_a_tool(gateway, monkeypatch, path
     assert (row["route"], row["attempts"], row["tool"], row["counts"]) == (route, 0, None, {"refused": 1})
 
 
-def test_group_keeps_only_failures_dispatched_after_owner_transfer(gateway, monkeypatch):
+def test_group_keeps_only_failures_dispatched_after_owner_transfer(running_server, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -280,7 +294,7 @@ def test_group_keeps_only_failures_dispatched_after_owner_transfer(gateway, monk
     from fastmcp.client.transports import FastMCPTransport
     from test_groups import _INIT_PARAMS
 
-    client, server = gateway
+    client, server = running_server
     member = client.post("/api/users", json={"name": "group-outcome-owner", "role": "member"})
     assert member.status_code == 201
     uid = member.json()["id"]
@@ -295,8 +309,6 @@ def test_group_keeps_only_failures_dispatched_after_owner_transfer(gateway, monk
         raise ValueError("test member error")
 
     monkeypatch.setattr(app.state.groups, "_transport_factory", lambda _: FastMCPTransport(upstream))
-    monkeypatch.setattr(app.state.supervisor, "running_endpoints",
-                        lambda: [(server["id"], server["slug"], "bridge", 80)])
     group_path = "/api/groups/incident-test"
     try:
         assert client.put(group_path, json={"members": [server["id"]]}).status_code == 200

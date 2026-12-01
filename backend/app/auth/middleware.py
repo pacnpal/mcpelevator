@@ -43,10 +43,12 @@ _PROVIDERS = {
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
+def provider_name(server: Server, default: str) -> str:
+    return default if server.auth_provider == "inherit" else server.auth_provider
+
+
 def resolve(server: Server, default: str):
-    name = server.auth_provider
-    if name == "inherit":
-        name = default
+    name = provider_name(server, default)
     provider = _PROVIDERS.get(name)
     if provider is None:
         # Fail closed: an unknown/corrupted provider must NOT silently disable auth.

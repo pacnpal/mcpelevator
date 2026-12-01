@@ -24,6 +24,7 @@ from fastmcp.client.transports import FastMCPTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.proxy import ProxyClient
 from fastmcp.tools import Tool as FastMCPTool
+from mcp.server.request_state import RequestStateSecurity
 from mcp.server.session import ServerSession
 from mcp.types import ListRootsResult, Root
 
@@ -111,7 +112,12 @@ def test_build_proxy_installs_custom_roots_handler():
 
     assert result is proxy
     assert proxy_client_cls.call_args.kwargs["roots"] is host._forward_roots
-    create_proxy_mock.assert_called_once_with(proxy_client_cls.return_value, name="t")
+    security = create_proxy_mock.call_args.kwargs["request_state_security"]
+    assert isinstance(security, RequestStateSecurity)
+    create_proxy_mock.assert_called_once_with(
+        proxy_client_cls.return_value, name="t",
+        provider_error_strategy="raise", request_state_security=security,
+    )
 
 
 @pytest.mark.asyncio

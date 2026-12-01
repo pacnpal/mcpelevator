@@ -24,6 +24,7 @@ from sqlmodel import Session
 from conftest import LOOPBACK, wait_for_unit
 
 from app.api import health as health_api
+from app.config import get_settings
 from app.db import get_engine, repo
 from app.db.models import Server
 from app.main import app
@@ -48,14 +49,14 @@ def _port() -> int:
 def _settings(tmp_path: Path, **overrides):
     values = {
         "bridge_host": "127.0.0.1",
-        "backend_root": Path(__file__).parents[1],
+        "db_path": get_settings().resolved_db_path,
         "data_dir": tmp_path,
         "start_timeout_s": 15.0,
         "restart_budget": 2,
         "restart_stable_s": 0.0,
     }
     values.update(overrides)
-    return SimpleNamespace(**values)
+    return get_settings().model_copy(update=values)
 
 
 @pytest.fixture

@@ -14,6 +14,7 @@
 	--color-line-strong: light-dark(#9dada8, #52635b);
 	--color-top-bar: light-dark(#0c3a37, #151a19);
 	--color-on-bar: #edf4f1;
+	--color-bar-warning: #ffd18d;
 	--color-bar-accent: #2dd4a4;
 
 	--color-ink: light-dark(#182320, var(--color-on-bar));

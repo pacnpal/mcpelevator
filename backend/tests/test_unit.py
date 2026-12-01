@@ -489,7 +489,7 @@ async def test_running_clears_last_error_and_logs_ready(tmp_path, monkeypatch, c
     )
     caplog.set_level("INFO", logger="app.supervisor.unit")
     unit = ServerUnit(
-        _server(tmp_path, setup_script="[ -f ok ] || { touch ok; exit 3; }\n")
+        _server(tmp_path, setup_script="[ -f ok ] || { touch ok; exit 3; }\ntouch setup-complete\n")
     )
     try:
         await unit.start(_port())
@@ -626,7 +626,7 @@ async def test_a_port_taken_before_the_bridge_binds_never_fails_the_activation(
         await launch(self, attempt, max_attempts)
 
     monkeypatch.setattr(ServerUnit, "_launch_bridge", launch_after_a_squatter)
-    server = _server(tmp_path, setup_script="")
+    server = _server(tmp_path, setup_script="touch setup-complete")
     sup = Supervisor()
     await sup._start(server)
     unit = sup.units[server.id]
