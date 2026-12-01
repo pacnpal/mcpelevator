@@ -4,7 +4,7 @@
 	import InstanceSwitch from '#lib/components/instance/InstanceSwitch.svelte';
 	import { normalizeHost, isLoopbackHost, isPrivateIpHost } from '#lib/host.js';
 	import type { BindMode, ControlPlaneAuth } from '#lib/types.js';
-	import { updateSettings, errorMessage } from '#lib/api.js';
+	import { recheckPublicUrl, errorMessage } from '#lib/api.js';
 
 	function pendingHost(text: string) {
 		const input = text.trim();
@@ -52,7 +52,7 @@
 		if (form.dirty || form.saving || !form.settings?.public_base_url) return;
 		form.saving = true;
 		try {
-			form.settings = await updateSettings({ public_base_url: form.settings.public_base_url });
+			form.settings = await recheckPublicUrl();
 			form.discard();
 		} catch (error) {
 			form.error = errorMessage(error);

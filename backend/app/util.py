@@ -16,6 +16,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 
+def dashboard_login_url(base: str) -> str:
+    # A public URL may prefix endpoints and callbacks. The SPA is served at the origin root.
+    return urlsplit(base)._replace(path="/login", query="", fragment="").geturl()
+
+
 def secret_file(path: Path, make: Callable[[], bytes], valid: Callable[[bytes], bool]) -> bytes:
     """Read a per-install secret from ``path``, creating it with ``make()`` when it's
     missing or fails ``valid``. Written atomically and 0600 from birth (mkstemp): secret

@@ -1265,3 +1265,40 @@ def test_a_deactivation_while_a_sign_in_finishes_leaves_no_session(idp, monkeypa
         r = client.patch(f"/api/users/{uid}", json={"active": True}, headers=admin)
         assert r.status_code == 200
         assert _sessions() == 0
+
+
+def test_sign_in_through_a_public_path_prefix_completes_and_cleans_up(idp):
+    """Exercise the cookie jar on the browser URL before a proxy strips /office."""
+    idp.end_session = True
+    _user("ada@example.com")
+    idp.claims = {"email": "ada@example.com"}
+    with Session(get_engine()) as session:
+        runtime_settings.write(session, {"public_base_url": "https://edge.example/office"})
+
+    async def proxy(scope, receive, send):
+        if scope["type"] == "http":
+            path = scope["path"].removeprefix("/office")
+            scope = {**scope, "path": path, "raw_path": path.encode()}
+        await app(scope, receive, send)
+
+    with TestClient(proxy, base_url="https://edge.example") as browser:
+        start = browser.get("/office/api/auth/oidc/login", params={"next": "/users"}, follow_redirects=False)
+        query = idp.authorize(start.headers["location"])
+        callback = idp.last_authorize["redirect_uri"]
+        assert callback == "https://edge.example/office/api/auth/oidc/callback"
+        cookie = next(c for c in browser.cookies.jar if c.name.startswith("mcpe_oidc_"))
+        assert cookie.path == "/office/api/auth/oidc" and cookie.secure
+        done = browser.get(callback, params=query, follow_redirects=False)
+        assert done.headers["location"] == "/users"
+        assert browser.get("/office/api/auth/status").json()["user"]["name"] == "ada@example.com"
+        assert not any(c.name.startswith("mcpe_oidc_") for c in browser.cookies.jar)
+        session_cookie = next(c for c in browser.cookies.jar if c.name == "__Host-mcpe_session")
+        assert session_cookie.path == "/" and session_cookie.secure
+        logout = browser.post("/office/api/auth/logout").json()["provider_logout_url"]
+        assert parse_qs(urlsplit(logout).query)["post_logout_redirect_uri"] == ["https://edge.example/login"]
+
+        again = browser.get("/office/api/auth/oidc/login", follow_redirects=False)
+        denied = idp.authorize(again.headers["location"])
+        error = browser.get(callback, params={"error": "access_denied", "state": denied["state"]}, follow_redirects=False)
+        assert urlsplit(error.headers["location"]).path == "/login"
+        assert not any(c.name.startswith("mcpe_oidc_") for c in browser.cookies.jar)

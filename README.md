@@ -990,6 +990,8 @@ Ordinary values aren't scrubbed. Tool arguments and results, prompts and file co
 
 Two independent layers guard the system, and a request must pass both.
 
+A path prefix in the public URL applies to endpoint and OAuth callback URLs. The management dashboard uses root routes such as `/login` and `/users`. Serve the dashboard at the origin root when providing browser sign-in.
+
 **Public URL reachability.** Saving a public URL, or selecting **Check again** in Network, checks the installation’s health endpoint from the gateway. HTTPS requires a public DNS address, a valid TLS certificate and a response identifying this installation. A failed check leaves the URL saved and reports the outcome. Claude web and mobile also need access from their own network to the MCP endpoint and any required credentials.
 
 **Host/Origin allowlist** (DNS-rebinding defense), enforced on every request in every mode. A loopback `Host` is trusted only when the request's **peer** actually connects from loopback, so an off-host bind can't spoof `Host: localhost`. `expose` mode adds the hosts you allowlist, and the host in the saved public URL is always trusted. Behind a local reverse proxy or Docker's bridge gateway (where the peer is the forwarder, not the real client), set `MCPE_TRUSTED_PROXIES` (CIDRs) to trust it. The default `docker-compose.yml` does this for the bridge range, which is safe only with a loopback-published port.

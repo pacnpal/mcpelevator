@@ -26,7 +26,7 @@ function fixture(options: { settings?: object; servers?: object[]; authenticated
 	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
 		if (url === '/api/auth/status') return Response.json({ authenticated: options.authenticated ?? true, user: { role: options.role ?? 'admin' } });
 		if (url === '/api/servers') return Response.json(options.servers ?? []);
-		if (url === '/api/settings') {
+		if (url === '/api/settings' || (url === '/api/settings/public-url/check' && init.method === 'POST')) {
 			if (init?.method === 'PATCH') {
 				patches.push(JSON.parse(String(init.body)));
 				if (options.rejectFirst && patches.length === 1) return Response.json({detail: 'Settings conflict'}, {status: 409});
@@ -65,6 +65,18 @@ it('saves and clears the public URL through Network and explains the observed ch
 	input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
 	await tick(); button('Save changes')!.click();
 	await vi.waitFor(() => expect(patches[1]).toEqual({ public_base_url: '' }));
+});
+
+it('checks the currently saved URL after another admin changes it', async () => {
+	const stored = { public_base_url: 'https://first.example' };
+	const writes = fixture({ settings: stored });
+	component = mount(Network, { target });
+	const input = () => target.querySelector<HTMLInputElement>('#public-base-url')?.value;
+	await vi.waitFor(() => expect(input()).toBe(stored.public_base_url));
+	stored.public_base_url = 'https://second.example';
+	button('Check again')!.click();
+	await vi.waitFor(() => expect(input()).toBe('https://second.example'));
+	expect(writes).toEqual([]);
 });
 
 it('saves binary and numeric runtime changes together only after Save', async () => {

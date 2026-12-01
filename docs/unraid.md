@@ -212,8 +212,8 @@ Don't port-forward the raw port. To reach the box from outside (e.g. Claude web/
 away from home), use a tunnel that terminates auth — see
 [claude-web-exposure.md](claude-web-exposure.md) for three concrete recipes (Cloudflare
 Tunnel + Access with Managed OAuth, a public HTTPS tunnel + mcpelevator's built-in
-bearer auth, or mcpelevator's OAuth resource server with your own authorization server). Set
-`MCPE_PUBLIC_BASE_URL` to the tunnel URL so the copy menu hands out the right addresses.
+bearer auth, or mcpelevator's OAuth resource server with your own authorization server). Save
+the tunnel URL in **Instance → Network → Public base URL** to update copied addresses immediately.
 
 ## Environment variables (template reference)
 
@@ -223,7 +223,7 @@ bearer auth, or mcpelevator's OAuth resource server with your own authorization 
 | `MCPE_ALLOW_PRIVATE_LAN` | `true` (template) | First-boot seed for the LAN-access setting; the Settings toggle is authoritative afterwards |
 | `MCPE_ADMIN_TOKEN` | _(unset)_ | Break-glass admin token, always accepted on `/api` |
 | `MCPE_MINT_ADMIN_TOKEN` | `false` | Mint + print a fresh admin token on boot (recovery); unset after use |
-| `MCPE_PUBLIC_BASE_URL` | _(unset)_ | Absolute URL clients use when the box sits behind a tunnel/reverse proxy |
+| `MCPE_PUBLIC_BASE_URL` | _(unset)_ | First-boot seed for **Instance → Network → Public base URL**. Save or clear the URL there on an existing installation. |
 | `MCPE_ALLOWED_HOSTS` | _(unset)_ | Extra hostnames the Host/Origin guard trusts (e.g. a reverse-proxy hostname) |
 | `MCPE_DOCKER_RUNNER` | `false` | **Root-equivalent, opt-in.** First-boot seed for the docker runner (launch image-packaged MCP servers). Needs a Docker endpoint — either the host socket mounted (sibling model) or a `DOCKER_HOST` pointing at a separate dind daemon — see [Docker runner](#docker-runner-opt-in-root-equivalent) |
 | `MCPE_APT_PACKAGES` | _(unset)_ | Global, space-separated extra Debian packages installed before mcpelevator starts, not per-server setup. A failed install warns and boot continues; packages are reinstalled after container replacement |

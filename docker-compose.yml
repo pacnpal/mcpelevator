@@ -60,7 +60,7 @@ services:
       # auth on, so the admin token is minted and PRINTED TO THE LOGS on first start —
       # read it there to log in. Pair with host networking above so the peer gate works.
       # - MCPE_ALLOW_PRIVATE_LAN=true
-      # Absolute URL clients use to reach this instance (behind a tunnel/proxy):
+      # First-boot public URL seed. On an existing install, edit Instance → Network:
       # - MCPE_PUBLIC_BASE_URL=https://mcp.example.com
       # Enable the (root-equivalent) docker runner on first boot without the UI. Pair with
       # ONE of the isolation models above.

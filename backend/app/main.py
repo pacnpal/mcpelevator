@@ -59,6 +59,7 @@ from app.proxy.router import router as proxy_router
 from app.registry import service
 from app.registry import settings as runtime_settings
 from app.supervisor.supervisor import Supervisor
+from app.util import dashboard_login_url
 
 
 _UNSET = object()
@@ -191,11 +192,12 @@ def _bootstrap_control_plane_auth() -> None:
             "\n  An admin token already exists — log in with the one you saved, set"
             "\n  MCPE_ADMIN_TOKEN to a known value, or rotate it from Settings → Security."
         )
+    login_url = dashboard_login_url(runtime_settings.public_base_url() or get_settings().local_base_url)
     bar = "=" * 72
     print(
         f"\n{bar}\n  mcpelevator control-plane auth is ON."
         f"{credential}"
-        f"\n  Log in at:  {runtime_settings.public_base_url() or get_settings().local_base_url}/login\n{bar}\n",
+        f"\n  Log in at:  {login_url}\n{bar}\n",
         flush=True,
     )
 

@@ -224,7 +224,7 @@ def normalize_public_url(value: str) -> str:
             and "%" not in parsed.netloc and port != 0
         )
         if valid and not (":" in host or all(
-            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label, re.I)
+            re.fullmatch(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?", label, re.I)
             for label in host.encode("idna").decode().rstrip(".").split(".")
         )):
             valid = False
@@ -235,6 +235,10 @@ def normalize_public_url(value: str) -> str:
     if not valid:
         raise ValueError("Enter an absolute HTTP or HTTPS public URL without credentials, query or fragment.")
     return value.rstrip("/")
+
+
+def new_public_url_check(url: str) -> dict:
+    return {"revision": new_id(), "url": url, "status": "unchecked"}
 
 
 def public_base_url(session: Session | None = None) -> str:
@@ -434,9 +438,7 @@ def write(
             value = scopes
         if key == "public_base_url":
             value = normalize_public_url(value)
-            pending["public_url_check"] = (
-                {"revision": new_id(), "url": value, "status": "unchecked"} if value else None
-            )
+            pending["public_url_check"] = new_public_url_check(value) if value else None
         if key == "allowed_hosts":
             value = _normalize_hosts(value)
         pending[key] = value

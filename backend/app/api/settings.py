@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlmodel import Session
 from starlette.requests import Request
 
@@ -46,6 +47,31 @@ def _info(values: dict, session: Session, request: Request) -> SettingsInfo:
 @router.get("/settings", response_model=SettingsInfo)
 async def get_settings(request: Request, session: Session = Depends(get_session)):
     return _info(runtime_settings.read_all(session), session, request)
+
+
+async def _finish_public_url_check(request: Request, session: Session, pending: dict) -> dict:
+    # Save and recheck both fence late results against the revision they started with.
+    outcome = await public_url.check(pending["url"], request.app.state.public_url_key)
+    repo.setting_replace_if_current(session, "public_url_check", pending, {**pending, **outcome})
+    return runtime_settings.read_all(session)
+
+
+@router.post("/settings/public-url/check", response_model=SettingsInfo)
+async def recheck_public_url(request: Request, principal: Principal = Depends(require_admin)):
+    with Session(get_engine()) as session:
+        # Snapshot the currently saved URL and claim its new check revision together.
+        session.execute(text("BEGIN IMMEDIATE"))
+        if not principal_mod.admin_now(session, principal):
+            raise HTTPException(status_code=403, detail="admin role required")
+        url = runtime_settings.public_base_url(session)
+        if url:
+            pending = runtime_settings.new_public_url_check(url)
+            repo.setting_set_many(session, {"public_url_check": pending})
+            values = await _finish_public_url_check(request, session, pending)
+        else:
+            session.commit()
+            values = runtime_settings.read_all(session)
+        return _info(values, session, request)
 
 
 # GET stays readable by any authenticated principal — the SPA's add-server form
@@ -164,11 +190,7 @@ async def update_settings(
     if pending_check:
         # The new Host must already be committed when the health request comes back.
         # A concurrent save or clear supersedes this revision, even for the same URL.
-        outcome = await public_url.check(pending_check["url"], request.app.state.public_url_key)
-        repo.setting_replace_if_current(
-            session, "public_url_check", pending_check, {**pending_check, **outcome}
-        )
-        values = runtime_settings.read_all(session)
+        values = await _finish_public_url_check(request, session, pending_check)
     result = _info(values, session, request)
     # A default-auth change must converge the group hub BEFORE this returns, not on the
     # next reconcile: every /g dispatcher enforces the NEW default auth on the very next

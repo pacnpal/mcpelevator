@@ -31,7 +31,7 @@ off-host, CSRF/DNS-rebinding, or improperly scoped caller reaches those capabili
 
 The security posture changes by deployment mode: loopback-only defaults to zero-config
 `/api`, LAN access can be enabled via `allow_private_lan` and forces admin auth under
-`auto`, and public/tunnel deployments should set `MCPE_PUBLIC_BASE_URL`,
+`auto`, and public/tunnel deployments should configure **Instance → Network → Public base URL**,
 `bind_mode=expose`, allowed hosts, and per-server bearer or an external OAuth/access
 proxy.
 
@@ -79,7 +79,7 @@ state is rejected), and stores tokens to the `0600` per-server file rather than 
 The interactive grant (discovery, DCR, PKCE, exchange) runs in the control plane via the
 MCP SDK's `OAuthClientProvider`; each bridge only reads/refreshes the stored tokens and
 can never launch an interactive sign-in. Enforcement is `always`, or `auto` when
-`bind_mode=expose`, `MCPE_PUBLIC_BASE_URL`/`MCPE_ALLOWED_HOSTS` declares an off-host
+`bind_mode=expose`, the saved public URL or `MCPE_ALLOWED_HOSTS` declares an off-host
 origin, or `allow_private_lan` is enabled. A serious attacker story is an off-host
 request creating an enabled `command` server or minting tokens without a control token.
 Relevant controls include settings lockout checks (`would_lock_out`), requirement that

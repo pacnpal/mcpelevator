@@ -112,21 +112,26 @@ def test_server_detail_shows_the_last_check_for_the_advertised_url(instance):
         assert client.get(path).json()["public_url_check"] is None
 
 
-def test_late_https_response_cannot_replace_a_clear(instance, monkeypatch):
-    started, release = Event(), Event()
+@pytest.mark.parametrize("recheck", [False, True], ids=["save", "recheck"])
+def test_late_https_response_cannot_replace_a_clear(instance, monkeypatch, recheck):
+    started, release, hold = Event(), Event(), Event()
 
     async def send(request):
-        started.set()
-        assert await asyncio.to_thread(release.wait, 4)
+        if hold.is_set():
+            started.set()
+            assert await asyncio.to_thread(release.wait, 4)
         return httpx.Response(200, json={"status": "ok"})
 
     offline_https(monkeypatch, send)
     with instance() as client, ThreadPoolExecutor(max_workers=1) as pool:
-        first = pool.submit(
-            client.patch,
-            "/api/settings",
-            json={"public_base_url": "https://first.example"},
-        )
+        setting = {"public_base_url": "https://first.example"}
+        if recheck:
+            client.patch("/api/settings", json=setting).raise_for_status()
+        hold.set()
+        if recheck:
+            first = pool.submit(client.post, "/api/settings/public-url/check")
+        else:
+            first = pool.submit(client.patch, "/api/settings", json=setting)
         try:
             assert started.wait(3)
             later = client.patch("/api/settings", json={"public_base_url": ""}).json()
@@ -164,3 +169,11 @@ def test_first_boot_without_seed_keeps_its_blank_setting(instance, monkeypatch):
     get_settings.cache_clear()
     with instance() as restarted:
         assert restarted.get("/api/settings").json()["public_base_url"] == ""
+
+
+def test_legacy_service_alias_seeds_on_upgrade_and_reports_http(instance, monkeypatch):
+    monkeypatch.setenv("MCPE_PUBLIC_BASE_URL", "http://mcp_gateway:8080")
+    with instance() as client:
+        assert client.get("/api/settings").json()["public_base_url"] == "http://mcp_gateway:8080"
+        check = client.post("/api/settings/public-url/check").json()["public_url_check"]
+        assert check["url"] == "http://mcp_gateway:8080" and check["status"] == "not_https"
