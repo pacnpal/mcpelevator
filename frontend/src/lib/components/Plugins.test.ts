@@ -198,3 +198,37 @@ it.each([false, true])('stages the chosen listed version and excludes withdrawn 
 			url:first.repository,tag:'v1.2.0',version:'1.2.0',digest:first.digest}]));
 	} finally { await unmount(view); vi.unstubAllGlobals(); }
 });
+
+it('reveals a bookmarked managed package when the inventory loads', async () => {
+	const previousHash = window.location.hash;
+	window.location.hash = '#plugin-org.example%2Fstudio';
+	const previousScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+	const scroll = vi.fn();
+	Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+	vi.stubGlobal('fetch', async (url: string) => {
+		if (url === '/api/auth/status') return Response.json({ authenticated: true });
+		if (url.endsWith('/recovery')) return Response.json({
+			recovery_mode: false,
+			packages: [],
+			managed: ['org.example/other', 'org.example/studio'].map(id => ({ id, releases: {}, dependents: [] }))
+		});
+		return Response.json([]);
+	});
+	const root = document.createElement('div');
+	const component = mount(Plugins, { target: root });
+	try {
+		const heading = await vi.waitFor(() => {
+			const target = Array.from(root.querySelectorAll('h3')).find(h => h.textContent === 'org.example/studio');
+			expect(target).toBeDefined();
+			return target;
+		});
+		expect(scroll.mock.contexts).toEqual([heading]);
+		expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'center' });
+	} finally {
+		await unmount(component);
+		vi.unstubAllGlobals();
+		window.location.hash = previousHash;
+		if (previousScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previousScroll);
+		else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+	}
+});

@@ -136,23 +136,23 @@
   wait_for: document.querySelector('#idle-shutdown')
   wait: 400
 
-# Settings → Plugins — all three acquisition paths, available before a first sync.
+# Instance → Plugins — all three acquisition paths, available before a first sync.
 - output: docs/screenshots/settings-plugins.png
-  url: http://localhost:8080/settings?tab=plugins
+  url: http://localhost:8080/instance/plugins
   width: 1440
   wait_for: document.body.innerText.includes('Install from GitHub')
   wait: 400
 
-# Settings → Help — client URLs, common tasks, troubleshooting, docs.
+# Help — client URLs, common tasks, troubleshooting, docs.
 - output: docs/screenshots/settings-help.png
-  url: http://localhost:8080/settings?tab=help
+  url: http://localhost:8080/help
   width: 1440
   wait_for: document.body.innerText.includes('Connect a client')
   wait: 400
 
-# Settings → About — version, signed-in user, instance URL, project links.
+# About — version, signed-in user, instance URL, project links.
 - output: docs/screenshots/settings-about.png
-  url: http://localhost:8080/settings?tab=about
+  url: http://localhost:8080/about
   width: 1440
   wait_for: /v\d+\.\d+/.test(document.body.innerText) && document.body.innerText.includes('Instance URL')
   wait: 400
