@@ -1210,7 +1210,7 @@
 						onclick={startOauthFlow}
 						disabled={oauthBusy}
 						aria-busy={oauthBusy}
-						class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold text-[var(--color-on-accent,#fff)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+						class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold text-[var(--color-accent-ink)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 						style="background-color: var(--color-accent);"
 					>
 						{#if oauthBusy}
@@ -1783,7 +1783,7 @@
 											: 'bg-[var(--color-line)]'}"
 									>
 										<span
-											class="inline-block size-4 rounded-full bg-white shadow-sm transition {enabled
+											class="inline-block size-4 rounded-full bg-[var(--color-switch-thumb)] transition {enabled
 												? 'translate-x-[18px]'
 												: 'translate-x-0.5'}"
 										></span>
@@ -1971,7 +1971,7 @@
 									onclick={doClearCache}
 									disabled={clearingCache || deleteBlocked || deleting}
 									aria-busy={clearingCache}
-									class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+									class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 									style="background-color: var(--color-state-failed);"
 								>
 									{#if clearingCache}
@@ -2027,7 +2027,7 @@
 								onclick={doDelete}
 								disabled={deleting || deleteBlocked}
 								aria-busy={deleting}
-								class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
+								class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 								style="background-color: var(--color-state-failed);"
 							>
 								{#if deleting}
@@ -2061,7 +2061,7 @@
 		{#if toolChangesDirty}
 			<div class="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-4">
 				<div
-					class="pointer-events-auto mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--color-accent)] bg-[var(--color-elevated)] px-4 py-3 shadow-2xl"
+					class="pointer-events-auto mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--color-accent)] bg-[var(--color-elevated)] px-4 py-3"
 				>
 					<p class="text-xs text-[var(--color-ink-dim)]">
 						{#if collidingNames.size > 0}
@@ -2086,7 +2086,7 @@
 							type="button"
 							onclick={applyToolChanges}
 							disabled={toolEditsBlocked}
-							class="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+							class="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-ink)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
 						>
 							{applyingTools ? 'Applying…' : 'Apply changes'}
 						</button>

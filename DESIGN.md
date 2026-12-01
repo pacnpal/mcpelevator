@@ -103,6 +103,8 @@ components:
 
 # Design System: mcpelevator
 
+> The approved [control plane redesign](docs/design/direction.md) supersedes the original visual direction below. Use its paired themes, palette, typography, radii, navigation and elevator interactions for new console work.
+
 ## Overview
 
 **Creative North Star: "The Quiet Switchboard"**

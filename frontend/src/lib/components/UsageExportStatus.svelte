@@ -116,7 +116,7 @@
 				<button
 					type="submit"
 					disabled={busy}
-					class="rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
+					class="rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-medium text-[var(--color-accent-ink)] disabled:opacity-50"
 				>
 					Save
 				</button>
