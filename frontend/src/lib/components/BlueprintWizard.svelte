@@ -5,6 +5,7 @@
 	import ProcedureTemplate from './ProcedureTemplate.svelte';
 	import ProcedureSteps from './ProcedureSteps.svelte';
 	import { onMount, untrack } from 'svelte';
+	import { guardServerDraft } from '#lib/serverEditGuard.js';
 	import { goto } from '$app/navigation';
 	import { errorMessage, listServers } from '#lib/api.js';
 	import { label, submit, type AuthoringInput, type Edit, type Blueprint, type Plan, type Row, type RowProperty, type Scalar, type Simple } from '#lib/publication.js';
@@ -21,6 +22,9 @@
 	let plan = $state<Plan | null>(null);
 	let imports = $state(0);
 	let target = $state(untrack(() => workspace));
+	const snapshot = () => JSON.stringify([values, target]);
+	let published = untrack(snapshot);
+	guardServerDraft({ leaving: () => Boolean(edit) && snapshot() !== published });
 	let targets = $state<{id: string; name: string}[]>([]);
 	onMount(async () => {
 		if (blueprint.notebookProvider && !workspace) {
@@ -72,7 +76,9 @@
 		busy = true;
 		error = '';
 		try {
+			const submitted = snapshot();
 			const result = await submit<{ id: string }>(blueprint.id, 'commit', { preview_id: plan.preview_id });
+			published = submitted;
 			await goto(`/server/${result.id}${plan.detached?.required_env.length ? '/edit' : ''}`);
 		} catch (err) {
 			error = errorMessage(err);

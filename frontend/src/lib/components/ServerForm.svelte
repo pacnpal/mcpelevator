@@ -362,6 +362,24 @@
 	let accessOpen = $state(seed.runner === 'mcpelevator');
 
 	let envRows = $state<EnvRow[]>(seed.envRows);
+
+	// Compare editable values only, across all form tabs. A reverted change is clean.
+	export function draftSnapshot() {
+		return JSON.stringify([
+			name, slug, runner, command, argsText, runArgsText, pkg, extraArgsText,
+			transport, baseUrl, openapiDocument, specPasted, schemaSource, graphqlSchema, schemaUrl,
+			setupScript, oauth, oauthScopes, oauthClientId, oauthClientSecret, oauthClientMode,
+			oauthRemoveSecret, cwd, repoUrl, repoRef, postCloneScript, pinMcp1, mcpHttp,
+			restOpenapi, normalizeSchemaDialect, serializeClientRequests, attachStderrOnError,
+			idleTimeoutText, startTimeoutText, repoBuildTimeoutText, healthMode, healthTool,
+			healthArgsText, healthCommand, healthIntervalText, authProvider,
+			envRows.map(({key, value, secret}) => [key, value, secret])
+		]);
+	}
+	let baseline = untrack(draftSnapshot);
+	export function hasUnsavedChanges() { return draftSnapshot() !== baseline; }
+	export function markSaved(snapshot: string) { baseline = snapshot; }
+
 	let envSeq = seed.envRows.length;
 
 	// ---- Sync helpers ---------------------------------------------------------

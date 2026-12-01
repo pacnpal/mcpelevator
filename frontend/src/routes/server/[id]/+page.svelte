@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { on } from 'svelte/events';
 	import { goto } from '$app/navigation';
+	import { guardServerDraft } from '#lib/serverEditGuard.js';
 	import { page } from '$app/state';
 	import {
 		clearServerCache,
@@ -38,7 +40,6 @@
 	import ServerActionButton from '#lib/components/ServerActionButton.svelte';
 	import ServerLibrary from '#lib/components/ServerLibrary.svelte';
 	import ServerSkills from '#lib/components/ServerSkills.svelte';
-	let showSkills = $state(false);
 	import StatePill from '#lib/components/StatePill.svelte';
 	import ToolLabelModal from '#lib/components/ToolLabelModal.svelte';
 	import ToolRunner from '#lib/components/ToolRunner.svelte';
@@ -51,6 +52,24 @@
 	type LoadState = 'loading' | 'ready' | 'error';
 
 	const id = $derived(page.params.id ?? '');
+	const sections = ['Overview', 'Tools', 'Skills', 'Usage', 'Logs', 'Settings'] as const;
+	const section = $derived(
+		sections.find(name => name.toLowerCase() === page.url.searchParams.get('tab')) ?? 'Overview'
+	);
+	function sectionHref(name: typeof sections[number], hash = '') {
+		const url = new URL(page.url.href);
+		if (name === 'Overview') url.searchParams.delete('tab');
+		else url.searchParams.set('tab', name.toLowerCase());
+		url.hash = hash;
+		return url.pathname + url.search + url.hash;
+	}
+
+	let endpoints = $state<HTMLElement>();
+	const connectRequested = $derived(page.url.hash === '#connect');
+	$effect(() => {
+		// A direct link loads server data after the router has looked for the fragment.
+		if (connectRequested && endpoints) endpoints.scrollIntoView();
+	});
 
 	let server = $state<ServerDetail | null>(null);
 	let loadState = $state<LoadState>('loading');
@@ -145,31 +164,24 @@
 			(startup.phase !== 'readiness' || startup.attempt > 1 || graceOver)
 	);
 
-	// Going live is the payoff of the whole flow (add, start, copy URL), so a start
-	// this page watched happen ends in a "Ready" strip carrying the URL, instead of
-	// the startup panel just vanishing. Keyed by server id: clone reuses this page.
-	let watchedId = $state<string | null>(null);
-	let watchedStart = $state(false);
+	const ready = $derived(server?.state === 'running' && !activeStartup);
 	let readyShown = $state(false);
+	let revealDoors = $state(false);
+	let revealed = false;
+	let previousReadyId: string | null = null;
 	$effect(() => {
-		const id = server?.id ?? null;
-		if (id !== watchedId) {
-			watchedId = id;
-			watchedStart = false;
-			readyShown = false;
-		}
-		if (activeStartup) {
-			watchedStart = true;
-			readyShown = false;
-		} else if (watchedStart && server?.state === 'running') {
-			watchedStart = false;
-			readyShown = true;
-		} else if (watchedStart && server && server.state !== 'starting') {
-			watchedStart = false; // ended some other way (failed, stopped): no strip
+		// Depend on the stable ready state and id, not the polled server object.
+		const readyId = ready ? id : null;
+		if (readyId !== previousReadyId) {
+			previousReadyId = readyId;
+			readyShown = Boolean(readyId);
+			revealDoors = Boolean(readyId) && !revealed && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+			if (readyId) revealed = true;
 		}
 	});
-	const showReady = $derived(readyShown && server?.state === 'running');
-	const toolCount = $derived(server?.tools.length ?? 0);
+	const showReady = $derived(ready && readyShown);
+	const readyUrl = $derived(server?.urls.mcp ?? server?.urls.rest);
+	const toolCount = $derived(server?.tools_count ?? server?.tools.length ?? 0);
 	const reach = $derived(endpointReach(server?.urls.mcp));
 
 	// One polite line for assistive tech: the visual state changes (pill, panel,
@@ -276,13 +288,21 @@
 			(pendingOverrides !== null && !overridesEqual(pendingOverrides, baseOverrides))
 	);
 
+	guardServerDraft({
+		leaving: (to) => toolChangesDirty && !(to?.origin === page.url.origin &&
+			to.pathname === page.url.pathname && to.searchParams.get('tab') === 'tools'),
+		discard: revertToolChanges
+	});
+
 	// Drop staged edits when the viewed server changes (this component is reused across
 	// same-route navigations — clone, sidebar). Guarded so it doesn't loop on its own write.
+	let toolFilter = $state('');
 	let stagedForServerId: string | null = null;
 	$effect(() => {
 		const sid = server?.id ?? null;
 		if (sid !== stagedForServerId) {
 			stagedForServerId = sid;
+			toolFilter = '';
 			pendingDisabled = null;
 			pendingOverrides = null;
 			editing = null;
@@ -331,6 +351,13 @@
 			});
 		}
 		return rows;
+	});
+
+	const matchingTools = $derived.by(() => {
+		const query = toolFilter.trim().toLowerCase();
+		return toolRows.filter(({key, tool}) => [key, tool.name, tool.description,
+			effectiveOverrides[key]?.name, effectiveOverrides[key]?.description
+		].some(value => value?.toLowerCase().includes(query)));
 	});
 
 	// The name each row would be served as once applied. A rename that lands on a name
@@ -859,7 +886,7 @@
 
 	let usageForServerId: string | null = null;
 	$effect(() => {
-		const sid = server?.id ?? null;
+		const sid = section === 'Usage' ? server?.id ?? null : null;
 		if (sid === usageForServerId) return;
 		usageForServerId = sid;
 		usageStats = null;
@@ -997,22 +1024,40 @@
 		<!-- Header -->
 		<div class="flex flex-wrap items-start justify-between gap-4">
 			<div class="min-w-0">
-				<div class="flex items-center gap-3">
+				<div class="flex flex-wrap items-center gap-2">
 					<h1
 						class="truncate text-2xl font-semibold tracking-tight text-[var(--color-ink)]"
 					>
 						{server.name}
 					</h1>
 					<StatePill state={server.state} startupStatus={startup} />
+					<RunnerBadge runner={server.runner} />
 				</div>
 				<p class="mt-1 truncate font-mono text-sm text-[var(--color-ink-dim)]">
-					{server.slug}
+					{server.slug} · {server.owner_id ? `Owner ${server.owner_name || server.owner_id}` : 'Admin-owned'}
 				</p>
 			</div>
 
 			<div
 				class="grid w-full grid-cols-2 gap-2 *:justify-center sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end"
 			>
+				{#if server.enabled}
+					<!-- Only for a DESIRED server: a stopped one has no bridge to bounce, and its
+					     lifecycle control already offers Start. -->
+					<RestartButton
+						target={{ kind: 'server', id: server.id }}
+						bind:busy={restarting}
+						disabled={busy || cloning || deleting || applyingTools || oauthBusy || clearingCache}
+						onrestarted={(next) => {
+							// Same id guard as the action button: a summary that lands after a
+							// same-route navigation belongs to the server we just left.
+							if (!next || !server || next.id !== server.id) return;
+							mutationRevision += 1;
+							server = { ...server, ...next };
+						}}
+					/>
+				{/if}
+
 				<ServerActionButton
 					{server}
 					bind:busy
@@ -1028,38 +1073,46 @@
 					onerror={flashToast}
 				/>
 
-				{#if server.enabled}
-					<!-- Only for a DESIRED server: a stopped one has no bridge to bounce, and its
-					     primary action above is already Start. -->
-					<RestartButton
-						target={{ kind: 'server', id: server.id }}
-						bind:busy={restarting}
-						disabled={busy || cloning || deleting || applyingTools || oauthBusy || clearingCache}
-						onrestarted={(next) => {
-							// Same id guard as the action button: a summary that lands after a
-							// same-route navigation belongs to the server we just left.
-							if (!next || !server || next.id !== server.id) return;
-							mutationRevision += 1;
-							server = { ...server, ...next };
-						}}
-					/>
-				{/if}
+				<details class="relative">
+					<summary aria-label="More server actions" class="list-none cursor-pointer rounded-lg border border-line bg-surface px-3.5 py-2 text-center text-sm font-medium">More <span aria-hidden="true">▾</span></summary>
+					<div class="absolute right-0 z-40 mt-1 flex min-w-36 flex-col gap-1 rounded-lg border border-line bg-surface p-1 shadow-lg">
+						{#if server.runner !== 'mcpelevator' && server.runner !== 'publication'}
+							<button
+								type="button"
+								onclick={doClone}
+								disabled={cloning || busy || restarting || deleting || applyingTools || clearingCache}
+								aria-busy={cloning}
+								class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3.5 py-2 text-sm font-medium text-[var(--color-ink-muted)] transition hover:border-[var(--color-line-strong)] hover:text-[var(--color-ink)] disabled:cursor-wait disabled:opacity-70"
+							>
+								{#if cloning}
+									<svg class="size-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+										<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" stroke-opacity="0.25" />
+										<path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+									</svg>
+									Cloning
+								{:else}
+									<svg
+										class="size-4"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="9" y="9" width="11" height="11" rx="2" />
+										<path d="M5 15V5a2 2 0 0 1 2-2h10" />
+									</svg>
+									Clone
+								{/if}
+							</button>
+						{/if}
 
-				{#if server.runner !== 'mcpelevator' && server.runner !== 'publication'}
-					<button
-						type="button"
-						onclick={doClone}
-						disabled={cloning || busy || restarting || deleting || applyingTools || clearingCache}
-						aria-busy={cloning}
-						class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3.5 py-2 text-sm font-medium text-[var(--color-ink-muted)] transition hover:border-[var(--color-line-strong)] hover:text-[var(--color-ink)] disabled:cursor-wait disabled:opacity-70"
-					>
-						{#if cloning}
-							<svg class="size-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-								<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" stroke-opacity="0.25" />
-								<path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
-							</svg>
-							Cloning
-						{:else}
+						<a
+							href={`/server/${server.id}/edit`}
+							class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3.5 py-2 text-sm font-medium text-[var(--color-ink-muted)] transition hover:border-[var(--color-line-strong)] hover:text-[var(--color-ink)]"
+						>
 							<svg
 								class="size-4"
 								viewBox="0 0 24 24"
@@ -1070,33 +1123,14 @@
 								stroke-linejoin="round"
 								aria-hidden="true"
 							>
-								<rect x="9" y="9" width="11" height="11" rx="2" />
-								<path d="M5 15V5a2 2 0 0 1 2-2h10" />
+								<path d="M12 20h9" />
+								<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
 							</svg>
-							Clone
-						{/if}
-					</button>
-				{/if}
-
-				<a
-					href={`/server/${server.id}/edit`}
-					class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3.5 py-2 text-sm font-medium text-[var(--color-ink-muted)] transition hover:border-[var(--color-line-strong)] hover:text-[var(--color-ink)]"
-				>
-					<svg
-						class="size-4"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M12 20h9" />
-						<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-					</svg>
-					Edit
-				</a>
+							Edit
+						</a>
+					</div>
+				</details>
+				<a href={sectionHref('Overview', 'connect')} class="inline-flex items-center justify-center rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-ink">Connect</a>
 			</div>
 		</div>
 
@@ -1134,22 +1168,26 @@
 		{:else if showReady}
 			<!-- Same slot the startup panel held, so going live doesn't reflow the page. -->
 			<div
-				class="animate-rise-in relative z-20 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border px-4 py-3"
+				role="region" aria-label="Ready"
+				class="relative z-20 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border px-4 py-3"
 				style="border-color: color-mix(in oklab, var(--color-state-running) 35%, transparent); background-color: color-mix(in oklab, var(--color-state-running) 8%, transparent);"
 			>
+				{#if revealDoors}
+					<div class="ready-doors" aria-hidden="true"
+						onanimationend={() => revealDoors = false}
+						{@attach (node) => on(node, 'animationcancel', () => revealDoors = false)}></div>
+				{/if}
 				<div class="flex min-w-0 flex-col gap-0.5">
 					<p class="text-sm font-semibold text-[var(--color-ink)]">
 						Ready <span class="font-normal text-[var(--color-ink-muted)]"
 							>· {toolCount} tool{toolCount === 1 ? '' : 's'}</span
 						>
 					</p>
-					<p class="text-xs text-[var(--color-ink-muted)]">
-						Copy the URL, or add it straight to a client.
-					</p>
+					<p class="font-mono text-xs text-ink-muted [overflow-wrap:anywhere]">{readyUrl ?? 'No endpoint exposed.'}</p>
 				</div>
 				<div class="flex items-center gap-2">
-					<CopyButton value={server.urls.mcp} label="MCP" text="Copy URL" />
-					<CopyMenu {server} align="end" />
+					<CopyButton value={readyUrl ?? null} label={server.urls.mcp ? 'MCP' : 'REST'} text="Copy URL" />
+					{#if server.urls.mcp}<CopyMenu {server} align="end" />{/if}
 					<button
 						type="button"
 						onclick={() => (readyShown = false)}
@@ -1183,6 +1221,14 @@
 		{/if}
 
 
+		<nav aria-label="Server sections" class="flex flex-wrap gap-1 border-b border-line pb-2">
+			{#each sections as name}
+				<a href={sectionHref(name)} aria-current={section === name ? 'page' : undefined}
+					class="rounded-lg px-3 py-2 text-sm text-ink-muted hover:bg-surface-2 aria-[current=page]:bg-surface-2 aria-[current=page]:font-semibold aria-[current=page]:text-accent">{name}</a>
+			{/each}
+		</nav>
+
+		{#if section === 'Overview'}
 		<!-- Upstream OAuth: connect / status banner -->
 		{#if oauthState?.enabled}
 			{#if oauthState.needs_auth}
@@ -1282,7 +1328,7 @@
 		{/if}
 
 		<!-- Endpoints -->
-		<div
+		<div bind:this={endpoints} id="connect" tabindex="-1"
 			class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5"
 		>
 			<h2 class="text-sm font-semibold text-[var(--color-ink)]">Endpoints</h2>
@@ -1515,6 +1561,12 @@
 			{#key server.id + '/' + server.command}<DashboardSlots serverId={server.id} />{/key}
 		{/if}
 
+			{#key server.id}
+				<ServerLibrary serverId={server.id} running={server.state === 'running'} url={page.url} />
+			{/key}
+		{/if}
+
+		{#if section === 'Settings'}
 		<!-- Configuration -->
 		<div
 			class="flex flex-col gap-4 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5"
@@ -1601,22 +1653,17 @@
 			</div>
 		</div>
 
-		{#key server.id}
-			<nav aria-label="Server catalogs" class="flex gap-4 text-sm">
-				<button aria-pressed={!showSkills} onclick={() => showSkills = false}>Library</button>
-				<button aria-pressed={showSkills} onclick={() => showSkills = true}>Skills</button>
-			</nav>
-			{#if showSkills}
-				{#if server.state === 'running'}
-					<ServerSkills serverId={server.id} name={server.name} />
-				{:else}
-					<p class="text-sm">Start the Server to browse its skills.</p>
-				{/if}
-			{:else}
-				<ServerLibrary serverId={server.id} running={server.state === 'running'} url={page.url} />
-			{/if}
-		{/key}
+		{/if}
 
+		{#if section === 'Skills'}
+			{#if server.state === 'running'}
+				{#key server.id}<ServerSkills serverId={server.id} name={server.name} />{/key}
+			{:else}
+				<p class="text-sm">Start the Server to browse its skills.</p>
+			{/if}
+		{/if}
+
+		{#if section === 'Tools'}
 		<!-- Runtime tool data can belong to the previous process while startup is active. -->
 		{#if !activeStartup}
 			<div
@@ -1639,8 +1686,11 @@
 						(extra, unlisted names that still call it). Changes wait for
 						<strong>Apply</strong>, which restarts the server once.
 					</p>
+					<input type="search" aria-label="Filter tools" placeholder="Filter tools by name or description"
+						bind:value={toolFilter} class="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm sm:max-w-md" />
+					{#if matchingTools.length === 0}<p class="text-sm text-ink-muted">No matching tools.</p>{/if}
 					<ul class="flex flex-col divide-y divide-[var(--color-line)]">
-						{#each toolRows as { key, tool, enabled, discovered } (key)}
+						{#each matchingTools as { key, tool, enabled, discovered } (key)}
 							{@const override = effectiveOverrides[key] ?? {}}
 							{@const renamedTo = override.name?.trim() ?? ''}
 							<!-- The operator has staged CLEARING a saved description. `tool.description` is
@@ -1809,6 +1859,9 @@
 			/>
 		{/key}
 
+		{/if}
+
+		{#if section === 'Usage'}
 		<!-- Usage: what has actually been called, and what never has -->
 		<div
 			class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5"
@@ -1917,8 +1970,9 @@
 			{/if}
 		</div>
 
-		<!-- Logs -->
-		{#if !priorityLogs}
+		{/if}
+
+		{#if section === 'Logs'}
 			<LogViewer
 				serverId={server.id}
 				serverState={server.state}
@@ -1927,13 +1981,11 @@
 			/>
 		{/if}
 
-		{#if server.runner !== 'mcpelevator'}
-			<!-- Danger zone -->
+		{#if section === 'Settings' && server.runner !== 'mcpelevator'}
+			{#if hasCache}
 			<div
-				class="flex flex-col gap-3 rounded-[var(--radius-card)] border px-5 py-4"
-				style="border-color: color-mix(in oklab, var(--color-state-failed) 25%, var(--color-line));"
+				class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-line bg-surface px-5 py-4"
 			>
-				{#if hasCache}
 					{#if !confirmClearCache}
 						<div class="flex flex-wrap items-center justify-between gap-3">
 							<div>
@@ -1948,8 +2000,7 @@
 								type="button"
 								onclick={() => (confirmClearCache = true)}
 								disabled={deleteBlocked || deleting}
-								class="shrink-0 rounded-lg border px-3.5 py-2 text-sm font-medium transition active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50"
-								style="border-color: color-mix(in oklab, var(--color-state-failed) 40%, transparent); color: var(--color-state-failed);"
+								class="shrink-0 rounded-lg border border-line bg-surface text-ink-muted px-3.5 py-2 text-sm font-medium transition active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50"
 							>
 								Clear cache
 							</button>
@@ -1972,8 +2023,7 @@
 									onclick={doClearCache}
 									disabled={clearingCache || deleteBlocked || deleting}
 									aria-busy={clearingCache}
-									class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-[var(--color-on-failed)] transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
-									style="background-color: var(--color-state-failed);"
+									class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold border border-line-strong bg-surface-2 text-ink transition active:translate-y-px disabled:cursor-wait disabled:opacity-70"
 								>
 									{#if clearingCache}
 										<svg class="size-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1996,8 +2046,10 @@
 							</div>
 						</div>
 					{/if}
-					<div class="border-t border-[var(--color-line)]"></div>
-				{/if}
+					</div>
+			{/if}
+			<div class="flex flex-col gap-3 rounded-[var(--radius-card)] border px-5 py-4"
+				style="border-color: color-mix(in oklab, var(--color-state-failed) 25%, var(--color-line));">
 				{#if !confirmDelete}
 					<div class="flex flex-wrap items-center justify-between gap-3">
 						<div>
@@ -2115,3 +2167,35 @@
 		{/if}
 	{/if}
 </section>
+
+<style>
+	@media (prefers-reduced-motion: no-preference) {
+		.ready-doors {
+			position: absolute;
+			inset: 0;
+			z-index: 1;
+			overflow: hidden;
+			border-radius: inherit;
+			pointer-events: none;
+		}
+		.ready-doors::before, .ready-doors::after {
+			content: '';
+			position: absolute;
+			inset-block: 0;
+			width: 50%;
+			background: var(--color-surface-2);
+			animation: open-door 600ms cubic-bezier(.32, 0, .2, 1) both;
+		}
+		.ready-doors::before {
+			left: 0;
+			--travel: -101%;
+			clip-path: polygon(0 0, 100% 0, 100% 20%, calc(100% - 12px) 52%, calc(100% - 4px) 52%, calc(100% - 4px) 80%, 100% 80%, 100% 100%, 0 100%);
+		}
+		.ready-doors::after {
+			right: 0;
+			--travel: 101%;
+			clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 80%, 4px 80%, 4px 52%, 12px 52%, 0 20%);
+		}
+		@keyframes open-door { to { transform: translateX(var(--travel)); } }
+	}
+</style>
