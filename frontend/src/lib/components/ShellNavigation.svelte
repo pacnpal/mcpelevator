@@ -21,9 +21,9 @@
 			{ label: 'Activity', href: '/usage#activity' }
 		] },
 		{ label: 'Instance', items: [
-			{ label: 'Network', href: '/settings?tab=network', admin: true },
-			{ label: 'Server auth', href: '/settings?tab=auth', admin: true },
-			{ label: 'Runtime', href: '/settings?tab=runtime', admin: true },
+			{ label: 'Network', href: '/instance/network', admin: true },
+			{ label: 'Server auth', href: '/instance/server-auth', admin: true },
+			{ label: 'Runtime', href: '/instance/runtime', admin: true },
 			{ label: 'Plugins', href: '/settings?tab=plugins', admin: true }
 		] }
 	];

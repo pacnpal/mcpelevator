@@ -42,7 +42,11 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
   </tr>
   <tr>
     <td><img src="docs/screenshots/add-server.png" alt="Add a server form"><br><b>Add a server</b> — npx, uvx, a command, a remote URL, an OpenAPI document, or a GraphQL endpoint.</td>
-    <td><img src="docs/screenshots/settings.png" alt="Settings showing network access"><br><b>Settings</b> — network access, server auth, runtime and plugins.</td>
+    <td><img src="docs/screenshots/settings.png" alt="Network access controls"><br><b>Network</b> — review exposure, allowed hosts and console authentication.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/instance-server-auth.png" alt="Server authentication defaults and OAuth settings"><br><b>Server auth</b> — configure endpoint authentication and upstream OAuth.</td>
+    <td><img src="docs/screenshots/instance-runtime.png" alt="Runtime switches, idle shutdown and usage retention"><br><b>Runtime</b> — configure runners, idle shutdown and usage retention.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/tokens.png" alt="Tokens with server and group scopes"><br><b>Tokens</b> — create a scoped credential, copy its value once and revoke it.</td>

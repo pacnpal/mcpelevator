@@ -117,11 +117,23 @@
   wait_for: document.querySelector('#register')
   wait: 400
 
-# Network and the remaining Settings sections.
+# Instance settings.
 - output: docs/screenshots/settings.png
-  url: http://localhost:8080/settings?tab=network
+  url: http://localhost:8080/instance/network
   width: 1440
   wait_for: document.body.innerText.includes('Bind mode')
+  wait: 400
+
+- output: docs/screenshots/instance-server-auth.png
+  url: http://localhost:8080/instance/server-auth
+  width: 1440
+  wait_for: document.querySelector('#oauth-resource-server')
+  wait: 400
+
+- output: docs/screenshots/instance-runtime.png
+  url: http://localhost:8080/instance/runtime
+  width: 1440
+  wait_for: document.querySelector('#idle-shutdown')
   wait: 400
 
 # Settings → Plugins — all three acquisition paths, available before a first sync.

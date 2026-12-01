@@ -1,10 +1,18 @@
 <script lang="ts" generics="Draft extends object">
 	import { onMount, tick, type Snippet } from 'svelte';
+	import { getConsole } from '#lib/consoleAuth.js';
 	import { beforeNavigate } from '$app/navigation';
 	import type { InstanceForm } from './InstanceForm.svelte.js';
 	let { form, title, description, warning = '', children }: {
 		form: InstanceForm<Draft>; title: string; description: string; warning?: string; children: Snippet
 	} = $props();
+
+	const shell = getConsole();
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		await form.save(warning);
+		if (form.saved && !form.dirty) shell?.refreshSummary();
+	}
 
 	beforeNavigate(navigation => {
 		if (!form.dirty) return;
@@ -32,7 +40,7 @@
 			<p role="alert">{form.error}</p><button type="button" onclick={() => form.load()}>Try again</button>
 		{:else}<p role="status">Loading settings…</p>{/if}
 	{:else}
-		<form onsubmit={(e) => { e.preventDefault(); void form.save(warning); }} class="flex flex-col gap-4">
+		<form onsubmit={submit} class="flex flex-col gap-4 [&_[id]]:scroll-mt-32 md:[&_[id]]:scroll-mt-20">
 			<fieldset disabled={form.saving} class="min-w-0 divide-y divide-line rounded-xl border border-line bg-surface">
 				{@render children()}
 			</fieldset>

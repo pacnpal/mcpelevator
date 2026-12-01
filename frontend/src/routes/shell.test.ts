@@ -51,8 +51,8 @@ it.each([true, false])('gives the admin instance navigation with enforcement %s'
 		]);
 		expect(nav.querySelector('a[href="/users"]')?.textContent.trim()).toBe('Users 2');
 		expect(nav.querySelector('a[href="/sso"]')?.textContent.trim()).toBe('Single sign-on SSO Off');
-		for (const tab of ['network', 'auth', 'runtime', 'plugins']) {
-			expect(nav.querySelector(`a[href="/settings?tab=${tab}"]`)).toBeTruthy();
+		for (const href of ['/instance/network', '/instance/server-auth', '/instance/runtime', '/settings?tab=plugins']) {
+			expect(nav.querySelector(`a[href="${href}"]`)).toBeTruthy();
 		}
 	});
 });
