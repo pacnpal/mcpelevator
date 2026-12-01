@@ -6,6 +6,7 @@ import type { AuthUser } from './types';
 const key = Symbol('console');
 type ConsoleContext = {
 	readUser: () => AuthUser | null;
+	readControlPlaneEnforced: () => boolean | undefined;
 	refreshSummary: () => void;
 };
 export const setConsole = (context: ConsoleContext) => setContext(key, context);

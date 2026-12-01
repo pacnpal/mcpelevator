@@ -1,4 +1,5 @@
 import { request } from './api';
+import type { InstallOption } from './install';
 
 export const pluginPath = '/settings/plugins';
 const plugins = pluginPath;
@@ -75,3 +76,10 @@ export function setApproval(row: PluginReview) {
 
 export const recipesFor = (target: string) =>
 	request<ClientRecipe[]>(`${plugins}/recipes?target=${encodeURIComponent(target)}`);
+
+export async function recipeInstallOptions(target: string): Promise<InstallOption[]> {
+	const recipes = await recipesFor(target);
+	return recipes.map(recipe => ({
+		kind: 'json', group: 'Generic', label: recipe.id, value: JSON.stringify(recipe.config, null, 2)
+	}));
+}

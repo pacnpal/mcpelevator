@@ -38,6 +38,7 @@
 	let summaryRevision = $state(0);
 	setConsole({
 		readUser: () => auth?.user ?? null,
+		readControlPlaneEnforced: () => auth?.enforced,
 		refreshSummary: () => { summaryRevision += 1; }
 	});
 	const loggedIn = $derived(auth?.authenticated ?? false);
