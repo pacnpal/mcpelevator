@@ -78,6 +78,11 @@ Typical flows:
   "graphql: ..." line in get_server_logs. restart_server re-reads the schema.
 - Bulk add: import_servers with a standard {"mcpServers": {...}} config. Imported
   servers start disabled. Review them, then enable_server and wait_for_server.
+- Move servers between instances: export_servers (every server you can see, or
+  server_ids) returns an "mcpelevator.servers" document with each server's whole
+  config and plain env values. Secret values are never exported, only their
+  keys (withheld_env). Pass the document to import_servers on the other
+  instance, set the withheld secrets with update_server, then enable_server.
 - Hide or relabel a server's tools: update_server with disabled_tools or
   tool_overrides (keyed by the upstream tool name: name, description, and
   aliases, extra unlisted names that still call the tool, e.g. its old name).

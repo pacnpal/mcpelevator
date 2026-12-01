@@ -46,10 +46,17 @@ it.each(['user', 'role', 'navigation'])('drops the old review and stops remainin
 	let switched = false;
 	const attempted: string[] = [];
 	const firstPatch = Promise.withResolvers<Response>();
+	const oldExport = Promise.withResolvers<Response>();
+	const download = vi.fn(() => 'blob:inventory');
+	vi.stubGlobal('URL', class extends URL {
+		static createObjectURL = download;
+		static revokeObjectURL() {}
+	});
 	const oldPosture = Promise.withResolvers<Response>();
 	const oldUsage = Promise.withResolvers<Response>();
 	const report = (calls: number) => ({ servers: [], series: [], unhealthy_onsets: [], tool_calls: calls });
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/servers/export') return oldExport.promise;
 		if (init?.method === 'PATCH') {
 			attempted.push(url);
 			return firstPatch.promise;
@@ -71,6 +78,7 @@ it.each(['user', 'role', 'navigation'])('drops the old review and stops remainin
 		expect(button).toBeDefined(); button!.click(); await settle();
 	};
 	await vi.waitFor(() => expect(document.body.textContent).toContain('Private A'));
+	await click('Export all');
 	await click('Require a token');
 	await click('Confirm for 2 servers');
 	switched = true;
@@ -79,8 +87,10 @@ it.each(['user', 'role', 'navigation'])('drops the old review and stops remainin
 	await vi.waitFor(() => expect(document.querySelector('nav a[href="/tokens"]')!.textContent).toContain('8'));
 	firstPatch.resolve(Response.json(row('Private A', 'running')));
 	oldUsage.resolve(Response.json(report(999)));
+	oldExport.resolve(Response.json({ servers: [], omitted: [] }));
 	oldPosture.resolve(Response.json({ token_count: 999, posture: { public_url: 'old.example' } }));
 	await settle();
+	expect(download).not.toHaveBeenCalled();
 	expect(attempted).toEqual(['/api/servers/Private%20A?if_unprotected_running=true']);
 	expect(document.querySelector('main')!.textContent).not.toMatch(/Private A|Private B|999|old\.example|Protected/);
 	if (change !== 'navigation') {

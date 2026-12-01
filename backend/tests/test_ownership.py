@@ -73,6 +73,14 @@ def test_visibility_is_ownership_scoped():
             assert set(admin_rows) == {theirs["id"], mine["id"]}
             assert admin_rows[mine["id"]]["owner_name"] == "Mel"
 
+            # The same scope travels with portable downloads and imports.
+            member_export = client.get("/api/servers/export", headers=member).json()
+            assert [entry["name"] for entry in member_export["servers"]] == ["members server"]
+            admin_export = client.get("/api/servers/export", headers=admin).json()
+            assert {entry["name"] for entry in admin_export["servers"]} == {"members server", "admins server"}
+            imported = client.post("/api/servers/import", json=member_export, headers=member).json()["created"]
+            assert [(entry["owner_id"], entry["enabled"]) for entry in imported] == [(uid, False)]
+
             # Every per-server route 404s for a non-visible id — same as nonexistent.
             for method, path in [
                 ("get", f"/api/servers/{theirs['id']}"),
@@ -86,6 +94,8 @@ def test_visibility_is_ownership_scoped():
                 kwargs = {"json": {}} if method in ("patch",) else {}
                 r = getattr(client, method)(path, headers=member, **kwargs)
                 assert r.status_code == 404, (path, r.status_code)
+
+            client.delete(f"/api/servers/{imported[0]['id']}", headers=member)
 
             # Health mirrors visibility: summary is scoped, foreign slugs 404.
             slugs = [s["slug"] for s in client.get("/api/health/summary", headers=member).json()["servers"]]
