@@ -4,18 +4,20 @@ These PNGs are **generated, not hand-authored** — don't edit them by hand.
 
 They're captured by [shot-scraper](https://shot-scraper.datasette.io) against a
 locally-served instance seeded with a demo set of servers, so the dashboard shows
-real running / failed / stopped state instead of an empty first-run screen.
+the running bridges, stopped server, and real tool traffic. A separate empty instance supplies the first-client capture.
 
-| File | Page |
+| Capture | Page |
 | --- | --- |
-| `first-client.png` | First-run checklist on an empty installation |
-| `servers.png` | Dashboard — supervised servers with live state |
-| `servers-mobile.png` | Dashboard at phone width |
-| `add-server.png` | Add-a-server form |
-| `catalog-browse.png` | Catalog |
-| `catalog-search.png` | Catalog search results |
-| `usage.png` | Usage dashboard with seeded tool traffic |
-| `settings.png` | Access tokens + network security |
+| [First client](first-client.png) | Fresh administrator checklist on the second instance |
+| [Servers](servers.png), [dark](servers-dark.png), [phone](servers-mobile.png) | Fleet Overview and server rows |
+| [Server Overview](server-detail.png) | Memory's Ready strip, sections and client recipes |
+| [Add server](add-server.png) | Create a server |
+| [Catalog](catalog-browse.png), [search](catalog-search.png) | Browse the directory and search for GitHub |
+| [Groups](groups.png) | A group with its members expanded |
+| [Activity](activity.png), [Usage](usage.png) | Lifecycle events and measured tool traffic |
+| [Tokens](tokens.png), [Users](users.png), [Single sign-on](sso.png) | Access pages |
+| [Network](settings.png), [Server auth](instance-server-auth.png), [Runtime](instance-runtime.png), [Plugins](settings-plugins.png) | Instance settings |
+| [Help](settings-help.png), [About](settings-about.png) | Operator guidance and instance details |
 
 ## Regenerating
 
