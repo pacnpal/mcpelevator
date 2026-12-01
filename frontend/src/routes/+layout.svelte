@@ -22,6 +22,15 @@
 	import { toast, dismissToast, flashToast } from '#lib/toast.svelte.js';
 
 	let { children } = $props();
+	let main: HTMLElement;
+
+	function skipNavigation(event: MouseEvent) {
+		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+		// Keep the page's fragment and show its heading below the sticky header.
+		event.preventDefault();
+		main.focus({ preventScroll: true });
+		window.scrollTo(0, 0);
+	}
 
 	// Before the auth guard's first status check: a successful SSO callback just
 	// landed here, so a stored login token must not shadow the new Sign-in session.
@@ -145,6 +154,9 @@
 />
 
 <div class="flex min-h-[100dvh] flex-col">
+	<a href="#main-content" onclick={skipNavigation} class="fixed left-2 top-2 z-50 rounded-lg bg-surface px-3 py-2 text-sm font-semibold text-ink not-focus:sr-only">
+		Skip to main content
+	</a>
 	<header class="sticky top-0 z-40 flex min-h-14 flex-wrap items-center gap-2 border-b border-line bg-top-bar px-3 py-2 sm:gap-3 sm:px-5">
 		{#if auth?.user}
 			<button class="nav-item top-bar-control size-9 md:hidden" aria-label="Open navigation" onclick={openDrawer}>
@@ -214,7 +226,7 @@
 				{/if}
 			</dialog>
 		{/if}
-		<main class="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
+		<main bind:this={main} id="main-content" tabindex="-1" class="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
 			{#if page.url.pathname === '/'}
 				{#if homeViewer}
 					{#key homeViewer}{@render children()}{/key}

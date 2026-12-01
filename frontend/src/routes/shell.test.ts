@@ -30,6 +30,16 @@ afterEach(async () => {
 	summary = initialSummary;
 });
 
+it('offers a skip link to the main landmark before the console navigation', async () => {
+	render('admin');
+	await vi.waitFor(() => expect(document.querySelector('nav')).toBeTruthy());
+	const skip = document.querySelector<HTMLAnchorElement>('a, button, input, select, summary, textarea, [tabindex="0"]')!;
+	expect(skip.textContent.trim()).toBe('Skip to main content');
+	const main = document.getElementById(skip.hash.slice(1));
+	expect(main).toBe(document.querySelector('main'));
+	expect(main?.getAttribute('tabindex')).toBe('-1');
+});
+
 it('gives a signed-in member working navigation to their workloads, tokens and usage', async () => {
 	render('member');
 	await vi.waitFor(() => {
