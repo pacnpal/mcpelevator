@@ -64,6 +64,7 @@ class Controller(Model):
     title: Short
     fields: list[FormField] = Field(max_length=32)
     modes: dict[Key, Short] = Field(min_length=1, max_length=12)
+    hostnameOptionsFrom: Key | None = None
     oauth: OAuthBinding | None = None
     interval: int = Field(default=60, ge=15, le=3600)
 
@@ -72,6 +73,10 @@ class Controller(Model):
         if len(self.fields) != len({f.key for f in self.fields}):
             raise ValueError("Duplicate form field")
         parents = {f.key: f.dependsOn for f in self.fields if f.kind == "text"}
+        if self.hostnameOptionsFrom is not None and (
+            self.hostnameOptionsFrom not in parents or "publicHostname" in {f.key for f in self.fields}
+        ):
+            raise ValueError("Hostname discovery requires a text field and reserves the publicHostname choice key")
         for field in self.fields:
             parent = field.dependsOn
             seen = {field.key}

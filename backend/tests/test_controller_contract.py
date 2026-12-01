@@ -273,6 +273,9 @@ def test_dependent_options_contract_accepts_existing_and_independent_forms():
         {"key": "project", "label": "Project", "kind": "text", "dependsOn": "workspace"},
     ]
     assert Controller(**{**FORM, "fields": fields}).fields[1].dependsOn == "workspace"
+    assert Controller(**{**FORM, "fields": fields, "hostnameOptionsFrom": "project"}).hostnameOptionsFrom == "project"
+    with pytest.raises(ValidationError):
+        Controller(**{**FORM, "fields": fields, "hostnameOptionsFrom": "unknown"})
     for replacement in ({"dependsOn": "missing"}, {"dependsOn": "project"}, {"kind": "secret"}):
         invalid = [fields[0], {**fields[1], **replacement}]
         with pytest.raises(ValidationError):

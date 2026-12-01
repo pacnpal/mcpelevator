@@ -74,7 +74,7 @@ it('ignores a late poll and reloads a conflicting save using the current form sc
 
 it('connects before a hostname and scopes the unsaved choices to the selected parent', async () => {
 	const draft = {
-		form: {title:'Inventory', modes:{}, fields:[
+		form: {title:'Inventory', modes:{}, hostnameOptionsFrom:'workspace', fields:[
 			{key:'token', kind:'secret', label:'API token', stage:'connection'},
 			{key:'workspace', kind:'text', label:'Workspace', stage:'connection'},
 			{key:'project', kind:'text', label:'Project', stage:'connection', dependsOn:'workspace'}]},
@@ -109,9 +109,14 @@ it('connects before a hostname and scopes the unsaved choices to the selected pa
 		select(0,'a');
 		await vi.waitFor(() => expect(target.textContent).toContain('Alpha project'));
 		select(1,'p');
+		const host = target.querySelector<HTMLInputElement>('input[placeholder="mcp.example.com"]')!;
+		host.value = 'alpha.example.test';
+		host.dispatchEvent(new Event('input', {bubbles:true}));
+		flushSync();
 		select(0,'b');
 		await vi.waitFor(() => expect(target.textContent).toContain('Beta project'));
 		expect(target.textContent).not.toContain('Alpha project');
+		expect(host.value).toBe('');
 		expect(JSON.parse(api.request.mock.lastCall?.[1].body)).toEqual({revision:'r1',config:{workspace:'b'}});
 	} finally { await unmount(instance); }
 });

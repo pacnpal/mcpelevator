@@ -6,7 +6,7 @@
 	let { id }: { id: string } = $props();
 	type Field = { key: string; kind: 'text' | 'lines' | 'secret'; stage: string; label: string; hint: string; dependsOn?: string };
 	type Panel = {
-		form: { title: string; fields: Field[]; modes: Record<string, string>; oauth?: {label: string; scopes: string[]; optionalScopes: string[]} };
+		form: { title: string; fields: Field[]; hostnameOptionsFrom?: string; modes: Record<string, string>; oauth?: {label: string; scopes: string[]; optionalScopes: string[]} };
 		oauthConnected?: boolean;
 		registry: Record<string, { name: string; path: string }>;
 		hostname?: string; config?: Record<string,string>; targets?: Record<string,string>;
@@ -19,7 +19,7 @@
 	let options = $state<Options>({});
 	let manual = $state<Record<string, boolean>>({});
 	let discoveryMessage = $state('');
-	let progressive = $derived(panel?.form.fields.some(f => f.dependsOn));
+	let progressive = $derived(panel?.form.hostnameOptionsFrom || panel?.form.fields.some(f => f.dependsOn));
 	let connected = $derived(!!(panel?.oauthConnected || panel?.bound?.length));
 	let hostname = $state('');
 	let config = $state<Record<string,string>>({});
@@ -93,7 +93,9 @@
 				cleared.add(child.key);
 			}
 		}
-		if (cleared.size > 1 && revision) void operate('options');
+		const resetHost = !!panel.form.hostnameOptionsFrom && cleared.has(panel.form.hostnameOptionsFrom);
+		if (resetHost && !panel.hostname) hostname = '';
+		if ((cleared.size > 1 || resetHost) && revision) void operate('options');
 	}
 
 	async function operate(action: string) {
@@ -167,7 +169,9 @@
 		<fieldset class="grid gap-3 sm:grid-cols-2" disabled={busy}>
 			<legend class="sr-only">{stage}</legend>
 			{#if stage === 'connection' && (!progressive || connected || panel.hostname)}
-			<label>Public hostname<input class="block w-full rounded border p-2" bind:value={hostname} disabled={!!panel.hostname} placeholder="mcp.example.com" /></label>{/if}
+			<label>Public hostname<input class="block w-full rounded border p-2" bind:value={hostname} disabled={!!panel.hostname} placeholder="mcp.example.com" list={'hosts-'+id} />
+				<datalist id={'hosts-'+id}>{#each Object.entries(options.publicHostname ?? {}) as [value,label]}<option {value}>{label}</option>{/each}</datalist>
+			</label>{/if}
 			{#each panel.form.fields.filter(f => f.stage === stage && (!progressive || connected || panel?.hostname || f.kind === 'secret')) as field (field.key)}
 				<label>{field.label}
 					{#if field.kind === 'lines'}

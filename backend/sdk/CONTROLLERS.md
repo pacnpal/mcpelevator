@@ -111,4 +111,6 @@ These fields opt into credential-first setup in the dashboard. A revision-checke
 
 An administrator can POST `discovery/options` with `{"revision":"<saved revision>","config":{"workspace":"w1"}}`. The host dispatches the existing `discover` action with the draft field values, saved credentials and an empty hostname during initial setup. The worker can return `{"workspace":{"w1":"Research"},"project":{"p3":"Reports"}}` in its existing `choices` mapping. The response contains status, message and choices for this request. Discovery leaves exposure, form edits, approvals and ownership checkpoints unchanged. The host persists a rotated OAuth grant. Changing a parent clears descendant selections before loading new options. Operators can enter IDs manually with restricted credentials.
 
+A controller may also set `hostnameOptionsFrom` to a text field key. Changing that field refreshes discovery and clears an unsaved hostname. Return suggested public hostnames in the reserved `choices.publicHostname` map. Administrators can also enter a new hostname. An existing reservation remains fixed.
+
 Existing controllers without dependencies retain their setup flow and worker signature. Packages declaring dependent fields require a host with this additive capability. Earlier strict manifest parsers reject the new field at review.
