@@ -95,13 +95,17 @@ def test_blueprint_creates_disabled_server_on_existing_runner(client, wizard):
     )
 
 
-def test_listing_restored_bindings_never_changes_the_env_key(client, wizard, tmp_path):
+def test_listing_restored_bindings_never_changes_the_env_key(client, mount_blueprint, tmp_path):
     from cryptography.fernet import Fernet
     from sqlmodel import Session
 
     from app import sealed
     from app.db import get_engine, repo
 
+    mount_blueprint(grants=["server.plan"], worker=launch_worker(
+        "command", "echo", required_env=["FIXTURE_PROFILE"],
+    ))
+    approve(client).raise_for_status()
     server_id = commit(client, preview(client).json()).json()["id"]
     ordinary = client.post(SERVERS, json={
         "name": "Ordinary", "runner": "command", "command": "echo", "enabled": False,
@@ -110,16 +114,17 @@ def test_listing_restored_bindings_never_changes_the_env_key(client, wizard, tmp
     key = Fernet.generate_key()
     with Session(get_engine()) as session:
         row = repo.get_server(session, server_id)
-        row.env = {"Authorization": sealed.PREFIX + Fernet(key).encrypt(b"fixture").decode()}
+        row.env = {"FIXTURE_PROFILE": sealed.PREFIX + Fernet(key).encrypt(b"fixture").decode()}
         session.add(row)
         session.commit()
 
     def check(available):
         result = client.get(SERVERS)
         result.raise_for_status()
-        rows = {s["id"]: s["can_start"] for s in result.json()}
-        assert rows[server_id] is available
-        assert rows[ordinary] is True
+        rows = {s["id"]: s for s in result.json()}
+        assert rows[server_id]["can_start"] is available
+        assert rows[server_id]["requires_owner_token"] is not available
+        assert rows[ordinary]["can_start"] is True
 
     key_file = tmp_path / "env.key"
     check(False)

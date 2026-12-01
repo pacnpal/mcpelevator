@@ -265,13 +265,21 @@ def _set_enabled_visible(
         return service.set_enabled(session, server_id, enabled)
 
 
+def _requires_owner_token(server: Server) -> bool:
+    try:
+        return bool(profile_key(server))
+    except OSError:
+        # An unreadable legacy profile binding cannot establish anonymous access.
+        return True
+
+
 def _accepts_unauthenticated_requests(server: Server, provider: str, *, control_enforced: bool) -> bool:
     # Transport advertisement flags do not establish protection.
     return (
         server.enabled
         and provider == "none"
         and not (server.runner == BUILTIN_RUNNER and control_enforced)
-        and not profile_key(server)
+        and not _requires_owner_token(server)
     )
 
 
@@ -306,7 +314,7 @@ def _summary(server: Server, sup, session: Session, base: str, live=None) -> Ser
         auth=auth,
         no_auth_when_exposed=no_auth_when_exposed,
         accepts_unauthenticated_requests=current_no_auth,
-        requires_owner_token=bool(profile_key(server)),
+        requires_owner_token=_requires_owner_token(server),
         last_error=last_error,
         pid=pid,
         port=port,
@@ -479,7 +487,7 @@ def _can_start(
     try:
         _require_start_access(session, server, principal, load_approved)
         service.require_startable(session, server)
-    except (ValueError, HTTPException):
+    except (OSError, ValueError, HTTPException):
         return False
     return True
 

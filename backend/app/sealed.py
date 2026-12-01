@@ -49,7 +49,7 @@ def _opened(token: str) -> str | None:
     try:
         key = (get_settings().data_dir / "env.key").read_bytes()
         return Fernet(key).decrypt(token[len(PREFIX):].encode()).decode()
-    except (OSError, ValueError, InvalidToken):
+    except (FileNotFoundError, ValueError, InvalidToken):
         return None
 
 

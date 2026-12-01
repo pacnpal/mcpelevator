@@ -74,6 +74,28 @@ def test_a_soft_expired_session_gets_401_until_status_refreshes_it(idp):
     assert len(idp.refreshes) == 1
 
 
+def test_session_can_retry_after_a_temporary_env_key_read_failure(idp, monkeypatch):
+    from pathlib import Path
+
+    _user("ada@example.com")
+    with TestClient(app, raise_server_exceptions=False) as client:
+        _signed_in_ada(client, idp)
+        _age(soft=True)
+        read = Path.read_bytes
+
+        def unavailable(path):
+            if path.name == "env.key":
+                raise PermissionError("temporary fixture outage")
+            return read(path)
+
+        with monkeypatch.context() as outage:
+            outage.setattr(Path, "read_bytes", unavailable)
+            client.get("/api/auth/status", headers=LOOPBACK)
+
+        assert _status(client)["authenticated"] is True
+        assert len(idp.refreshes) == 1
+
+
 def test_each_refresh_sends_the_newest_refresh_token_once(idp):
     _user("ada@example.com")
     with TestClient(app) as client:
