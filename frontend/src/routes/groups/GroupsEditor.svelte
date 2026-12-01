@@ -171,14 +171,19 @@
 			: newGroupSelection.filter((x) => x !== id);
 	}
 
-	let groupsSequence = 0;
+	let pendingGroups: Promise<GroupInfo[]> | undefined;
 	async function refreshGroups(silent = false) {
-		const sequence = ++groupsSequence;
+		// Polls share the pending read. A completed edit starts a fresh authoritative read.
+		if (silent && pendingGroups) return;
+		const read = listGroups();
+		pendingGroups = read;
 		try {
-			const next = await listGroups();
-			if (sequence === groupsSequence) groups = next;
+			const next = await read;
+			if (pendingGroups === read) groups = next;
 		} catch (err) {
-			if (!silent && sequence === groupsSequence) flashToast(errorMessage(err));
+			if (!silent && pendingGroups === read) flashToast(errorMessage(err));
+		} finally {
+			if (pendingGroups === read) pendingGroups = undefined;
 		}
 	}
 
@@ -256,7 +261,7 @@
 		deletingGroup = name;
 		try {
 			await deleteGroup(name);
-			groupsSequence += 1; // Discard reads started before the deletion.
+			pendingGroups = undefined; // Discard reads started before the deletion.
 			onRegistryChange?.();
 			groups = groups.filter((g) => g.name !== name);
 		} catch (err) {

@@ -31,7 +31,8 @@ const summaries = servers.map((server): ServerSummary => ({
 
 let app: ReturnType<typeof mount> | undefined;
 
-function render(role: 'admin' | 'member' = 'admin', publicUrl = () => endpoint) {
+function render(role: 'admin' | 'member' = 'admin', publicUrl = () => endpoint,
+	readGroups?: () => Response | Promise<Response> | undefined) {
 	let groups = [group];
 	const groupPath = '/api/groups/research';
 	const responses: Record<string, unknown> = {
@@ -47,7 +48,7 @@ function render(role: 'admin' | 'member' = 'admin', publicUrl = () => endpoint) 
 				...(role === 'admin' ? { group_count: groups.length } : {})
 			});
 		}
-		if (url === '/api/groups') return Response.json(groups.map(row => ({...row, url: publicUrl()})));
+		if (url === '/api/groups') return readGroups?.() ?? Response.json(groups.map(row => ({...row, url: publicUrl()})));
 		if (url === '/api/settings/plugins/recipes?target=group%3Aresearch')
 			return Response.json([{id: 'example/studio', config: {transportUrl: publicUrl()}}]);
 		if (url === groupPath + '/restart' && init?.method === 'POST') {
@@ -87,6 +88,7 @@ afterEach(async () => {
 	app = undefined;
 	document.body.replaceChildren();
 	vi.unstubAllGlobals();
+	vi.useRealTimers();
 	HTMLElement.prototype.scrollIntoView = scrollIntoView;
 });
 
@@ -123,10 +125,43 @@ it('refreshes the displayed group URL and its open plugin menu after a Network c
 	}
 });
 
-it('replaces the ordered group members only after confirmation', async () => {
-	const fetch = render();
-	const writes = () => fetch.mock.calls.filter(([, init]) => init?.method === 'PUT');
+async function renderWithPendingGroupPoll() {
+	vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+	const pending = Promise.withResolvers<Response>();
+	const read = vi.fn<() => Response | Promise<Response> | undefined>();
+	const fetch = render('admin', undefined, read);
 	await vi.waitFor(() => expect(document.querySelector('main')!.textContent).toContain(endpoint));
+	read.mockClear();
+	read.mockReturnValueOnce(pending.promise);
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	async function finishPoll(rows = [group]) {
+		pending.resolve(Response.json(rows));
+		await vi.advanceTimersByTimeAsync(0);
+	}
+	return {fetch, read, finishPoll};
+}
+
+it('shows a slow group response across multiple polling intervals and retries after an error', async () => {
+	const {read, finishPoll} = await renderWithPendingGroupPoll();
+	const main = document.querySelector('main')!;
+	const updated = 'https://next.example/g/research/mcp';
+	const cleared = 'http://localhost/g/research/mcp';
+	await vi.advanceTimersByTimeAsync(2 * SLOW_POLL_MS);
+	await finishPoll([{...group, url: updated}]);
+	expect(main.textContent).toContain(updated);
+	expect(read).toHaveBeenCalledTimes(1);
+
+	read.mockResolvedValueOnce(new Response(null, {status: 503}));
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	expect(main.textContent).toContain(updated);
+	read.mockResolvedValueOnce(Response.json([{...group, url: cleared}]));
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	expect(main.textContent).toContain(cleared);
+});
+
+it('replaces the ordered group members only after confirmation', async () => {
+	const {fetch, finishPoll} = await renderWithPendingGroupPoll();
+	const writes = () => fetch.mock.calls.filter(([, init]) => init?.method === 'PUT');
 
 	clickButton('Edit group research');
 	await tick();
@@ -150,12 +185,13 @@ it('replaces the ordered group members only after confirmation', async () => {
 		})]]);
 		expect(document.querySelector('main')!.textContent).toContain('3 servers');
 	});
+	await finishPoll();
+	expect(document.querySelector('main')!.textContent).toContain('3 servers');
 });
 
 it('deletes a group only after confirmation and updates the navigation count', async () => {
-	const fetch = render();
+	const {fetch, finishPoll} = await renderWithPendingGroupPoll();
 	const writes = () => fetch.mock.calls.filter(([, init]) => init?.method === 'DELETE');
-	await vi.waitFor(() => expect(document.querySelector('main')!.textContent).toContain(endpoint));
 
 	clickButton('Delete group research');
 	await vi.waitFor(() => expect(document.querySelector('main')!.textContent).toContain('revokes tokens'));
@@ -172,6 +208,8 @@ it('deletes a group only after confirmation and updates the navigation count', a
 		expect(document.querySelector('main')!.textContent).toContain('No groups yet');
 		expect(document.querySelector('nav a[href="/groups"]')!.textContent?.trim()).toMatch(/Groups\s+0/);
 	});
+	await finishPoll();
+	expect(document.querySelector('main')!.textContent).toContain('No groups yet');
 });
 
 it('restricts a member deep link before requesting privileged group data', async () => {
