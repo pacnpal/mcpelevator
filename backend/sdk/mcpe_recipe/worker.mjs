@@ -13,7 +13,7 @@ for (;;) {
   if (method === 'initialize' && params.versions.includes('blueprint/1')) {
     const result = {version: 'blueprint/1'};
     const supported = ['workflow.config@1'];
-    if (typeof reconcile === 'function') supported.push('exposure.controller@1', 'exposure.continuation@1');
+    if (typeof reconcile === 'function') supported.push('exposure.controller@1');
     const selected = (params.features ?? []).filter(f => supported.includes(f));
     if (selected.length) result.features = selected;
     writeFrame({id, result});
