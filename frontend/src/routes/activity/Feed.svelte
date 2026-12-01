@@ -3,6 +3,8 @@
 	import { errorMessage, request } from '#lib/api.js';
 	import { SLOW_POLL_MS } from '#lib/startup.js';
 
+	const LIVE_WINDOW = 100;
+
 	type Event = {
 		id: string; cursor: number; label: string; category: string; occurred_at: string;
 		server_id: string | null; server_name: string | null; subject_id: string | null;
@@ -47,10 +49,9 @@
 		return request<Page>('/activity?' + query, { signal: controller.signal });
 	}
 
-	function merge(incoming: Event[]) {
-		const unique = new Map(events.map(event => [event.id, event]));
-		for (const event of incoming) unique.set(event.id, event);
-		events = [...unique.values()].sort((a, b) => b.cursor - a.cursor);
+	function ordered(rows: Event[]) {
+		const unique = new Map(rows.map(event => [event.id, event]));
+		return [...unique.values()].sort((a, b) => b.cursor - a.cursor);
 	}
 
 	function changedScope(page: Page) {
@@ -75,16 +76,25 @@
 				page = await read(null, null);
 				changedScope(page);
 			}
-			const incoming = [...page.events];
-			// Keep the original high-water mark until the whole burst is present.
-			// A failed intermediate read will retry the same range on the next tick.
-			if (head === null) before = page.next_before;
-			else while (page.next_before !== null) {
-				page = await read(page.next_before, head);
-				if (changedScope(page)) return;
-				incoming.push(...page.events);
+			if (head === null) {
+				before = page.next_before;
+				if (page.events.length) events = page.events;
+			} else if (page.events.length) {
+				// Only an explicit older-page request expands the automatic window.
+				const capacity = Math.max(LIVE_WINDOW, events.length);
+				const incoming = [...page.events];
+				while (page.next_before !== null && incoming.length < capacity) {
+					page = await read(page.next_before, head);
+					if (changedScope(page)) return;
+					incoming.push(...page.events);
+				}
+				// A burst larger than the window leaves a gap before the old rows.
+				// Resume from the last displayed cursor to reach every trimmed row.
+				const gap = page.next_before !== null;
+				const rows = ordered(gap ? incoming : [...incoming, ...events]);
+				events = rows.slice(0, capacity);
+				if (gap || rows.length > capacity) before = events.at(-1)!.cursor;
 			}
-			merge(incoming);
 			error = '';
 		} catch (err) {
 			if (!controller.signal.aborted) error = errorMessage(err);
@@ -100,7 +110,7 @@
 		try {
 			const page = await read(before, null);
 			if (changedScope(page)) return;
-			merge(page.events);
+			if (page.events.length) events = ordered([...events, ...page.events]);
 			before = page.next_before;
 			error = '';
 		} catch (err) {

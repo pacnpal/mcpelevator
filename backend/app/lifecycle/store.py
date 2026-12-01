@@ -14,6 +14,7 @@ from app.util import new_id
 MAX_ATTEMPTS = 3
 SUBSCRIBER_ID = 1
 LOCAL_HISTORY_LIMIT = 10_000
+ADVERSE_STATES = ("failed", "unhealthy")
 
 
 class LifecycleEvent(SQLModel, table=True):
@@ -78,6 +79,25 @@ def record_change(
     ))
 
 
+def _is_recovery(session: Session, server_id: str, generation: int, previous_state: str) -> bool:
+    """A running observation closes a failure directly or via a single observed retry."""
+    if previous_state not in (*ADVERSE_STATES, "starting"):
+        return False
+    history = session.exec(
+        select(LifecycleEvent.state, LifecycleEvent.previous_state)
+        .where(LifecycleEvent.server_id == server_id,
+               LifecycleEvent.owner_generation == generation, LifecycleEvent.state != "")
+        .order_by(LifecycleEvent.cursor.desc()).limit(2)
+    ).all()
+    if not history or history[0].state != previous_state:
+        return False
+    if previous_state in ADVERSE_STATES:
+        return True
+    # The transition into starting must follow an actual failure in this scope.
+    return (len(history) == 2 and history[0].previous_state == history[1].state
+            and history[1].state in ADVERSE_STATES)
+
+
 def record_transition(
     session: Session, server_id: str, previous_state: str, state: str, at: datetime,
 ) -> None:
@@ -88,7 +108,9 @@ def record_transition(
     session.flush()
     generation = session.exec(select(Server.owner_generation).where(Server.id == server_id)).first()
     if generation is not None:
+        recovered = state == "running" and _is_recovery(session, server_id, generation, previous_state)
         _append(session, LifecycleEvent(
+            kind="recovered" if recovered else "transition",
             owner_generation=generation, deliver=bool(get_settings().lifecycle_subscriber_url),
             server_id=server_id, previous_state=previous_state, state=state, occurred_at=at,
         ))

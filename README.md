@@ -584,7 +584,9 @@ caller can see — a member's totals sum over the servers they own, never the wh
 
 Open **Observability → Activity** for timestamped server changes, configuration saves,
 and user or token changes. The category and server filters can be bookmarked.
-Each server detail page links to its filtered feed. Members see events recorded
+Each server detail page links to its filtered feed. The live view keeps up to
+100 recent events automatically. Select **Load older events** to expand that window.
+Members see events recorded
 during their current ownership of a server. Admins can also see instance events,
 deleted servers and lifecycle records from before ownership tracking began.
 

@@ -2436,6 +2436,7 @@ def update_server(
     # below would run on a stale snapshot that no longer describes the final row.
     # Re-read from the DB now that we hold the write lock.
     session.refresh(server)
+    before = {key: getattr(server, key) for key in _MUTABLE_FIELDS | {"slug"}}
     if server.runner == "publication":
         for field in ("runner", "command", "args", "env", "cwd", "setup_script", "repo_url"):
             if field in changes and changes[field] != getattr(server, field):
@@ -2631,7 +2632,7 @@ def update_server(
         session.rollback()
         raise
     server.config_hash = compute_hash(server)  # recompute -> drives idempotent reconcile
-    if changes:
+    if changes and any(getattr(server, key) != value for key, value in before.items()):
         record_change(session, "config_saved", server)
     return repo.save_server(session, server)
 

@@ -86,3 +86,40 @@ it('drops a displayed server when a live read reports a changed ownership scope'
 	await vi.waitFor(() => expect(document.body.textContent).toContain('No activity yet'));
 	expect(document.body.textContent).not.toContain('Visible before transfer');
 });
+
+it('bounds an automatic burst and pages across the trimmed boundary without gaps', async () => {
+	vi.useFakeTimers();
+	let newest = 50;
+	let liveReads = 0;
+	render('/activity', params => {
+		const after = Number(params.get('after') || 0);
+		const top = Math.min(newest, Number(params.get('before') || newest + 1) - 1);
+		const bottom = Math.max(after + 1, top - 49);
+		const events = Array.from({ length: Math.max(0, top - bottom + 1) }, (_, i) =>
+			event(top - i, 'Change ' + (top - i))
+		);
+		if (after) liveReads++;
+		return { events, next_before: bottom > after + 1 ? bottom : null, scope_key: 'same' };
+	});
+	const labels = () => Array.from(document.querySelectorAll('li strong'), el => el.textContent);
+	await vi.waitFor(() => expect(labels()).toHaveLength(50));
+	newest = 350;
+	await vi.advanceTimersByTimeAsync(5000);
+	await vi.waitFor(() => expect(labels()[0]).toBe('Change 350'));
+	expect(labels()).toHaveLength(100);
+	expect(liveReads).toBe(2);
+	async function older(length: number) {
+		const control = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Load older'));
+		expect(control).toBeDefined();
+		control!.click();
+		await vi.waitFor(() => expect(labels()).toHaveLength(length));
+	}
+	await older(150);
+	newest = 352;
+	await vi.advanceTimersByTimeAsync(5000);
+	await vi.waitFor(() => expect(labels()[0]).toBe('Change 352'));
+	expect(labels()).toHaveLength(150);
+	for (const length of [200, 250, 300, 350, 352]) await older(length);
+	expect(labels()).toEqual(Array.from({ length: 352 }, (_, i) => 'Change ' + (352 - i)));
+	expect(document.body.textContent).not.toContain('Load older');
+});

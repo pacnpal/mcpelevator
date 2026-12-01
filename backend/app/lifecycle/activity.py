@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 from app.auth.principal import Principal, current_principal
 from app.db import get_session
 from app.db.models import Server
-from app.lifecycle.store import LifecycleEvent
+from app.lifecycle.store import ADVERSE_STATES, LifecycleEvent
 
 router = APIRouter()
 Category = Literal["lifecycle", "health", "config", "access"]
@@ -71,12 +71,11 @@ def activity(
     principal: Principal = Depends(current_principal),
 ):
     event = LifecycleEvent
-    adverse = ("failed", "unhealthy")
     event_category = case(
         (event.kind == "config_saved", "config"),
         (event.kind.in_(ACCESS), "access"),
-        (event.state.in_(adverse), "health"),
-        ((event.state == "running") & event.previous_state.in_(adverse), "health"),
+        (event.state.in_(ADVERSE_STATES), "health"),
+        (event.kind == "recovered", "health"),
         else_="lifecycle",
     )
     query = select(event, Server.name, event_category).outerjoin(

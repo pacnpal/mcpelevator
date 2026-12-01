@@ -217,3 +217,94 @@ def test_legacy_outbox_survives_local_history_pruning(monkeypatch, tmp_path):
             assert local.get("/api/lifecycle-subscriber").json()["pending"] == 1
     finally:
         get_settings.cache_clear()
+
+
+def test_unchanged_server_save_does_not_repeat_config_activity(client):
+    sid = server(client, "Before")
+    path = "/api/servers/" + sid
+    for _ in range(2):
+        client.patch(
+            path, json={"name": "After", "disabled_tools": ["z", "a", "z"]}
+        ).raise_for_status()
+    events = client.get("/api/activity", params={"category": "config", "server_id": sid}).json()[
+        "events"
+    ]
+    assert [row["label"] for row in events] == ["Configuration saved"]
+
+
+def test_resending_instance_settings_preserves_the_config_cursor(client):
+    patch = {"allowed_hosts": ["api.example", "api.example"], "idle_timeout_s": 125}
+    client.patch("/api/settings", json=patch).raise_for_status()
+    path = "/api/activity?category=config"
+    snapshot = client.get(path).json()
+    client.patch("/api/settings", json=patch).raise_for_status()
+    assert client.get(path).json() == snapshot
+
+
+def test_user_group_membership_saves_record_one_config_change_per_edit(client):
+    member = client.post("/api/users", json={"name": "Group observer", "role": "member"}).json()
+    token = client.post(f"/api/users/{member['id']}/credentials").json()["token"]
+    feed = "/api/activity?category=config"
+    start = client.get(feed).json()["events"][0]["cursor"]
+    for members in ([], [], "*"):
+        client.put("/api/groups/operations", json={"members": members}).raise_for_status()
+    client.delete("/api/groups/operations").raise_for_status()
+    events = client.get("/api/activity", params={"category": "config", "after": start}).json()["events"]
+    assert [(row["label"], row["server_id"]) for row in events] == [
+        ("Configuration saved", None)
+    ] * 3
+    # Also covers the instance setting saved by the enforcement fixture.
+    assert client.get(feed, headers={"authorization": "Bearer " + token}).json()["events"] == []
+
+
+def test_recovery_requires_an_observed_failure_in_the_same_ownership_period(client):
+    from sqlmodel import Session
+    from app.db import get_engine, repo
+
+    user = client.post("/api/users", json={"name": "Next owner", "role": "member"}).json()
+    # One simulated observer owns this fixture. Stop the live reconciler before
+    # driving its public runtime persistence entry point.
+    client.portal.call(client.app.state.supervisor.shutdown)
+    sid = server(client, "Observed")
+    scope = {"category": "health", "server_id": sid}
+
+    def states(*values):
+        with Session(get_engine()) as session:
+            for value in values:
+                repo.upsert_runtime(session, sid, state=value)
+
+    states("failed", "starting", "running", "running")
+    states("unhealthy", "starting", "running")
+    states("unhealthy", "running")
+    states("failed", "stopped", "starting", "running")
+    states("unhealthy")
+    client.patch("/api/servers/" + sid, json={"owner_id": user["id"]}).raise_for_status()
+    states("starting", "running", "failed")
+    client.patch("/api/servers/" + sid, json={"owner_id": None}).raise_for_status()
+    states("running")
+    rows = list(reversed(client.get("/api/activity", params=scope).json()["events"]))
+    assert [(row["label"], row["previous_state"]) for row in rows] == [
+        ("Server failed", "stopped"),
+        ("Server recovered", "starting"),
+        ("Server unhealthy", "running"),
+        ("Server recovered", "starting"),
+        ("Server unhealthy", "running"),
+        ("Server recovered", "unhealthy"),
+        ("Server failed", "running"),
+        ("Server unhealthy", "running"),
+        ("Server failed", "running"),
+    ]
+
+
+def test_usage_export_config_save_is_sanitized_and_idempotent(client):
+    feed = "/api/activity?category=config"
+    start = client.get(feed).json()["events"][0]["cursor"]
+    payload = {"url": "https://example.test/fixture", "bearer_token": "fixture-only-token"}
+    for _ in range(2):
+        client.put("/api/usage/export", json=payload).raise_for_status()
+    for _ in range(2):
+        client.delete("/api/usage/export").raise_for_status()
+    result = client.get("/api/activity", params={"category": "config", "after": start})
+    assert [row["label"] for row in result.json()["events"]] == ["Configuration saved"] * 2
+    assert payload["url"] not in result.text
+    assert payload["bearer_token"] not in result.text

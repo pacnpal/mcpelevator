@@ -7,7 +7,7 @@ and the reconciler read freely, but mutate only via these functions.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -465,6 +465,23 @@ def setting_get(session: Session, key: str, default: Any = None) -> Any:
     if row is None:
         return default
     return json.loads(row.value)
+
+
+def record_config_save(
+    session: Session, keys: Iterable[str], *, defaults: dict | None = None, extra_change: bool = False,
+) -> None:
+    """In the settings write guard, compare staged operator settings to the committed values."""
+    if not extra_change:
+        baseline = {key: (defaults or {}).get(key) for key in keys}
+        query = select(Setting.key, Setting.value).where(Setting.key.in_(baseline))
+
+        def snapshot(s: Session) -> dict:
+            return {**baseline, **{key: json.loads(value) for key, value in s.exec(query)}}
+
+        with Session(session.get_bind()) as committed:
+            if snapshot(session) == snapshot(committed):
+                return
+    record_change(session, "config_saved")
 
 
 def setting_set_many(

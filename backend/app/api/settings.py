@@ -16,8 +16,7 @@ from app.auth.control_plane import (
     would_lock_out,
 )
 from app.auth.principal import Principal, require_admin
-from app.db import get_engine, get_session
-from app.lifecycle.store import record_change
+from app.db import get_engine, get_session, repo
 from app.plugins.policy_routes import router as policy_router
 from app.plugins.preview import router as blueprint_router
 from app.plugins.router import router as plugins_router
@@ -124,8 +123,7 @@ async def update_settings(
         elif not principal_mod.admin_now(s, principal):
             raise HTTPException(status_code=403, detail="admin role required")
 
-        if changes or toggled:
-            record_change(s, "config_saved")
+        repo.record_config_save(s, changes, defaults=runtime_settings.DEFAULTS, extra_change=bool(toggled))
 
     auth_changed = "default_auth_provider" in changes
     try:

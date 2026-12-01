@@ -403,3 +403,17 @@ async def test_draft_discovery_rejects_state_writes(ready_controller, monkeypatc
     result = await controllers.run("org.example/test", action="discover", force=True, draft_config={})
     assert result["status"] == "retry" and result["choices"] == {}
     assert "secret" not in result["message"] and row == before
+
+
+def test_activity_records_controller_setup_but_not_a_reverification(continuation_controller):
+    identity, client = continuation_controller
+    path = "/api/settings/plugins/" + identity + "/controller"
+    with client:
+        feed = "/api/activity?category=config"
+        history = client.get(feed).json()["events"]
+        # This installation contains the initial package approval and its first setup.
+        assert [event["label"] for event in history] == ["Configuration saved"] * 2
+        detail = client.get(path).json()
+        client.put(path, json={"hostname": "inventory.example", "targets": {}, "config": {},
+                               "revision": detail["revision"]}).raise_for_status()
+        assert client.get(feed).json()["events"] == history

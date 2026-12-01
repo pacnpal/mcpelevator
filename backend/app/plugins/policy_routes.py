@@ -8,6 +8,7 @@ from sqlmodel import Session
 
 from app.auth.principal import Principal, admin_now, require_admin
 from app.db import get_session, repo
+from app.lifecycle.store import record_change
 from app.plugins.blueprints import WireModel, packages
 from app.plugins.tool_policy import PolicyPackage
 from app.registry import service
@@ -68,5 +69,6 @@ def bind(server_id: str, body: Selection, session: Database, principal: Admin):
         session.flush()
         if not admin_now(session, principal):
             raise HTTPException(403, "Admin role required")
+        record_change(session, "config_saved", server)
         repo.save_server(session, server)
         return _pins(selected)

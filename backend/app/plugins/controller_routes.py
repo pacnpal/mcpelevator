@@ -9,6 +9,7 @@ from uuid import uuid4
 from app import sealed
 from app.auth.principal import Principal, admin_now, require_admin
 from app.db import get_engine, repo
+from app.lifecycle.store import record_change
 from app.plugins import controller_oauth
 from app.plugins import controllers as engine
 from app.plugins.controller_contract import Host, Key, Model, Short
@@ -100,23 +101,26 @@ async def configure(
                 or not set(setup.targets.values()) <= form.modes.keys()
             ):
                 raise HTTPException(422, "Unknown field, target or mode")
+            bindings = dict(row.get("bindings", {}))
+            for key, value in setup.credentials.items():
+                if value and value != sealed.unseal(bindings.get(key)):
+                    bindings[key] = sealed.seal(value)
+            intent = {
+                "hostname": setup.hostname, "config": setup.config, "targets": setup.targets,
+                "generations": {k: registry[k]["generation"] for k in setup.targets},
+                "bindings": bindings, "digest": item.digest,
+            }
+            changed = any(row.get(key) != value for key, value in intent.items())
             if not form.oauth or setup.credentials.get(form.oauth.binding):
+                changed = changed or bool(row.get("oauthGrant"))
                 row.pop("oauthGrant", None)
                 row.pop("oauthDigest", None)
                 row.pop("oauthRequired", None)
             row.update(
-                hostname=setup.hostname,
-                config=setup.config,
-                targets=setup.targets,
-                generations={k: registry[k]["generation"] for k in setup.targets},
-                bindings={
-                    **row.get("bindings", {}),
-                    **{k: sealed.seal(v) for k, v in setup.credentials.items() if v},
-                },
+                **intent,
                 choices={},
                 routes={},
                 recipes={},
-                digest=item.digest,
                 revision=uuid4().hex,
                 review="",
                 next=0,
@@ -128,6 +132,8 @@ async def configure(
                 hosts[setup.hostname] = identity
             if not admin_now(session, admin):
                 raise HTTPException(403, "Admin role required")
+            if changed:
+                record_change(session, "config_saved")
             repo.setting_set_many(
                 session, {engine.HOSTS: hosts, engine.PREFIX + identity: row}
             )
