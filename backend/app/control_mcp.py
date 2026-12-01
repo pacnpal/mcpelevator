@@ -443,10 +443,21 @@ def build(app: FastAPI) -> "_Gate":
         """Copy a server's configuration into a new, disabled server."""
         return await api("POST", f"/api/servers/{_seg(server_id)}/clone", json={"name": name})
 
+    @mcp.tool(annotations=_READ)
+    async def export_servers(server_ids: Optional[list[str]] = None) -> Any:
+        """Export servers (all you can see, or just ``server_ids``) as an
+        ``{"format": "mcpelevator.servers", ...}`` document: each server's full config
+        and plain env values. Secret values are withheld (their keys listed under
+        ``withheld_env``). The built-in server is never exported; servers that can't be
+        (reviewed tool policies, published servers) are listed under ``omitted``. Feed
+        it back to ``import_servers``."""
+        return await api("GET", "/api/servers/export", params={"ids": server_ids or []})
+
     @mcp.tool(annotations=_ADD)
     async def import_servers(config: dict) -> Any:
         """Bulk-create from a standard ``{"mcpServers": {...}}`` config (as used by
-        Claude Desktop and others). Imported servers start disabled."""
+        Claude Desktop and others), or from an ``export_servers`` document. Imported
+        servers start disabled; ``warnings`` names the secrets each one still needs."""
         return await api("POST", "/api/servers/import", json=config)
 
     @mcp.tool(annotations=_ADD)

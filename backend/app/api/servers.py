@@ -72,7 +72,7 @@ from app.plugins.comparison_jobs import comparison_key
 from app.plugins.serving_policy import visible_tools
 from app.plugins import detached, publication
 from app.util import host_only
-from app.registry import service
+from app.registry import portable, service
 from app.registry import settings as runtime_settings
 
 router = APIRouter()
@@ -417,6 +417,28 @@ async def list_servers(
     base = copy_base_url(request)
     servers = policy.visible_servers(principal, repo.list_servers(session))
     return [_summary(s, sup, session, base) for s in servers]
+
+
+@router.get("/servers/export", response_model=portable.ServerExport)
+def export_servers(
+    response: Response,
+    ids: list[str] | None = Query(default=None),
+    session: Session = Depends(get_session),
+    principal: Principal = Depends(current_principal),
+):
+    """Every server the caller can see (or just ``ids``) in mcpelevator's own export
+    format. Secret values are left out and named under ``withheld_env``; re-import the
+    document with ``POST /servers/import``."""
+    servers = policy.visible_servers(principal, repo.list_servers(session))
+    if ids:
+        wanted = set(ids)
+        servers = [s for s in servers if s.id in wanted]
+        missing = wanted - {s.id for s in servers}
+        if missing:
+            raise HTTPException(404, "server not found")
+    # Scoped to who asked (a member sees only their own servers).
+    response.headers["Cache-Control"] = "no-store"
+    return portable.export_servers(servers)
 
 
 @router.get("/servers/{server_id}/definition", response_model=detached.Definition)
@@ -1360,7 +1382,8 @@ async def import_servers(
     session: Session = Depends(get_session),
     principal: Principal = Depends(current_principal),
 ):
-    """Bulk-create from a standard mcpServers JSON config. Imported servers are
+    """Bulk-create from a standard mcpServers JSON config, or from a document
+    ``GET /servers/export`` wrote (told apart by its ``format``). Imported servers are
     disabled by default — the user reviews, then enables. The importer owns every
     created row; local-runner entries a restricted member may not create land in
     ``skipped`` (per entry), so their remote entries still import."""
@@ -1371,7 +1394,11 @@ async def import_servers(
         with service.config_write_lock():
             session.expire_all()
             fresh = _fresh(session, principal)
-            return service.import_mcp_servers(
+            importer = (
+                portable.import_servers if portable.is_portable(payload)
+                else service.import_mcp_servers
+            )
+            return importer(
                 session,
                 payload,
                 owner_id=principal.user_id,

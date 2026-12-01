@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { getAuthStatus, getInstanceUsage, listServers } from '#lib/api.js';
+	import { errorMessage, getAuthStatus, getInstanceUsage, listServers } from '#lib/api.js';
 	import {
 		PROBLEM_STATES,
 		RUNNER_LABEL,
@@ -23,6 +23,7 @@
 	import NotebookReview from '#lib/components/NotebookReview.svelte';
 	import ServerRow from '#lib/components/ServerRow.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
+	import { exportFilename, exportServers, saveJson } from '#lib/serverExport.js';
 
 	type LoadState = 'loading' | 'ready' | 'error';
 
@@ -139,6 +140,28 @@
 		return on ? rest : [...rest, ...items];
 	}
 
+	// Export what's on screen: every server, or just the filtered list. Secret values
+	// never leave the backend; the file names the ones to set again after an import.
+	let exporting = $state(false);
+	async function exportList() {
+		if (exporting) return;
+		const ids = filtering ? visible.map((s) => s.id) : undefined;
+		if (ids && ids.length === 0) return;
+		exporting = true;
+		try {
+			const doc = await exportServers(ids);
+			saveJson(exportFilename(), doc);
+			const n = doc.servers.length;
+			let msg = `Exported ${n} ${n === 1 ? 'server' : 'servers'}`;
+			if (doc.omitted.length) msg += ` · left out ${doc.omitted.map((o) => `${o.name} (${o.reason})`).join(', ')}`;
+			flashToast(msg, 'info');
+		} catch (err) {
+			flashToast(errorMessage(err), 'error');
+		} finally {
+			exporting = false;
+		}
+	}
+
 	function clearFilters() {
 		search = '';
 		setQuery({ q: '', states: [], runners: [], owner: '' });
@@ -251,23 +274,47 @@
 		</div>
 
 		{#if hasServers}
-			<a
-				href="/add"
-				class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-semibold text-[var(--color-accent-ink)] transition active:translate-y-px hover:bg-[var(--color-accent-strong)]"
-			>
-				<svg
-					class="size-4"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2.5"
-					stroke-linecap="round"
-					aria-hidden="true"
+			<div class="flex items-center gap-2">
+				<button
+					type="button"
+					onclick={exportList}
+					disabled={exporting || (filtering && visible.length === 0)}
+					aria-busy={exporting}
+					title="Download these servers' configs as JSON. Secret values are left out."
+					class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-sm font-medium text-[var(--color-ink)] transition active:translate-y-px hover:border-[var(--color-line-strong)] disabled:cursor-not-allowed disabled:opacity-50"
 				>
-					<path d="M12 5v14M5 12h14" />
-				</svg>
-				Add server
-			</a>
+					<svg
+						class="size-4"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+					</svg>
+					{exporting ? 'Exporting' : filtering ? `Export ${visible.length} shown` : 'Export all'}
+				</button>
+				<a
+					href="/add"
+					class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-semibold text-[var(--color-accent-ink)] transition active:translate-y-px hover:bg-[var(--color-accent-strong)]"
+				>
+					<svg
+						class="size-4"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2.5"
+						stroke-linecap="round"
+						aria-hidden="true"
+					>
+						<path d="M12 5v14M5 12h14" />
+					</svg>
+					Add server
+				</a>
+			</div>
 		{/if}
 	</div>
 
