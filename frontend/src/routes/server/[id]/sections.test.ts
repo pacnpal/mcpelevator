@@ -1,0 +1,200 @@
+import { flushSync, mount, unmount } from 'svelte';
+import { afterEach, expect, it, vi } from 'vitest';
+import DetailTestHost from './DetailTestHost.svelte';
+import { page } from '../../login/fakePage.svelte';
+
+vi.mock('$app/state', async () => {
+	const { page } = await import('../../login/fakePage.svelte');
+	return { page: { get url() { return page.url; }, get params() { return {id: page.url.pathname.split('/')[2]}; } } };
+});
+const router = vi.hoisted(() => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
+vi.mock('$app/navigation', () => router);
+
+let view: ReturnType<typeof mount> | undefined;
+const tools = [
+	{ name: 'forecast', description: 'A weather prediction' },
+	{ name: 'lookup', description: 'Read a weather station' },
+	{ name: 'radar', description: 'Measure rainfall' }
+];
+function render(url: string, call?: () => Promise<Response>, auth = 'none') {
+	page.url = new URL(url, 'http://localhost');
+	vi.stubGlobal('fetch', async (url: string) => {
+		if (url.endsWith('/tools/forecast/call') && call) return call();
+		if (url === '/api/auth/status') return Response.json({});
+		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab' || url === '/api/servers/other') return Response.json({
+			id: url.endsWith('/other') ? 'other' : 'lab', slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: 'command', command: 'weather',
+			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth,
+			tools, tools_count: 3, urls: { mcp: 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
+		});
+		return new Response(null, {status: 404});
+	});
+	view = mount(DetailTestHost, {target: document.body, props: {editing: page.url.pathname.endsWith('/edit')}});
+	flushSync();
+}
+afterEach(async () => {
+	if (view) await unmount(view);
+	document.body.replaceChildren();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	router.beforeNavigate.mockClear();
+});
+
+it('opens the Tools section directly and links to each of the other server sections', async () => {
+	render('/server/lab?tab=tools');
+	await vi.waitFor(() => {
+		const links = [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Server sections"] a')];
+		expect(links.map(a => a.textContent.trim())).toEqual(['Overview', 'Tools', 'Skills', 'Usage', 'Logs', 'Settings']);
+		expect(links.find(a => a.getAttribute('aria-current') === 'page')?.textContent.trim()).toBe('Tools');
+		expect(document.querySelector('main')?.textContent ?? document.body.textContent).toContain('Measure rainfall');
+		expect(document.querySelector('h2')?.textContent).not.toBe('Configuration');
+	});
+});
+
+it('filters tools by description and name without losing their policy controls', async () => {
+	render('/server/lab?tab=tools');
+	await vi.waitFor(() => expect(document.body.textContent).toContain('Measure rainfall'));
+	const filter = document.querySelector<HTMLInputElement>('input[aria-label="Filter tools"]');
+	expect(filter).toBeTruthy();
+	for (const [query, expected] of [['STATION', 'lookup'], ['radar', 'radar'], ['unknown', 'No matching tools']]) {
+		filter!.value = query;
+		filter!.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		expect(document.body.textContent).toContain(expected);
+		expect([...document.querySelectorAll('li:not([hidden])')].map(li => li.textContent).join(' ')).not.toContain('A weather prediction');
+	}
+});
+
+it('offers the endpoint, its tool count and Copy URL on direct entry to a ready server', async () => {
+	render('/server/lab?tab=tools');
+	await vi.waitFor(() => expect(document.body.textContent).toContain('Weather'));
+	const ready = document.querySelector('[aria-label="Ready"]');
+	expect(ready?.textContent).toContain('3 tools');
+	expect(ready?.textContent).toContain('http://localhost/s/lab/mcp');
+	expect(ready?.textContent).toContain('Copy URL');
+	expect(document.querySelector('a[href="/server/lab#connect"]')?.textContent.trim()).toBe('Connect');
+	expect(document.querySelector('details summary[aria-label="More server actions"]')).toBeTruthy();
+});
+
+function leave(destination: string | null) {
+	const cancel = vi.fn();
+	const navigate = router.beforeNavigate.mock.lastCall![0] as (nav: {type: string; cancel: () => void; to: { url: URL } | null}) => void;
+	navigate({ type: destination ? 'link' : 'leave', cancel,
+		to: destination ? { url: new URL(destination, page.url.href) } : null });
+	return cancel;
+}
+
+it('keeps a rejected tool-policy batch staged and drops it after confirmation', async () => {
+	render('/server/lab?tab=tools');
+	await vi.waitFor(() => expect(document.querySelector('[aria-label="Expose radar"]')).toBeTruthy());
+	const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+	document.querySelector<HTMLButtonElement>('[aria-label="Expose radar"]')!.click();
+	flushSync();
+	expect(leave(null)).toHaveBeenCalledOnce();
+	expect(confirm).not.toHaveBeenCalled();
+	expect(leave('?tab=logs')).toHaveBeenCalledOnce();
+	expect(document.body.textContent).toContain('Unsaved tool changes');
+	confirm.mockReturnValue(true);
+	expect(leave('?tab=logs')).not.toHaveBeenCalled();
+	flushSync();
+	expect(document.body.textContent).not.toContain('Unsaved tool changes');
+});
+
+it('protects edited form values and lets a reverted edit leave cleanly', async () => {
+	render('/server/lab/edit');
+	await vi.waitFor(() => expect(document.querySelector('#srv-name')).toBeTruthy());
+	const name = document.querySelector<HTMLInputElement>('#srv-name')!;
+	const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+	for (const label of ['Wind lab', 'Weather']) {
+		name.value = label;
+		name.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		const cancelled = leave('/server/lab');
+		if (label === 'Wind lab') expect(cancelled).toHaveBeenCalledOnce();
+		else expect(cancelled).not.toHaveBeenCalled();
+	}
+	expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the playground input and pending result across a filter and tab change, scoped to the server', async () => {
+	let finish!: (response: Response) => void;
+	const call = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+	render('/server/lab?tab=tools', call);
+	const row = () => [...document.querySelectorAll('li')].find(li => li.textContent.includes('A weather prediction'))!;
+	const click = (label: string) => [...row().querySelectorAll('button')].find(b => b.textContent.trim() === label)!.click();
+	await vi.waitFor(() => expect(row()).toBeTruthy());
+	click('Try it');
+	flushSync();
+	const args = '{"location":"Moon"}';
+	const set = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+		input.value = value;
+		input.dispatchEvent(new Event('input', {bubbles:true}));
+		flushSync();
+	};
+	set(row().querySelector('textarea')!, args);
+	click('Run tool');
+	await vi.waitFor(() => expect(call).toHaveBeenCalledOnce());
+	set(document.querySelector('input[type="search"]')!, 'rainfall');
+	page.url = new URL('/server/lab?tab=logs',page.url.href);
+	flushSync();
+	finish(Response.json({content:[{type:'text',text:'Wind at 20 mph'}],is_error:false,elapsed_ms:23}));
+	page.url = new URL('/server/lab?tab=tools',page.url.href);
+	flushSync();
+	set(document.querySelector('input[type="search"]')!, '');
+	await vi.waitFor(() => expect(row().textContent).toContain('Wind at 20 mph'));
+	expect(row().querySelector('textarea')?.value).toBe(args);
+	page.url = new URL('/server/other?tab=tools',page.url.href);
+	await vi.waitFor(() => expect(document.querySelector('h1')?.textContent.trim()).toBe('Other lab'));
+	expect(row().textContent).not.toContain('Wind at 20 mph');
+	expect(row().querySelector('textarea')).toBeNull();
+});
+
+it('warns when a masked secret is replaced by a new blank secret with the same name', async () => {
+	render('/server/lab/edit');
+	await vi.waitFor(() => expect(document.querySelector('#srv-name')).toBeTruthy());
+	document.querySelector<HTMLButtonElement>('#srv-tab-env')!.click();
+	flushSync();
+	const input = () => document.querySelector<HTMLInputElement>('[aria-label="Environment variable value"]')!;
+	expect(input().type).toBe('password');
+	expect(input().value).toBe('');
+	expect(leave(null)).not.toHaveBeenCalled();
+	const panel = input().closest('fieldset')!;
+	panel.querySelector<HTMLButtonElement>('[aria-label="Remove variable"]')!.click();
+	flushSync();
+	[...panel.querySelectorAll('button')].find(button => button.textContent.trim() === 'Add')!.click();
+	flushSync();
+	const name = panel.querySelector<HTMLInputElement>('[aria-label="Environment variable name"]')!;
+	name.value = 'API_KEY';
+	name.dispatchEvent(new Event('input',{bubbles:true}));
+	panel.querySelector<HTMLButtonElement>('[aria-label="Make secret"]')!.click();
+	flushSync();
+	expect(input().type).toBe('password');
+	expect(input().value).toBe('');
+	expect(leave(null)).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('gives the next Server its own first reveal, respecting reduced motion %s', async reduced => {
+	vi.stubGlobal('matchMedia', () => ({matches: reduced}));
+	render('/server/lab?tab=tools');
+	for (const id of ['lab','other']) {
+		page.url = new URL('/server/' + id + '?tab=tools',page.url.href);
+		await vi.waitFor(() => expect(document.querySelector('h1')?.textContent.trim()).toBe(id === 'lab' ? 'Weather' : 'Other lab'));
+		const strip = document.querySelector('[aria-label="Ready"]')!;
+		expect(strip).toBeTruthy();
+		const doors = strip.querySelector('.ready-doors');
+		expect(Boolean(doors)).toBe(!reduced);
+		doors?.dispatchEvent(new Event('animationend'));
+		flushSync();
+		expect(strip.querySelector('.ready-doors')).toBeNull();
+	}
+});
+
+it.each([
+	['bearer', 'Tokens', '/tokens'],
+	['oauth', 'Server auth', '/instance/server-auth#oauth-resource-server'],
+	['none', 'Server auth', '/instance/server-auth#default-auth']
+])('links %s connection guidance to its canonical controls', async (auth, text, destination) => {
+	render('/server/lab', undefined, auth);
+	await vi.waitFor(() => expect(document.querySelector('#connect')).toBeTruthy());
+	const links = [...document.querySelectorAll<HTMLAnchorElement>('#connect a')];
+	expect(links.find(link => link.textContent.trim() === text)?.getAttribute('href')).toBe(destination);
+});

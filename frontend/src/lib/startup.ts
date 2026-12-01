@@ -28,6 +28,16 @@ export function startupPhaseLabel(phase: StartupPhase): string {
 	return PHASE_LABELS[phase];
 }
 
+export function startupProgress(status: StartupStatus) {
+	const floors = status.floors ?? [];
+	const current = floors.findIndex(floor => floor === status.phase);
+	const position = current >= 0 ? `floor ${current + 1} of ${floors.length}` : '';
+	const attempt = status.attempt > 0 && status.max_attempts > 0
+		? `attempt ${status.attempt} of ${status.max_attempts}`
+		: '';
+	return { floors, current, position, attempt };
+}
+
 export function hasActiveStartup(server: Pick<StartupServer, 'startup_status'>): boolean {
 	return server.startup_status !== null;
 }

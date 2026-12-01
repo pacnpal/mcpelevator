@@ -46,6 +46,7 @@ from app.api.schemas import (
     ServerSummary,
     ServerUpdate,
     ServerUsage,
+    StartupFloor,
     StartupStatus,
     ToolCallRequest,
     ToolCallResult,
@@ -72,6 +73,7 @@ from app.plugins.comparison_jobs import comparison_key
 from app.plugins.serving_policy import visible_tools
 from app.plugins import detached, publication
 from app.util import host_only
+from app.supervisor.unit import HealthCheck
 from app.registry import service
 from app.registry import settings as runtime_settings
 
@@ -79,12 +81,30 @@ router = APIRouter()
 router.include_router(library.router)
 
 
+def _startup_floors(checkout: bool, setup: bool, health: bool) -> list[StartupFloor]:
+    floors: list[StartupFloor] = []
+    if checkout:
+        floors.append("checkout")
+    if setup:
+        floors.append("setup")
+    floors.extend(("bridge", "readiness"))
+    if health:
+        floors.append("health")
+    floors.append("ready")
+    return floors
+
+
 def _queued_status(server: Server, started_at=None, message=None) -> StartupStatus:
     started_at = started_at or server.updated_at
     if started_at.tzinfo is None:
         started_at = started_at.replace(tzinfo=timezone.utc)
+    local = server.runner in service.LOCAL_EXEC_RUNNERS
     return StartupStatus(
         phase="queued",
+        floors=_startup_floors(
+            local and bool(server.repo_url), local and bool(server.setup_script),
+            HealthCheck.from_server(server) is not None,
+        ),
         attempt=1,
         max_attempts=get_settings().restart_budget,
         activation_started_at=started_at,
@@ -135,7 +155,15 @@ def _observed_state(server: Server, sup, session: Session):
         if runtime is not None and runtime.state != "stopped":
             return "stopping", None, None, None, [], None
     if unit is not None:
-        status = StartupStatus(**vars(unit.startup_status)) if unit.startup_status else None
+        status = None
+        if unit.startup_status is not None:
+            status = StartupStatus(
+                **vars(unit.startup_status),
+                floors=_startup_floors(
+                    bool(unit.spec.repo), bool(unit.spec.setup_script),
+                    unit.health_check is not None or unit.startup_status.phase == "health",
+                ),
+            )
         return unit.state, unit.last_error, unit.pid, unit.port, unit.tools, status
     if runtime is not None:
         return runtime.state, runtime.last_error, runtime.pid, runtime.port, runtime.tools, None

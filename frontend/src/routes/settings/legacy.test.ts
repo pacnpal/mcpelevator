@@ -1,7 +1,7 @@
-import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
 import { page } from '../login/fakePage.svelte';
-import SettingsLayout from './+layout.svelte';
+import LegacySettings from './+page.svelte';
 
 const goto = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ goto }));
@@ -9,6 +9,12 @@ vi.mock('$app/state', async () => ({ page: (await import('../login/fakePage.svel
 
 it.each([
 	['/settings', '/tokens'],
+	['/settings?tab=help#help-docs', '/help#help-docs'],
+	['/settings?tab=about', '/about'],
+	['/settings?tab=plugins&integration=lab%2Fwork#plugin-lab/work', '/instance/plugins?integration=lab%2Fwork#plugin-lab/work'],
+	['/settings?tab=unknown&from=old', '/tokens?from=old'],
+	['/settings#group-name', '/groups#group-name'],
+	['/settings#user-role', '/users#user-role'],
 	['/settings?tab=network#allowed-hosts', '/instance/network#allowed-hosts'],
 	['/settings?tab=auth#default-auth', '/instance/server-auth#default-auth'],
 	['/settings?tab=runtime&from=server#idle-shutdown', '/instance/runtime?from=server#idle-shutdown'],
@@ -20,17 +26,10 @@ it.each([
 	goto.mockClear();
 	page.url = new URL(bookmark, window.location.href);
 	const target = document.createElement('div');
-	const view = mount(SettingsLayout, { target, props: {
-		children: createRawSnippet(() => ({ render: () => '<p>Settings content</p>' }))
-	}});
+	const view = mount(LegacySettings, {target});
 	try {
 		flushSync();
 		expect(goto).toHaveBeenCalledExactlyOnceWith(destination, { replace: true });
-		expect(target.textContent).not.toContain('Settings content');
-		page.url = new URL('/settings/plugin-oauth?tab=groups', window.location.href);
-		flushSync();
-		expect(target.textContent).toContain('Settings content');
-		expect(goto).toHaveBeenCalledTimes(1);
 	} finally {
 		await unmount(view);
 	}

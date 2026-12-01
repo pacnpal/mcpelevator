@@ -33,6 +33,13 @@ const devProxy: ProxyOptions['configure'] = (proxy) => {
 };
 
 export default defineConfig({
+	build: {
+		rolldownOptions: {
+			checks: {
+				bundlerTimings: false
+			}
+		}
+	},
 	plugins: [
 		tailwindcss(),
 		sveltekit({
