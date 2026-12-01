@@ -31,7 +31,7 @@
 			{ href: '/add', label: 'Add a server', hint: 'From a command, a URL, a JSON config or a GitHub repo', admin: false },
 			{ href: '/catalog', label: 'Install from the catalog', hint: 'Browse public MCP directories', admin: false },
 			{ href: '/settings', label: 'Create an access token', hint: 'For servers set to bearer auth', admin: false },
-			{ href: '/settings?tab=groups', label: 'Bundle servers into a group', hint: 'One URL for several servers', admin: true },
+			{ href: '/groups', label: 'Bundle servers into a group', hint: 'One URL for several servers', admin: true },
 			{ href: '/settings?tab=users', label: 'Invite a teammate', hint: 'Add a user and mint a login token', admin: true },
 			{ href: '/settings?tab=network', label: 'Reach this box from elsewhere', hint: 'Bind mode, LAN access, allowed hosts', admin: true },
 			{ href: '/settings?tab=sso', label: 'Sign in with your identity provider', hint: 'OpenID Connect and SCIM', admin: true },

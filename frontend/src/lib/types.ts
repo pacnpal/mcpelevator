@@ -688,6 +688,8 @@ export interface ShellSummary {
 	off_host_allowed: boolean;
 	attention: number;
 	no_auth: number;
+	/** Number of registered groups, available to admins. */
+	group_count?: number;
 }
 
 /** Shape of GET /api/auth/status — the SPA polls this to decide whether to show login. */

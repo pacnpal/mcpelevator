@@ -77,6 +77,27 @@
     !document.body.innerText.includes('Loading usage')
   wait: 600
 
+# Groups — bundled endpoints, live members, and the membership editor.
+- output: docs/screenshots/groups.png
+  url: http://localhost:8080/groups
+  width: 1440
+  wait_for: |
+    document.querySelector('main h1')?.textContent === 'Groups' &&
+    document.querySelector('main')?.innerText.includes('4 running')
+  javascript: |
+    (async () => {
+      for (let i = 0; i < 100; i++) {
+        const members = document.querySelector('main details');
+        if (members) {
+          members.open = true;
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('group members did not load');
+    })()
+  wait: 400
+
 # Settings — opens on Access tokens, with the section nav beside it.
 - output: docs/screenshots/settings.png
   url: http://localhost:8080/settings
