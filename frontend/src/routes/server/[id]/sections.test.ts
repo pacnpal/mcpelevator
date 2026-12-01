@@ -5,7 +5,7 @@ import { page } from '../../login/fakePage.svelte';
 
 vi.mock('$app/state', async () => {
 	const { page } = await import('../../login/fakePage.svelte');
-	return { page: { get url() { return page.url; }, params: { id: 'lab' } } };
+	return { page: { get url() { return page.url; }, get params() { return {id: page.url.pathname.split('/')[2]}; } } };
 });
 const router = vi.hoisted(() => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('$app/navigation', () => router);
@@ -16,13 +16,14 @@ const tools = [
 	{ name: 'lookup', description: 'Read a weather station' },
 	{ name: 'radar', description: 'Measure rainfall' }
 ];
-function render(url: string) {
+function render(url: string, call?: () => Promise<Response>) {
 	page.url = new URL(url, 'http://localhost');
 	vi.stubGlobal('fetch', async (url: string) => {
+		if (url.endsWith('/tools/forecast/call') && call) return call();
 		if (url === '/api/auth/status') return Response.json({});
-		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab') return Response.json({
-			id: 'lab', slug: 'lab', name: 'Weather', runner: 'command', command: 'weather',
-			args: [], env: {}, enabled: true, state: 'running', startup_status: null, auth: 'none',
+		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab' || url === '/api/servers/other') return Response.json({
+			id: url.endsWith('/other') ? 'other' : 'lab', slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: 'command', command: 'weather',
+			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth: 'none',
 			tools, tools_count: 3, urls: { mcp: 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
 		});
 		return new Response(null, {status: 404});
@@ -59,7 +60,7 @@ it('filters tools by description and name without losing their policy controls',
 		filter!.dispatchEvent(new Event('input', { bubbles: true }));
 		flushSync();
 		expect(document.body.textContent).toContain(expected);
-		expect(document.body.textContent).not.toContain('A weather prediction');
+		expect([...document.querySelectorAll('li:not([hidden])')].map(li => li.textContent).join(' ')).not.toContain('A weather prediction');
 	}
 });
 
@@ -112,4 +113,77 @@ it('protects edited form values and lets a reverted edit leave cleanly', async (
 		else expect(cancelled).not.toHaveBeenCalled();
 	}
 	expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the playground input and pending result across a filter and tab change, scoped to the server', async () => {
+	let finish!: (response: Response) => void;
+	const call = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+	render('/server/lab?tab=tools', call);
+	const row = () => [...document.querySelectorAll('li')].find(li => li.textContent.includes('A weather prediction'))!;
+	const click = (label: string) => [...row().querySelectorAll('button')].find(b => b.textContent.trim() === label)!.click();
+	await vi.waitFor(() => expect(row()).toBeTruthy());
+	click('Try it');
+	flushSync();
+	const args = '{"location":"Moon"}';
+	const set = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+		input.value = value;
+		input.dispatchEvent(new Event('input', {bubbles:true}));
+		flushSync();
+	};
+	set(row().querySelector('textarea')!, args);
+	click('Run tool');
+	await vi.waitFor(() => expect(call).toHaveBeenCalledOnce());
+	set(document.querySelector('input[type="search"]')!, 'rainfall');
+	page.url = new URL('/server/lab?tab=logs',page.url.href);
+	flushSync();
+	finish(Response.json({content:[{type:'text',text:'Wind at 20 mph'}],is_error:false,elapsed_ms:23}));
+	page.url = new URL('/server/lab?tab=tools',page.url.href);
+	flushSync();
+	set(document.querySelector('input[type="search"]')!, '');
+	await vi.waitFor(() => expect(row().textContent).toContain('Wind at 20 mph'));
+	expect(row().querySelector('textarea')?.value).toBe(args);
+	page.url = new URL('/server/other?tab=tools',page.url.href);
+	await vi.waitFor(() => expect(document.querySelector('h1')?.textContent.trim()).toBe('Other lab'));
+	expect(row().textContent).not.toContain('Wind at 20 mph');
+	expect(row().querySelector('textarea')).toBeNull();
+});
+
+it('warns when a masked secret is replaced by a new blank secret with the same name', async () => {
+	render('/server/lab/edit');
+	await vi.waitFor(() => expect(document.querySelector('#srv-name')).toBeTruthy());
+	document.querySelector<HTMLButtonElement>('#srv-tab-env')!.click();
+	flushSync();
+	const input = () => document.querySelector<HTMLInputElement>('[aria-label="Environment variable value"]')!;
+	expect(input().type).toBe('password');
+	expect(input().value).toBe('');
+	expect(leave(null)).not.toHaveBeenCalled();
+	const panel = input().closest('fieldset')!;
+	panel.querySelector<HTMLButtonElement>('[aria-label="Remove variable"]')!.click();
+	flushSync();
+	[...panel.querySelectorAll('button')].find(button => button.textContent.trim() === 'Add')!.click();
+	flushSync();
+	const name = panel.querySelector<HTMLInputElement>('[aria-label="Environment variable name"]')!;
+	name.value = 'API_KEY';
+	name.dispatchEvent(new Event('input',{bubbles:true}));
+	panel.querySelector<HTMLButtonElement>('[aria-label="Make secret"]')!.click();
+	flushSync();
+	expect(input().type).toBe('password');
+	expect(input().value).toBe('');
+	expect(leave(null)).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('gives the next Server its own first reveal, respecting reduced motion %s', async reduced => {
+	vi.stubGlobal('matchMedia', () => ({matches: reduced}));
+	render('/server/lab?tab=tools');
+	for (const id of ['lab','other']) {
+		page.url = new URL('/server/' + id + '?tab=tools',page.url.href);
+		await vi.waitFor(() => expect(document.querySelector('h1')?.textContent.trim()).toBe(id === 'lab' ? 'Weather' : 'Other lab'));
+		const strip = document.querySelector('[aria-label="Ready"]')!;
+		expect(strip).toBeTruthy();
+		const doors = strip.querySelector('.ready-doors');
+		expect(Boolean(doors)).toBe(!reduced);
+		doors?.dispatchEvent(new Event('animationend'));
+		flushSync();
+		expect(strip.querySelector('.ready-doors')).toBeNull();
+	}
 });

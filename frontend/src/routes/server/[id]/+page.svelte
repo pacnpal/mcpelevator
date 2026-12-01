@@ -56,6 +56,14 @@
 	const section = $derived(
 		sections.find(name => name.toLowerCase() === page.url.searchParams.get('tab')) ?? 'Overview'
 	);
+	// Lazily mount interactive panels and retain their results when a tab is hidden.
+	let toolsFor = $state<string>();
+	let diagnosisFor = $state<string>();
+	$effect(() => {
+		if (section === 'Tools') toolsFor = id;
+		if (section === 'Overview') diagnosisFor = id;
+	});
+
 	function sectionHref(name: typeof sections[number], hash = '') {
 		const url = new URL(page.url.href);
 		if (name === 'Overview') url.searchParams.delete('tab');
@@ -167,17 +175,21 @@
 	const ready = $derived(server?.state === 'running' && !activeStartup);
 	let readyShown = $state(false);
 	let revealDoors = $state(false);
+	let visitedServer: string | undefined;
+	let wasReady = false;
 	let revealed = false;
-	let previousReadyId: string | null = null;
 	$effect(() => {
-		// Depend on the stable ready state and id, not the polled server object.
-		const readyId = ready ? id : null;
-		if (readyId !== previousReadyId) {
-			previousReadyId = readyId;
-			readyShown = Boolean(readyId);
-			revealDoors = Boolean(readyId) && !revealed && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-			if (readyId) revealed = true;
-		}
+		// The router reuses this page. A late response from the previous Server
+		// must not consume the first reveal for the one being opened.
+		const nowReady = server?.id === id && ready;
+		if (visitedServer !== id) {
+			visitedServer = id;
+			revealed = false;
+		} else if (wasReady === nowReady) return;
+		wasReady = nowReady;
+		readyShown = nowReady;
+		revealDoors = nowReady && !revealed && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+		if (nowReady) revealed = true;
 	});
 	const showReady = $derived(ready && readyShown);
 	const readyUrl = $derived(server?.urls.mcp ?? server?.urls.rest);
@@ -353,11 +365,11 @@
 		return rows;
 	});
 
-	const matchingTools = $derived.by(() => {
+	const matchingToolKeys = $derived.by(() => {
 		const query = toolFilter.trim().toLowerCase();
-		return toolRows.filter(({key, tool}) => [key, tool.name, tool.description,
+		return new Set(toolRows.filter(({key, tool}) => [key, tool.name, tool.description,
 			effectiveOverrides[key]?.name, effectiveOverrides[key]?.description
-		].some(value => value?.toLowerCase().includes(query)));
+		].some(value => value?.toLowerCase().includes(query))).map(row => row.key));
 	});
 
 	// The name each row would be served as once applied. A rename that lands on a name
@@ -1554,9 +1566,18 @@
 
 		{#key server.id}
 			{#if server.runner === 'command'}<AccountSetup serverId={server.id} />{/if}
-			<ConnectionCheck serverId={server.id} endpoint={server.urls.mcp} />
 		{/key}
+		{/if}
 
+		{#if diagnosisFor === server.id}
+			{#key server.id}
+				<div hidden={section !== 'Overview'}>
+					<ConnectionCheck serverId={server.id} endpoint={server.urls.mcp} />
+				</div>
+			{/key}
+		{/if}
+
+		{#if section === 'Overview'}
 		{#if server.runner === 'publication'}
 			{#key server.id + '/' + server.command}<DashboardSlots serverId={server.id} />{/key}
 		{/if}
@@ -1663,7 +1684,9 @@
 			{/if}
 		{/if}
 
-		{#if section === 'Tools'}
+		{#if toolsFor === server.id}
+		{#key server.id}
+		<div hidden={section !== 'Tools'} class="flex flex-col gap-6">
 		<!-- Runtime tool data can belong to the previous process while startup is active. -->
 		{#if !activeStartup}
 			<div
@@ -1688,9 +1711,9 @@
 					</p>
 					<input type="search" aria-label="Filter tools" placeholder="Filter tools by name or description"
 						bind:value={toolFilter} class="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm sm:max-w-md" />
-					{#if matchingTools.length === 0}<p class="text-sm text-ink-muted">No matching tools.</p>{/if}
+					{#if matchingToolKeys.size === 0}<p class="text-sm text-ink-muted">No matching tools.</p>{/if}
 					<ul class="flex flex-col divide-y divide-[var(--color-line)]">
-						{#each matchingTools as { key, tool, enabled, discovered } (key)}
+						{#each toolRows as { key, tool, enabled, discovered } (key)}
 							{@const override = effectiveOverrides[key] ?? {}}
 							{@const renamedTo = override.name?.trim() ?? ''}
 							<!-- The operator has staged CLEARING a saved description. `tool.description` is
@@ -1705,7 +1728,7 @@
 								!sameLabel(override.name, baseOverrides[key]?.name) ||
 								!sameLabel(override.description, baseOverrides[key]?.description) ||
 								!sameAliases(override.aliases, baseOverrides[key]?.aliases)}
-							<li class="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
+							<li hidden={!matchingToolKeys.has(key)} class="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
 								<div class="flex min-w-0 flex-1 flex-col gap-0.5" class:opacity-50={!enabled}>
 									<span class="flex flex-wrap items-center gap-1.5">
 										<span class="font-mono text-xs font-medium text-[var(--color-ink)]">
@@ -1847,7 +1870,6 @@
 			</div>
 		{/if}
 
-		{#key server.id}
 			<NotebookPlayground serverId={server.id} />
 			<SavedPlaygroundCases
 				publication={server.runner === 'publication'}
@@ -1857,8 +1879,8 @@
 				runnable={server.state === 'running' && server.transports.mcp_http && !activeStartup}
 				requiresToken={server.auth !== 'none'}
 			/>
+		</div>
 		{/key}
-
 		{/if}
 
 		{#if section === 'Usage'}

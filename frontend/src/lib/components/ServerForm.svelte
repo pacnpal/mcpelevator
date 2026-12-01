@@ -373,7 +373,7 @@
 			restOpenapi, normalizeSchemaDialect, serializeClientRequests, attachStderrOnError,
 			idleTimeoutText, startTimeoutText, repoBuildTimeoutText, healthMode, healthTool,
 			healthArgsText, healthCommand, healthIntervalText, authProvider,
-			envRows.map(({key, value, secret}) => [key, value, secret])
+			envRows.map(row => [row.key, submittedEnvValue(row), row.secret])
 		]);
 	}
 	let baseline = untrack(draftSnapshot);
@@ -818,11 +818,15 @@
 		document.getElementById(`srv-tab-${tab}`)?.focus();
 	}
 
+	function submittedEnvValue(row: EnvRow) {
+		return row.hidden && row.value === '' ? HIDDEN_ENV : row.value;
+	}
+
 	function buildEnv(): Record<string, string> {
 		const out: Record<string, string> = {};
 		for (const row of envRows) {
 			const k = row.key.trim();
-			if (k) out[k] = row.hidden && row.value === '' ? HIDDEN_ENV : row.value;
+			if (k) out[k] = submittedEnvValue(row);
 		}
 		return out;
 	}
