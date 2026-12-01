@@ -18,6 +18,7 @@
 		formatCountdown,
 		formatElapsed,
 		hasActiveStartup,
+		IDLE_SERVER_MESSAGE,
 		pollingInterval,
 		startupPhaseLabel
 	} from '#lib/startup.js';
@@ -1469,7 +1470,7 @@
 						<circle cx="12" cy="12" r="9" />
 						<path d="M12 11v5M12 8h.01" />
 					</svg>
-					<span>Idle: the first request wakes it, so it may take a few seconds to answer.</span>
+					<span>{IDLE_SERVER_MESSAGE}</span>
 				</p>
 			{/if}
 			{#if server.execution === 'detached'}
