@@ -39,7 +39,7 @@ it('checks the selected running Server and shows the failing stage and remedy', 
 	vi.stubGlobal('fetch', fetcher);
 	const component = mount(Detail, { target });
 	try {
-		await vi.waitFor(() => expect(target.textContent).toContain('Configuration'));
+		await vi.waitFor(() => expect(target.textContent).toContain('Endpoints'));
 		const button = [...target.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Check connection');
 		expect(button).toBeDefined();
 		button!.click();
