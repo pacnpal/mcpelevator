@@ -1,5 +1,6 @@
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SLOW_POLL_MS } from '#lib/startup.js';
 import type { GroupInfo, ServerSummary } from '#lib/types.js';
 import Route from './+page.svelte';
 import RouteHarness from './RouteHarness.svelte';
@@ -30,7 +31,7 @@ const summaries = servers.map((server): ServerSummary => ({
 
 let app: ReturnType<typeof mount> | undefined;
 
-function render(role: 'admin' | 'member' = 'admin') {
+function render(role: 'admin' | 'member' = 'admin', publicUrl = () => endpoint) {
 	let groups = [group];
 	const groupPath = '/api/groups/research';
 	const responses: Record<string, unknown> = {
@@ -46,7 +47,9 @@ function render(role: 'admin' | 'member' = 'admin') {
 				...(role === 'admin' ? { group_count: groups.length } : {})
 			});
 		}
-		if (url === '/api/groups') return Response.json(groups);
+		if (url === '/api/groups') return Response.json(groups.map(row => ({...row, url: publicUrl()})));
+		if (url === '/api/settings/plugins/recipes?target=group%3Aresearch')
+			return Response.json([{id: 'example/studio', config: {transportUrl: publicUrl()}}]);
 		if (url === groupPath + '/restart' && init?.method === 'POST') {
 			return Response.json({ name: 'research', restarted: ['s-search'], skipped: [], failed: [] });
 		}
@@ -96,6 +99,28 @@ it('shows the running member count and copies the configured group endpoint', as
 	expect(main.textContent).toContain(endpoint);
 	clickButton('Copy research MCP URL');
 	expect(writeText).toHaveBeenCalledWith(endpoint);
+});
+
+it('refreshes the displayed group URL and its open plugin menu after a Network change', async () => {
+	vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+	const writeText = vi.fn();
+	vi.stubGlobal('navigator', {clipboard: {writeText}});
+	let current = endpoint;
+	try {
+		render('admin', () => current);
+		await vi.waitFor(() => expect(document.querySelector('main')?.textContent).toContain(endpoint));
+		clickButton('Add to client');
+		const studio = () => [...document.querySelectorAll<HTMLButtonElement>('main button')].find(b => b.textContent.includes('example/studio'));
+		await vi.waitFor(() => expect(studio()).toBeDefined());
+		current = 'http://localhost/g/research/mcp';
+		await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+		await vi.waitFor(() => expect(document.querySelector('main')?.textContent).toContain(current));
+		await vi.waitFor(() => expect(studio()).toBeDefined());
+		studio()!.click();
+		await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(JSON.stringify({transportUrl: current}, null, 2)));
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 it('replaces the ordered group members only after confirmation', async () => {

@@ -45,11 +45,12 @@ function render(
 			const result = fixture.detail?.(url.split('/').at(-1)!);
 			if (result) return result;
 		}
+		const slug = url.endsWith('/other') ? 'other' : 'lab';
 		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab' || url === '/api/servers/other') return Response.json({
 			requires_owner_token: fixture.requiresOwnerToken === null ? undefined : fixture.requiresOwnerToken ?? false,
-			id: url.endsWith('/other') ? 'other' : 'lab', owner_id: fixture.owner, slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: fixture.runner ?? 'command', command: 'weather',
+			id: slug, owner_id: fixture.owner, slug, name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: fixture.runner ?? 'command', command: 'weather',
 			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth,
-			tools, tools_count: 3, urls: { mcp: 'mcp' in fixture ? fixture.mcp : 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
+			tools, tools_count: 3, urls: { mcp: 'mcp' in fixture ? fixture.mcp : 'http://localhost/s/' + slug + '/mcp' }, transports: { mcp_http: true }
 		});
 		return new Response(null, {status: 404});
 	});
@@ -294,14 +295,14 @@ it.each([200, 503])('keeps built-in recipes usable when plugins return %i', asyn
 it('uses client recipes for the current server when an earlier response arrives late', async () => {
 	let finish!: (response: Response) => void;
 	const first = new Promise<Response>(resolve => { finish = resolve; });
-	const secondary = { id: 'org.example/other', config: { target: 'other' } };
+	const secondary = { id: 'org.example/other', config: { target: 'http://localhost/s/other/mcp' } };
 	const recipes = vi.fn((target: string) => target === 'lab' ? first : Response.json([secondary]));
 	render('/server/lab', undefined, 'none', { recipes });
 	await vi.waitFor(() => expect(recipes).toHaveBeenCalledWith('lab'));
 
 	page.url = new URL('/server/other', page.url.href);
 	await vi.waitFor(() => expect(clientTab('org.example/other')).toBeTruthy());
-	finish(Response.json([{ id: 'org.example/stale', config: { target: 'lab' } }]));
+	finish(Response.json([{ id: 'org.example/stale', config: { target: 'http://localhost/s/lab/mcp' } }]));
 	await first;
 	flushSync();
 	expect(clientTab('org.example/stale')).toBeUndefined();
@@ -434,6 +435,74 @@ it.each(['pending', 'revealed'])('discards a %s token when the viewer changes in
 	flushSync();
 	expect(connectPanel()?.textContent?.includes(token)).toBe(false);
 	expect(mintButton()).toBeDefined();
+});
+
+it('offers only approved recipes for the endpoint currently displayed after a public URL change', async () => {
+	vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+	const initial = 'https://gateway.example/first/s/lab/mcp';
+	const saved = 'https://gateway.example/second/s/lab/mcp';
+	const token = 'fixture-' + crypto.randomUUID();
+	let displayed = initial;
+	let published = initial;
+	const recipe = () => ({id: 'example/studio', config: {resourceAddress: published, accessValue: '<YOUR_TOKEN>'}});
+	render('/server/lab', undefined, 'bearer', {controlEnforced: true, get mcp() { return displayed; },
+		mint: () => Response.json({scope: 'lab', token}), recipes: () => Response.json([recipe()])});
+	await vi.waitFor(() => expect(clientTab('example/studio')).toBeDefined());
+	mintButton()!.click();
+	clientTab('example/studio')!.click();
+	await vi.waitFor(() => expect(JSON.parse(clientContent().querySelector('pre')!.textContent).accessValue === token).toBe(true));
+	// Another administrator saves a new public prefix. Recipe refresh wins the race with the server poll.
+	published = saved;
+	window.dispatchEvent(new Event('focus'));
+	await vi.waitFor(() => expect(clientTab('example/studio')).toBeUndefined());
+	expect(clientContent().querySelector('pre')!.textContent).toContain(initial);
+	displayed = saved;
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	await vi.waitFor(() => expect(clientTab('example/studio')).toBeDefined());
+	clientTab('example/studio')!.click();
+	flushSync();
+	expect(JSON.parse(clientContent().querySelector('pre')!.textContent)).toEqual({
+		resourceAddress: saved, accessValue: '<YOUR_TOKEN>'
+	});
+});
+
+it('keeps the newer detail endpoint when a previous focus refresh finishes after the next poll', async () => {
+	vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+	let current = 'https://gateway.example/office/s/lab/mcp';
+	const cleared = 'http://localhost/s/lab/mcp';
+	let label = 'example/studio';
+	const stale = Promise.withResolvers<Response>();
+	let pending = false;
+	const recipe = (url: string, id: string) => Response.json([{id, config: {targetUrl: url, authValue: '<YOUR_TOKEN>'}}]);
+	const token = 'fixture-' + crypto.randomUUID();
+	const recipes = vi.fn(() => pending ? stale.promise : recipe(current, label));
+	render('/server/lab', undefined, 'bearer', {controlEnforced: true, get mcp() { return current; },
+		mint: () => Response.json({scope: 'lab', token}), recipes});
+	await vi.waitFor(() => expect(clientTab(label)).toBeDefined());
+	mintButton()!.click();
+	// A valid refresh of the same endpoint may still use this view's token.
+	label = 'example/current';
+	window.dispatchEvent(new Event('focus'));
+	await vi.waitFor(() => expect(clientTab(label)).toBeDefined());
+	clientTab(label)!.click();
+	await vi.waitFor(() => expect(JSON.parse(clientContent().querySelector('pre')!.textContent).authValue === token).toBe(true));
+
+	const earlier = recipe(current, 'example/earlier');
+	pending = true;
+	recipes.mockClear();
+	window.dispatchEvent(new Event('focus'));
+	await vi.waitFor(() => expect(recipes).toHaveBeenCalled());
+	current = cleared;
+	pending = false;
+	await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
+	await vi.waitFor(() => expect(connectPanel()?.textContent).not.toContain(token));
+	stale.resolve(earlier);
+	await stale.promise;
+	await vi.advanceTimersByTimeAsync(0);
+	expect(clientTab('example/earlier')).toBeUndefined();
+	clientTab(label)!.click();
+	flushSync();
+	expect(JSON.parse(clientContent().querySelector('pre')!.textContent)).toEqual({targetUrl: cleared, authValue: '<YOUR_TOKEN>'});
 });
 
 it('fills only the authored plugin credential and leaves Codex configured through its environment', async () => {

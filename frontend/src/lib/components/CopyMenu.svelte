@@ -244,7 +244,9 @@
 					{@render item(opt)}
 				{/each}
 			{/each}
-			{#if server.urls.mcp}<RecipeMenu target={server.id} {item} />{/if}
+			{#if server.urls.mcp}
+				<RecipeMenu target={server.id} endpoint={server.urls.mcp} {item} />
+			{/if}
 		</div>
 	{/if}
 </div>

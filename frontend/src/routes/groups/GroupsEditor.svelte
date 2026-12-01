@@ -154,7 +154,10 @@
 	function scheduleMemberRefresh() {
 		clearTimeout(memberPollTimer);
 		if (!memberPollingLive) return;
-		memberPollTimer = setTimeout(() => void refreshServers(true), pollingInterval(servers));
+		memberPollTimer = setTimeout(() => {
+			void refreshGroups(true);
+			void refreshServers(true);
+		}, pollingInterval(servers));
 	}
 
 	$effect(() => () => {
@@ -168,11 +171,14 @@
 			: newGroupSelection.filter((x) => x !== id);
 	}
 
-	async function refreshGroups() {
+	let groupsSequence = 0;
+	async function refreshGroups(silent = false) {
+		const sequence = ++groupsSequence;
 		try {
-			groups = await listGroups();
+			const next = await listGroups();
+			if (sequence === groupsSequence) groups = next;
 		} catch (err) {
-			flashToast(errorMessage(err));
+			if (!silent && sequence === groupsSequence) flashToast(errorMessage(err));
 		}
 	}
 
@@ -250,6 +256,7 @@
 		deletingGroup = name;
 		try {
 			await deleteGroup(name);
+			groupsSequence += 1; // Discard reads started before the deletion.
 			onRegistryChange?.();
 			groups = groups.filter((g) => g.name !== name);
 		} catch (err) {
