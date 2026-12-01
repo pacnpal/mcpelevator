@@ -7,7 +7,7 @@ import Users from './users/+page.svelte';
 import Sso from './sso/+page.svelte';
 
 vi.mock('$app/state', async () => ({page: (await import('../login/fakePage.svelte')).page}));
-vi.mock('$app/navigation', () => ({goto: vi.fn()}));
+vi.mock('$app/navigation', () => ({goto: vi.fn(), beforeNavigate: vi.fn()}));
 
 let application: ReturnType<typeof mount>;
 const requests: string[] = [];
