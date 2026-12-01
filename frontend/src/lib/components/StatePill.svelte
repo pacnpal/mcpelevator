@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { startupPhaseLabel } from '#lib/startup.js';
+	import { IDLE_SERVER_MESSAGE, startupPhaseLabel } from '#lib/startup.js';
 	import type { ServerState, StartupStatus } from '#lib/types.js';
 
 	let {
@@ -17,7 +17,7 @@
 		unhealthy: { label: 'Unhealthy', color: 'var(--color-state-unhealthy)', pulse: false },
 		failed: { label: 'Failed', color: 'var(--color-state-failed)', pulse: false },
 		stopped: { label: 'Stopped', color: 'var(--color-state-stopped)', pulse: false },
-		// Deliberately asleep, wakes on the next request — calm (accent-ish), not alarming.
+		// An idle Server wakes on request.
 		idle: { label: 'Idle', color: 'var(--color-state-idle, var(--color-state-stopped))', pulse: false }
 	};
 
@@ -33,7 +33,7 @@
 </script>
 
 <span
-	title={!startupStatus && state === 'idle' ? 'Idle: wakes on the next request' : undefined}
+	title={!startupStatus && state === 'idle' ? IDLE_SERVER_MESSAGE : undefined}
 	class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium tracking-wide"
 	style="color: {meta.color}; border-color: color-mix(in oklab, {meta.color} 35%, transparent); background-color: color-mix(in oklab, {meta.color} 12%, transparent);"
 >

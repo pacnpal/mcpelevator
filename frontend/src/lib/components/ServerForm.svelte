@@ -2352,9 +2352,9 @@
 			<p class="text-xs leading-relaxed text-[var(--color-ink-dim)]">
 				Overrides the global idle setting in
 				<a href="/settings?tab=runtime" class="text-[var(--color-ink-muted)] underline decoration-dotted underline-offset-2 transition hover:text-[var(--color-ink)]">Settings</a>.
-				Above 0, this server stops after that many seconds with no traffic, and the next request
-				wakes it, at the cost of a cold start and anything it held in memory. Blank inherits the
-				global value; <code class="font-mono text-[var(--color-ink-muted)]">0</code> means never idle.
+				The server becomes idle after this many seconds without traffic and loses anything it
+				held in memory. The next request to its endpoint wakes it. Leave blank to inherit the
+				global value. Enter <code class="font-mono text-[var(--color-ink-muted)]">0</code> to disable idle shutdown.
 			</p>
 		</div>
 
@@ -2537,8 +2537,8 @@
 					with a re-check interval, while it runs: a failing check marks the server unhealthy
 					until one passes. A tool check calls the tool as clients see it and fails on an error
 					result; a command runs like the setup script and fails on a non-zero exit. Checks
-					aren't counted as usage and never wake an idle server. Changes apply from the next
-					start or check, without a restart.
+					aren't counted as usage and never wake an idle server. Health check changes take
+					effect on the next startup attempt or scheduled check, without a restart.
 				</p>
 			</div>
 		{/if}
@@ -2670,12 +2670,6 @@
 				></span>
 			</span>
 		</label>
-	{:else}
-		<p
-			class="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3.5 py-2.5 text-xs text-[var(--color-ink-muted)]"
-		>
-			Saving configuration changes restarts the server.
-		</p>
 	{/if}
 
 	<!-- Error -->

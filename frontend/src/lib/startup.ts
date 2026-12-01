@@ -8,6 +8,9 @@ type StartupServer = {
 
 export type PrimaryServerAction = 'start' | 'stop' | 'retry';
 
+export const IDLE_SERVER_MESSAGE =
+	'Idle. The next request to this server’s endpoint wakes it and may take longer to complete.';
+
 export const FAST_POLL_MS = 1000;
 export const SLOW_POLL_MS = 5000;
 
