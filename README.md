@@ -42,7 +42,18 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
   </tr>
   <tr>
     <td><img src="docs/screenshots/add-server.png" alt="Add a server form"><br><b>Add a server</b> — npx, uvx, a command, a remote URL, an OpenAPI document, or a GraphQL endpoint.</td>
-    <td><img src="docs/screenshots/settings.png" alt="Settings — the Access tokens section beside the section nav"><br><b>Settings</b> — access tokens, users, groups, network, server auth, single sign-on and runtime, one section at a time.</td>
+    <td><img src="docs/screenshots/settings.png" alt="Network access controls"><br><b>Network</b> — review exposure, allowed hosts and console authentication.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/instance-server-auth.png" alt="Server authentication defaults and OAuth settings"><br><b>Server auth</b> — configure endpoint authentication and upstream OAuth.</td>
+    <td><img src="docs/screenshots/instance-runtime.png" alt="Runtime switches, idle shutdown and usage retention"><br><b>Runtime</b> — configure runners, idle shutdown and usage retention.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/tokens.png" alt="Tokens with server and group scopes"><br><b>Tokens</b> — create a scoped credential, copy its value once and revoke it.</td>
+    <td><img src="docs/screenshots/users.png" alt="Users and their access controls"><br><b>Users</b> — manage accounts, linked identities and login credentials.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/sso.png" alt="OpenID Connect provider configuration"><br><b>Single sign-on</b> — configure the provider, access rules and SCIM provisioning.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/settings-help.png" alt="Settings — Help: client URLs, common tasks, troubleshooting and docs"><br><b>Help</b> — the URLs to connect, where common jobs live, and first steps when something breaks.</td>
@@ -51,6 +62,9 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
   <tr>
     <td><img src="docs/screenshots/settings-plugins.png" alt="Plugins section with registry and GitHub installation options"><br><b>Plugins</b> — browse reviewed plugin versions, install from GitHub, or add an independent registry.</td>
     <td><img src="docs/screenshots/usage.png" alt="Usage dashboard — totals, calls over time, an activity grid, and a per-tool breakdown"><br><b>Usage</b> — what every server and tool is actually being called, and what never is.</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/groups.png" alt="Groups page with a group endpoint, running-member count and member states"><br><b>Groups</b> — bundle servers under one MCP URL and manage their membership.</td>
   </tr>
 </table>
 
@@ -324,7 +338,7 @@ in the server page header and in each card's ⋯ menu; over the API:
 curl -X POST "http://127.0.0.1:8080/api/servers/<server-id>/restart"
 ```
 
-A group can be restarted too (**Settings → Groups**), which restarts each of its
+A group can be restarted too (**Workloads → Groups**), which restarts each of its
 enabled members — a group hosts no process of its own, so its bundle is only as fresh
 as the members behind it. The same section lists every member with its own
 start/stop/retry and restart controls, so one misbehaving server in a bundle can be
@@ -665,7 +679,7 @@ How a field becomes a tool:
 
 Pasting an `mcpServers` config with remote entries now imports them as `remote` servers instead of skipping: a `url` (or Gemini CLI's `httpUrl`) becomes the upstream, and a `type` / `transport` field selects the transport (defaulting to `streamable-http`).
 
-**One URL for a bundle of servers (groups).** Declare a **group** in Settings (or `PUT /api/groups/<name>`) and `http://…/g/<name>/mcp` serves the tools of that group's running members as a single MCP bundle — each tool prefixed by the member's slug (e.g. `memory_create_entities`), so one client entry covers the whole set. A group's members are **all servers** (`"*"` — every registered server, present and future, except the built-in mcpelevator server, which joins only when named) or a **picked list** of server ids. There's no special name: create a group called `all` with members `"*"` for a bundle of everything. Groups follow the default auth provider; see **Security** for the exclusion rule that keeps bearer-protected servers out of an unauthenticated bundle, and **Route reference** below for the full grammar and the registry config format.
+**One URL for a bundle of servers (groups).** Declare a **group** on the Groups page (or `PUT /api/groups/<name>`) and `http://…/g/<name>/mcp` serves the tools of that group's running members as a single MCP bundle — each tool prefixed by the member's slug (e.g. `memory_create_entities`), so one client entry covers the whole set. A group's members are **all servers** (`"*"` — every registered server, present and future, except the built-in mcpelevator server, which joins only when named) or a **picked list** of server ids. There's no special name: create a group called `all` with members `"*"` for a bundle of everything. Groups follow the default auth provider; see **Security** for the exclusion rule that keeps bearer-protected servers out of an unauthenticated bundle, and **Route reference** below for the full grammar and the registry config format.
 
 ### Upstream authentication: token headers vs OAuth
 
@@ -1087,7 +1101,7 @@ Two request grammars, both behind the same Host/Origin guard and per-request aut
 
 There is no `/s/all` or any other reserved slug beyond `summary` (which would shadow `/api/health/summary`) — single servers live only under `/s`, groups only under `/g`, so `all` is now an ordinary server slug if you want one.
 
-**The group registry** is the `groups` setting (SQLite, edited in Settings or via `PUT /api/groups/<name>` / `DELETE /api/groups/<name>`), a map from group name to its members. A member value is either `"*"` (every registered server, present and future, except the built-in mcpelevator server, which joins only when named) or an ordered list of server ids. Group names are URL-safe (lowercase letters, digits, single hyphens). Example registry:
+**The group registry** is the `groups` setting (SQLite, edited on the Groups page or via `PUT /api/groups/<name>` / `DELETE /api/groups/<name>`), a map from group name to its members. A member value is either `"*"` (every registered server, present and future, except the built-in mcpelevator server, which joins only when named) or an ordered list of server ids. Group names are URL-safe (lowercase letters, digits, single hyphens). Example registry:
 
 ```jsonc
 {

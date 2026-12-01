@@ -12,6 +12,7 @@ from sdk.mcpe_recipe.publisher import descriptor, manifest_path, pack_source, so
 from app.plugins.distribution import ASSET, Index, Release, RepositoryIndex, RepositoryPackage, inspect_package
 from app.plugins.mount import MAX_PACKAGE_BYTES
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 COMMUNITY = "mcpelevator/plugin-registry"
 COMMUNITY_IDS = (363257414, 1478158232)
@@ -31,6 +32,17 @@ def coordinates(value):
             "Enter a public GitHub owner/repo or an exact plugin release URL"
         )
     return match[1].lower(), match[2]
+
+
+def package_info(data):
+    try:
+        _, info = inspect_package(data)
+    except ValidationError:
+        raise ValueError(
+            "This gateway cannot validate the plugin manifest. Check the plugin’s required "
+            "gateway version and the publisher’s manifest before retrying."
+        ) from None
+    return info
 
 
 class GitHub:
@@ -140,7 +152,7 @@ class GitHub:
             filename = source_file(doc)
             source = blob(path.split("/")[0] + "/" + filename, MAX_PACKAGE_BYTES) if filename else None
             data = pack_source(doc, source)
-            _, info = inspect_package(data)
+            info = package_info(data)
             if (info.id, info.version) != (package_id, doc["version"]):
                 raise ValueError("Package identity differs from its YAML")
             package = RepositoryPackage(**info.model_dump(), repository=repo["full_name"],
@@ -240,7 +252,7 @@ class GitHub:
         digest = hashlib.sha256(data).hexdigest()
         if len(data) != asset["size"] or asset["digest"] != "sha256:" + digest:
             raise ValueError("Release asset length or SHA-256 mismatch")
-        _, info = inspect_package(data)
+        info = package_info(data)
         return Release(
             **info.model_dump(),
             repository=repo["full_name"],

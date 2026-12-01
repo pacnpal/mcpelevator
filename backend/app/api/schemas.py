@@ -104,6 +104,7 @@ class ServerSummary(BaseModel):
     transports: Transports
     urls: Urls
     auth: EffectiveAuthProvider = "none"  # effective auth (per-server `inherit` resolved)
+    no_auth_when_exposed: bool = False
     last_error: Optional[str] = None
     pid: Optional[int] = None
     port: Optional[int] = None

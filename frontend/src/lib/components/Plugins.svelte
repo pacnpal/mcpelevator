@@ -15,6 +15,15 @@
 	let checked = $state<UpdateCheck>();
 	let updateMessage = $state('');
 
+	let installed = $derived(new Set([
+		...rows.map(row => row.namespace + '/' + row.name),
+		...(report?.managed ?? []).map(item => item.id)
+	]));
+
+	let recoveryDetails = $derived(new Map((report?.packages ?? [])
+		.filter(item => item.servers.length || (item.approval && item.approval.digest !== item.mounted?.digest))
+		.map(item => [item.id, item])));
+
 	async function checkUpdates() {
 		checking = true;
 		await update(async () => { checked = await pluginPost<UpdateCheck>('/updates', {}); });
@@ -51,6 +60,21 @@
 	onMount(() => { void load(); });
 </script>
 
+{#snippet recoveryInfo(id: string)}
+	{@const item = recoveryDetails.get(id)}
+	{#if item}
+		{#if item.approval}<p class="break-all">Saved approval <code>{item.approval.digest}</code></p>{/if}
+		{#if !item.mounted}<p>Package missing or unreadable.</p>{/if}
+		{#each item.servers as server}
+			<p class="break-all"><a class="underline" href={`/server/${encodeURIComponent(server.id)}`}>{server.name}</a>
+				· {server.kind} · <code>{server.digest}</code></p>
+		{/each}
+		{#if item.approval && item.approval.digest !== item.mounted?.digest}
+			<button class="rounded border px-3 py-1" disabled={busy} onclick={() => update(() => disablePackage(item.id))}>Disable saved approval</button>
+		{/if}
+	{/if}
+{/snippet}
+
 <section id="plugins" class="space-y-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h2 class="font-semibold">Plugins</h2>
@@ -76,27 +100,20 @@
 				onclick={() => update(() => submit<void>(review.blueprint, 'commit', { preview_id: review.preview_id }))}>Apply staged upgrade</button>
 		</div>
 	{/each}
-	{#each report?.packages ?? [] as item (item.id)}
-		{#if item.servers.length || item.approval && item.approval.digest !== item.mounted?.digest}
+	{#each recoveryDetails as [id] (id)}
+		{#if !installed.has(id)}
 			<div class="space-y-1 border-t border-[var(--color-line)] pt-3 text-sm">
-				<h3 class="font-medium">{item.id}</h3>
-				{#if item.approval}<p class="break-all">Saved approval <code>{item.approval.digest}</code></p>{/if}
-				{#if !item.mounted}<p>Package missing or unreadable.</p>{/if}
-				{#each item.servers as server}
-					<p class="break-all"><a class="underline" href={`/server/${encodeURIComponent(server.id)}`}>{server.name}</a>
-						· {server.kind} · <code>{server.digest}</code></p>
-				{/each}
-				{#if item.approval && item.approval.digest !== item.mounted?.digest}
-					<button class="rounded border px-3 py-1" disabled={busy} onclick={() => update(() => disablePackage(item.id))}>Disable saved approval</button>
-				{/if}
+				<h3 class="font-medium">{id}</h3>
+				{@render recoveryInfo(id)}
 			</div>
 		{/if}
 	{/each}
 	{#each rows.filter(row => !report?.managed?.some(p => p.id === row.namespace + '/' + row.name)) as row (row.namespace + '/' + row.name)}
 		<div class="space-y-2 border-t border-[var(--color-line)] pt-3 text-sm">
-			<h3 class="font-medium">{row.namespace}/{row.name} · {row.version}</h3>
+			<h3 class="font-medium" id={'plugin-'+row.namespace+'/'+row.name} tabindex="-1">{row.namespace}/{row.name} · {row.version}</h3>
 			<p class="break-all">SHA-256 <code>{row.digest}</code></p>
 			<p>Supplied by operator mount</p>
+			{@render recoveryInfo(row.namespace+'/'+row.name)}
 			{#if report?.withdrawals?.[row.digest]}
 				{@const warning = report.withdrawals[row.digest]}
 				<p role="alert">Withdrawn by {warning.source} · {warning.reason} <a class="underline" href={warning.advisory}>Advisory</a></p>
@@ -113,8 +130,10 @@
 	{/each}
 	{#if report}
 		{#each report.managed ?? [] as item (item.id)}
-			<ManagedPlugin {item} {report} {rows} {busy} {update} checkedUpdates={checked?.packages[item.id]} />
+			<ManagedPlugin {item} {report} {rows} {busy} {update} checkedUpdates={checked?.packages[item.id]}>
+				{@render recoveryInfo(item.id)}
+			</ManagedPlugin>
 		{/each}
 	{/if}
-	{#if !report?.recovery_mode}<PluginSources staged={load} />{/if}
+	{#if !report?.recovery_mode}<PluginSources staged={load} {installed} />{/if}
 </section>
