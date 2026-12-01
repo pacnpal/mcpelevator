@@ -19,7 +19,7 @@ def _serve(preview_fn, invoke_fn=None):
             result = {"version": "blueprint/1"}
             supported = {"workflow.config@1"}
             if callable(globals().get("reconcile")):
-                supported.add("exposure.controller@1")
+                supported.update(("exposure.controller@1", "exposure.continuation@1"))
             selected = [f for f in request["params"].get("features", ()) if f in supported]
             if selected:
                 result["features"] = selected

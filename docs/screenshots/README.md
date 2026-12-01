@@ -11,8 +11,8 @@ real running / failed / stopped state instead of an empty first-run screen.
 | `servers.png` | Dashboard — supervised servers with live state |
 | `servers-mobile.png` | Dashboard at phone width |
 | `add-server.png` | Add-a-server form |
-| `catalog-browse.png` | Browse the registry |
-| `catalog-search.png` | Registry search results |
+| `catalog-browse.png` | Catalog |
+| `catalog-search.png` | Catalog search results |
 | `usage.png` | Usage dashboard with seeded tool traffic |
 | `settings.png` | Access tokens + network security |
 

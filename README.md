@@ -37,8 +37,8 @@ Add a server, press start, copy the URL. The dashboard supervises each one — l
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/catalog-browse.png" alt="Browse the registry"><br><b>Browse the registry</b> — search public MCP directories.</td>
-    <td width="50%"><img src="docs/screenshots/catalog-search.png" alt="Search the registry for a server"><br><b>Search &amp; install</b> — pick a version, install with one review.</td>
+    <td width="50%"><img src="docs/screenshots/catalog-browse.png" alt="Catalog"><br><b>Catalog</b> — search public MCP directories.</td>
+    <td width="50%"><img src="docs/screenshots/catalog-search.png" alt="Search the catalog for a server"><br><b>Search &amp; install</b> — pick a version, install with one review.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/add-server.png" alt="Add a server form"><br><b>Add a server</b> — npx, uvx, a command, a remote URL, an OpenAPI document, or a GraphQL endpoint.</td>
@@ -792,9 +792,8 @@ Every tool call runs with **the caller's own permissions**. The bridge forwards 
 
 ## Install from a registry (catalog)
 
-Don't know the package name? **Browse** finds servers for you. The catalog searches public
-MCP directories and resolves a chosen server into a launch spec you review and install — no
-hand-typing `npx -y …`.
+Don't know the package name? Open **Catalog** to search public MCP directories. The catalog
+resolves a chosen server into a launch spec you review and install — no hand-typing `npx -y …`.
 
 - **MCP Registry** (`registry.modelcontextprotocol.io`) — the official directory. Its
   servers carry structured packages, so npm → `npx` and pypi → `uvx` are derived
@@ -814,7 +813,7 @@ remote (HTTP/SSE) endpoint is installable as a proxied **`remote`** server: inst
 the endpoint's declared headers into the review form (required ones flagged) so you can fill
 in upstream auth before starting.
 
-Open **Browse** in the header (or `/catalog`). The backend proxies the directories
+Open **Catalog** in the header (or `/catalog`). The backend proxies the directories
 (`GET /api/catalog/servers`, `GET /api/catalog/server`, and `GET /api/catalog/repository`
 for a GitHub repository URL — see [Install from a source repository](#install-from-a-source-repository))
 so the SPA stays same-origin;

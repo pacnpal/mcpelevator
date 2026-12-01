@@ -173,9 +173,11 @@
 			<h1 class="text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
 				Edit {server.name}
 			</h1>
-			<p class="mt-1 text-sm text-[var(--color-ink-muted)]">
-				Saving changes restarts the server.
-			</p>
+			{#if server.enabled}
+				<p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+					Saving restarts the server when you change its launch configuration.
+				</p>
+			{/if}
 		</div>
 
 		{#if server.execution === 'detached'}

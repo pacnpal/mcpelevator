@@ -390,6 +390,21 @@ def test_glama_list_passthrough(monkeypatch):
         assert params["after"] == "cur1"
 
 
+def test_glama_list_surfaces_quality_scores_when_available(monkeypatch):
+    example = _GLAMA_LIST["servers"][0]
+    servers = [
+        {**example, "qualityScore": 4.25},
+        {**example, "slug": "low-score", "qualityScore": 0},
+        {**example, "slug": "unscored", "isBoosted": True},
+    ]
+    _stub(monkeypatch, {"/v1/servers": {**_GLAMA_LIST, "servers": servers}})
+
+    with TestClient(app) as c:
+        response = c.get("/api/catalog/servers?source=glama", headers=LOOPBACK)
+    assert response.status_code == 200, response.text
+    assert [row.get("quality_score") for row in response.json()["servers"]] == [4.25, 0, None]
+
+
 def test_glama_detail_uses_namespace_slug_route(monkeypatch):
     calls = _stub(monkeypatch, {"glama.ai/api/mcp/v1/servers/": _GLAMA_DETAIL})
     with TestClient(app) as c:

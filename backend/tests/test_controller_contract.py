@@ -46,12 +46,15 @@ PARAMS = {
 
 
 @pytest.mark.parametrize("runtime", ["python", "typescript"])
-async def test_independent_author_contract(tmp_path, runtime):
+@pytest.mark.parametrize("continuations", [False, True])
+async def test_independent_author_contract(tmp_path, runtime, continuations):
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps(PACKAGE))
+    form = {**FORM, "continuationVersion": 1} if continuations else FORM
+    manifest.write_text(json.dumps({**PACKAGE, "contributes": [form]}))
+    params = {**PARAMS, "continuation": ""} if continuations else PARAMS
     if runtime == "python":
         source = tmp_path / "plugin.py"
-        source.write_text("def reconcile(**request):\n    return " + repr(RESULT))
+        source.write_text("def reconcile(" + ", ".join(params) + "):\n    return " + repr(RESULT))
         cmd = [sys.executable, "-c", "from mcpe_recipe.cli import main; main()"]
     else:
         source = tmp_path / "plugin.mts"
@@ -63,7 +66,7 @@ async def test_independent_author_contract(tmp_path, runtime):
         [*cmd, "pack-blueprint", str(manifest), str(source)], cwd=SDK
     )
     item = Installed(Package.model_validate_json(artifact), "fixture")
-    result = await dispatch(item, PARAMS)
+    result = await dispatch(item, params)
     assert result.status == "ready" and result.message == "Verified"
 
 
@@ -122,7 +125,7 @@ def ready_controller(monkeypatch):
                status="ready", routes=route, recipes=recipe, targets={}, generations={}, config={},
                hostname="mcp.example.test", bindings={}, expires=0)
     item = SimpleNamespace(digest="p1", pin={"digest": "p1"}, package=SimpleNamespace(requests=[]))
-    monkeypatch.setattr(controllers, "installed", lambda *_: (item, SimpleNamespace(interval=60)))
+    monkeypatch.setattr(controllers, "installed", lambda *_: (item, SimpleNamespace(interval=60, continuationVersion=None)))
     monkeypatch.setattr(controllers, "registry_view", lambda _: {})
     monkeypatch.setattr(controllers, "read", lambda *_: row.copy())
     monkeypatch.setattr(controllers, "store", lambda session, identity, new: row.update(new))
@@ -173,6 +176,95 @@ async def test_retry_resumes_from_checkpoint_and_preserves_issued_output(ready_c
     await controllers.run("org.example/test", force=True)
     assert received == [{}, checkpoint] and row["status"] == "ready"
     assert sealed.unseal(row["outputs"]["issued"]) == "test-output"
+
+
+@pytest.fixture
+def continuation_controller(tmp_path, monkeypatch):
+    from app.config import get_settings
+    from app.main import create_app
+    from conftest import LOOPBACK
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr("app.db._engine", None)
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path)
+    root = tmp_path / "plugins" / "org.example"
+    root.mkdir(parents=True)
+    (root / "inventory.json").write_text(json.dumps({
+        **PACKAGE, "contributes": [{**FORM, "continuationVersion": 1}],
+        "worker": {"runtime": "python", "source": "pass"},
+    }))
+    app = create_app()
+    with TestClient(app, headers=LOOPBACK) as client:
+        api = "/api/settings/plugins"
+        item, = client.get(api).raise_for_status().json()
+        control = api + "/org.example/inventory"
+        client.put(control + "/approval", json={k: item[k] for k in ("digest", "grants")}).raise_for_status()
+        client.put(control + "/controller", json={"hostname": "inventory.example", "targets": {}, "config": {}}).raise_for_status()
+    return "org.example/inventory", TestClient(app, headers=LOOPBACK)
+
+
+async def test_continuation_survives_restart_until_dispatched_once(continuation_controller, monkeypatch):
+    from app.plugins import controllers
+
+    identity, _ = continuation_controller
+    checkpoint = {"create": "inventory-record"}
+    continuation = "d" * 64
+    seen = []
+
+    async def worker(_, params, *, before_write=None):
+        if before_write:
+            before_write()
+        seen.append((params["state"], params["continuation"], params["approval"]))
+        if not params["state"]:
+            return Outcome(status="progress", message="Prepared", state=checkpoint, continuation=continuation)
+        if params["action"] == "preview":
+            return Outcome(status="progress", message="Inspecting", state=checkpoint)
+        if params["continuation"]:
+            raise asyncio.CancelledError  # A host interruption after dispatch.
+        return Outcome(status="review", message="Discover the previous write", state=checkpoint)
+
+    monkeypatch.setattr(controllers, "dispatch", worker)
+    async def run(action="sync"):
+        await controllers.run(identity, action=action, force=True)
+
+    await run()
+    monkeypatch.setattr(controllers, "BOOT", "restarted-before-dispatch")
+    await run("preview")
+    with pytest.raises(asyncio.CancelledError):
+        await run()
+    monkeypatch.setattr(controllers, "BOOT", "restarted-after-dispatch")
+    await run()
+    assert seen == [({}, "", ""), (checkpoint, "", ""),
+                    (checkpoint, continuation, ""), (checkpoint, "", "")]
+
+
+@pytest.mark.parametrize("change", ["configuration", "registry"])
+async def test_continuation_is_private_and_bound_to_saved_intent(continuation_controller, monkeypatch, change):
+    from app.plugins import controllers
+    from conftest import create_server
+
+    identity, client = continuation_controller
+    continuation = "c" * 64
+    seen = []
+
+    async def worker(_, params):
+        seen.append(params["continuation"])
+        if not params["state"]:
+            return Outcome(status="progress", message="Prepared", state={"planned": True}, continuation=continuation)
+        return Outcome(status="review", message="Check previous operation", state=params["state"])
+
+    monkeypatch.setattr(controllers, "dispatch", worker)
+    await controllers.run(identity, force=True)
+    control = "/api/settings/plugins/org.example/inventory/controller"
+    saved = client.get(control).raise_for_status().json()
+    assert continuation not in json.dumps(saved)
+    if change == "registry":
+        create_server(client, name="changed-registry")
+    else:
+        client.put(control, json={"hostname": saved["hostname"], "revision": saved["revision"],
+                                  "targets": {}, "config": {}}).raise_for_status()
+    await controllers.run(identity, force=True)
+    assert seen == ["", ""]
 
 
 def test_privileged_identity_is_bound_to_route_approval_and_active_user(monkeypatch):
