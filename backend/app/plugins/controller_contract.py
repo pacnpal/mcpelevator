@@ -26,6 +26,7 @@ class FormField(Model):
     kind: Literal["text", "secret", "lines"]
     stage: Literal["connection", "policy"] = "connection"
     hint: str = Field(default="", max_length=400)
+    dependsOn: Key | None = None
 
 
 Scope = Annotated[str, Field(pattern=r"^[\x21\x23-\x5b\x5d-\x7e]{1,96}$")]
@@ -63,6 +64,7 @@ class Controller(Model):
     title: Short
     fields: list[FormField] = Field(max_length=32)
     modes: dict[Key, Short] = Field(min_length=1, max_length=12)
+    hostnameOptionsFrom: Key | None = None
     oauth: OAuthBinding | None = None
     interval: int = Field(default=60, ge=15, le=3600)
 
@@ -70,6 +72,19 @@ class Controller(Model):
     def unique_fields(self):
         if len(self.fields) != len({f.key for f in self.fields}):
             raise ValueError("Duplicate form field")
+        parents = {f.key: f.dependsOn for f in self.fields if f.kind == "text"}
+        if self.hostnameOptionsFrom is not None and (
+            self.hostnameOptionsFrom not in parents or "publicHostname" in {f.key for f in self.fields}
+        ):
+            raise ValueError("Hostname discovery requires a text field and reserves the publicHostname choice key")
+        for field in self.fields:
+            parent = field.dependsOn
+            seen = {field.key}
+            while parent is not None:
+                if field.kind != "text" or parent not in parents or parent in seen:
+                    raise ValueError("Choice dependencies must reference acyclic text fields")
+                seen.add(parent)
+                parent = parents[parent]
         if self.oauth and self.oauth.binding not in {f.key for f in self.fields if f.kind == "secret"}:
             raise ValueError("OAuth requires a declared secret binding")
         return self

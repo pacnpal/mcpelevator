@@ -262,3 +262,52 @@ def test_oauth_binding_requires_fixed_endpoints_a_secret_slot_and_explicit_grant
                    {"contributes": [{**form, "oauth": {**profile, "token": "http://bad.example/token"}}]}):
         with pytest.raises(ValidationError):
             Package.model_validate({**data, **change})
+
+
+def test_dependent_options_contract_accepts_existing_and_independent_forms():
+    from app.plugins.controller_contract import Controller
+
+    assert Controller(**FORM).fields == []
+    fields = [
+        {"key": "workspace", "label": "Workspace", "kind": "text"},
+        {"key": "project", "label": "Project", "kind": "text", "dependsOn": "workspace"},
+    ]
+    assert Controller(**{**FORM, "fields": fields}).fields[1].dependsOn == "workspace"
+    assert Controller(**{**FORM, "fields": fields, "hostnameOptionsFrom": "project"}).hostnameOptionsFrom == "project"
+    with pytest.raises(ValidationError):
+        Controller(**{**FORM, "fields": fields, "hostnameOptionsFrom": "unknown"})
+    for replacement in ({"dependsOn": "missing"}, {"dependsOn": "project"}, {"kind": "secret"}):
+        invalid = [fields[0], {**fields[1], **replacement}]
+        with pytest.raises(ValidationError):
+            Controller(**{**FORM, "fields": invalid})
+
+
+async def test_draft_options_leave_saved_lease_and_choices_alone(ready_controller, monkeypatch):
+    from app.plugins import controllers
+
+    row, _ = ready_controller
+    before = row.copy()
+
+    async def discover(_, params):
+        assert params["action"] == "discover" and params["config"] == {"workspace": "B"}
+        return Outcome(status="discovered", message="Choose a project", choices={"project": {"2": "Beta"}})
+
+    monkeypatch.setattr(controllers, "dispatch", discover)
+    result = await controllers.run("org.example/test", action="discover", force=True, draft_config={"workspace": "B"})
+    assert result["choices"]["project"] == {"2": "Beta"}
+    assert row == before
+
+
+async def test_draft_discovery_rejects_state_writes(ready_controller, monkeypatch):
+    from app.plugins import controllers
+
+    row, _ = ready_controller
+    before = row.copy()
+
+    async def invalid(_, params):
+        return Outcome(status="discovered", message="secret error detail", state={"modified": True})
+
+    monkeypatch.setattr(controllers, "dispatch", invalid)
+    result = await controllers.run("org.example/test", action="discover", force=True, draft_config={})
+    assert result["status"] == "retry" and result["choices"] == {}
+    assert "secret" not in result["message"] and row == before

@@ -43,7 +43,7 @@ Value = Annotated[str, Field(max_length=4096)]
 
 
 class Setup(Model):
-    hostname: Host
+    hostname: Host | None
     config: dict[Key, Value] = Field(max_length=32)
     credentials: dict[Key, Value] = Field(
         default_factory=dict, max_length=32, repr=False
@@ -81,7 +81,9 @@ async def configure(
             if setup.revision != row.get("revision", ""):
                 raise HTTPException(409, "Configuration changed. Reload before saving.")
             hosts = repo.setting_get(session, engine.HOSTS, {})
-            if (row and row["hostname"] != setup.hostname) or hosts.get(
+            if setup.hostname is None and setup.targets:
+                raise HTTPException(422, "Choose a hostname before configuring endpoints")
+            if (row.get("hostname") and row["hostname"] != setup.hostname) or hosts.get(
                 setup.hostname, identity
             ) != identity:
                 raise HTTPException(
@@ -111,6 +113,7 @@ async def configure(
                     **row.get("bindings", {}),
                     **{k: sealed.seal(v) for k, v in setup.credentials.items() if v},
                 },
+                choices={},
                 routes={},
                 recipes={},
                 digest=item.digest,
@@ -121,7 +124,8 @@ async def configure(
                 message="Configuration saved",
                 attempts=0,
             )
-            hosts[setup.hostname] = identity
+            if setup.hostname:
+                hosts[setup.hostname] = identity
             if not admin_now(session, admin):
                 raise HTTPException(403, "Admin role required")
             repo.setting_set_many(
@@ -129,6 +133,29 @@ async def configure(
             )
             runtime.hosts = hosts
             return inspect(session, identity)
+
+
+class DraftOptions(Model):
+    revision: Short
+    config: dict[Key, Value] = Field(max_length=32)
+
+
+@router.post("/discovery/options")
+async def discover_options(namespace: str, name: str, draft: DraftOptions, request: Request, admin: Admin):
+    identity = f"{namespace}/{name}"
+    async with request.app.state.controllers.lock(identity):
+        with Session(get_engine()) as session:
+            _, form = engine.installed(session, identity)
+            if draft.revision != engine.read(session, identity).get("revision"):
+                raise HTTPException(409, "Connection changed. Reload before discovering options.")
+            if not draft.config.keys() <= {f.key for f in form.fields if f.kind != "secret"}:
+                raise HTTPException(422, "Unknown discovery field")
+            if not admin_now(session, admin):
+                raise HTTPException(403, "Admin role required")
+        result = await engine.run(identity, action="discover", force=True, draft_config=draft.config)
+        if result is None:
+            raise HTTPException(409, "Connection changed during discovery")
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 class Command(Model):
@@ -269,7 +296,7 @@ async def oauth_finish(namespace: str, name: str, cmd: OAuthFinish, request: Req
             controller_oauth.seal_grant(row, grant)
             row.pop("oauthRequired", None)
             row.get("bindings", {}).pop(profile.binding, None)
-            row.update(routes={}, recipes={}, review="", revision=uuid4().hex,
+            row.update(routes={}, recipes={}, choices={}, review="", revision=uuid4().hex,
                        status="pending", message="Account OAuth connected", next=0, attempts=0)
             engine.store(session, identity, row)
             return JSONResponse({"connected": True}, headers={"Cache-Control": "no-store"})

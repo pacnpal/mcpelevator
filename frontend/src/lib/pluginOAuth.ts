@@ -33,4 +33,5 @@ export async function finishAccount(fragment: string) {
 		method: 'POST', headers: {'Content-Type': 'application/json'},
 		body: JSON.stringify({state, code, issuer: response.get('iss')})
 	});
+	return id as string;
 }
