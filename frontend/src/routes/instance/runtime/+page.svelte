@@ -3,10 +3,16 @@
 	import InstancePage from '#lib/components/instance/InstancePage.svelte';
 	import InstanceSwitch from '#lib/components/instance/InstanceSwitch.svelte';
 
+	function duration(text: string, label: string) {
+		const value = Number(text);
+		if (!Number.isSafeInteger(value) || value < 0) throw Error(label + ' must be a supported whole number.');
+		return value;
+	}
+
 	const form = new InstanceForm(
 		s => ({ docker_runner: s.docker_runner, control_mcp: s.control_mcp,
 			idle_timeout_s: String(s.idle_timeout_s), usage_retention_days: String(s.usage_retention_days) }),
-		d => ({ ...d, idle_timeout_s: Number(d.idle_timeout_s), usage_retention_days: Number(d.usage_retention_days) })
+		d => ({ ...d, idle_timeout_s: duration(d.idle_timeout_s, 'Idle shutdown'), usage_retention_days: duration(d.usage_retention_days, 'Usage retention') })
 	);
 </script>
 <InstancePage {form} warning={form.draft?.docker_runner && !form.settings?.docker_runner
@@ -34,3 +40,4 @@
 		</div>
 	{/if}
 </InstancePage>
+{#if form.draft}<div class="mx-auto w-full max-w-4xl px-4 pb-6 sm:px-8"><a href="/settings?tab=plugins" class="text-sm text-accent underline">Manage plugins</a></div>{/if}

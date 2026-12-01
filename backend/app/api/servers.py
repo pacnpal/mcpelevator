@@ -229,6 +229,16 @@ def _set_enabled_visible(
         return service.set_enabled(session, server_id, enabled)
 
 
+def _accepts_unauthenticated_requests(server: Server, provider: str, *, control_enforced: bool) -> bool:
+    # Transport advertisement flags do not establish protection.
+    return (
+        server.enabled
+        and provider == "none"
+        and not (server.runner == BUILTIN_RUNNER and control_enforced)
+        and not profile_key(server)
+    )
+
+
 def _summary(server: Server, sup, session: Session, base: str, live=None) -> ServerSummary:
     state, last_error, pid, port, tools, startup_status = live or _live_state(
         server, sup, session
@@ -236,6 +246,7 @@ def _summary(server: Server, sup, session: Session, base: str, live=None) -> Ser
     auth = server.auth_provider
     if auth == "inherit":
         auth = runtime_settings.default_auth_provider(session)
+    no_auth_when_exposed = _accepts_unauthenticated_requests(server, auth, control_enforced=True)
     # Legacy DBs (the old schema accepted any string) may hold e.g. "Bearer"; coerce
     # to the response model's Literal so a single bad row can't 500 the whole dashboard.
     auth = (auth or "").strip().lower()
@@ -254,6 +265,7 @@ def _summary(server: Server, sup, session: Session, base: str, live=None) -> Ser
             rest=f"{base}/s/{server.slug}/rest" if server.rest_openapi else None,
         ),
         auth=auth,
+        no_auth_when_exposed=no_auth_when_exposed,
         last_error=last_error,
         pid=pid,
         port=port,
@@ -382,13 +394,7 @@ async def shell_summary(
         state, _, _, _, _, startup = _observed_state(server, request.app.state.supervisor, session)
         if state in ("failed", "unhealthy") and startup is None:
             attention += 1
-        # Advertised transport flags do not establish protection.
-        if (
-            server.enabled
-            and provider_name(server, default) == "none"
-            and not (server.runner == BUILTIN_RUNNER and enforced)
-            and not profile_key(server)
-        ):
+        if _accepts_unauthenticated_requests(server, provider_name(server, default), control_enforced=enforced):
             no_auth += 1
     summary = {"off_host_allowed": off_host_allowed, "attention": attention, "no_auth": no_auth}
     if principal.is_admin:

@@ -81,9 +81,11 @@ def test_shell_counts_enabled_unprotected_servers_when_transport_flags_are_off(m
             updated = client.patch(server_path, headers=LOOPBACK, json=flags)
             assert updated.status_code == 200
             assert updated.json()["transports"] == flags
+            assert updated.json()["no_auth_when_exposed"] is True
             assert client.get(path, headers=LOOPBACK).json()["no_auth"] == baseline + 1
             protected = client.patch(server_path, headers=LOOPBACK, json={"auth_provider": "bearer"})
             assert protected.status_code == 200
+            assert protected.json()["no_auth_when_exposed"] is False
             assert client.get(path, headers=LOOPBACK).json()["no_auth"] == baseline
         finally:
             client.delete(server_path, headers=LOOPBACK)

@@ -2,11 +2,12 @@
 // @vitest-environment-options {"url":"http://192.168.1.24:8080/"}
 import { mount, tick, unmount } from 'svelte';
 import { beforeNavigate } from '$app/navigation';
-type BeforeNavigate = Parameters<Parameters<typeof beforeNavigate>[0]>[0];
 import { afterEach, expect, it, vi } from 'vitest';
 import Runtime from './runtime/+page.svelte';
 import Network from './network/+page.svelte';
 import ServerAuth from './server-auth/+page.svelte';
+
+type BeforeNavigate = Parameters<Parameters<typeof beforeNavigate>[0]>[0];
 
 const settings = {
 	bind_mode: 'local', allowed_hosts: ['console.test'], allow_private_lan: false,
@@ -88,7 +89,8 @@ it('keeps Docker disabled on the host when its root-equivalent confirmation is c
 
 it('previews which enabled endpoints will accept requests without authentication before exposing them', async () => {
 	const patches = fixture({ servers: [
-		{ name: 'Public notes', enabled: true, auth: 'none', transports: { mcp_http: true } },
+		{ name: 'Public notes', enabled: true, auth: 'none', no_auth_when_exposed: true, transports: { mcp_http: false } },
+		{ name: 'Personal mail', enabled: true, auth: 'none', no_auth_when_exposed: false, transports: { mcp_http: true } },
 		{ name: 'Protected payroll', enabled: true, auth: 'bearer', transports: { mcp_http: true } },
 		{ name: 'Disabled example', enabled: false, auth: 'none', transports: { mcp_http: true } }
 	] });
@@ -98,6 +100,7 @@ it('previews which enabled endpoints will accept requests without authentication
 	await tick();
 	const preview = target.querySelector('[aria-label="Exposure preview"]')!;
 	expect(preview.textContent).toContain('Public notes');
+	expect(preview.textContent).not.toContain('Personal mail');
 	expect(preview.textContent).not.toContain('Protected payroll');
 	expect(preview.textContent).not.toContain('Disabled example');
 	expect(patches).toEqual([]);
@@ -211,4 +214,22 @@ it('includes a typed hostname in the page draft so Discard and Save handle it', 
 	await enter();
 	button('Save changes')!.click();
 	await vi.waitFor(() => expect(patches).toEqual([{ allowed_hosts: ['console.test', 'second.example.test'] }]));
+});
+
+it('preserves the whole draft when a duration is outside the supported integer range', async () => {
+	const patches = fixture();
+	component = mount(Runtime, { target });
+	const idle = await vi.waitFor(() => {
+		const input = target.querySelector<HTMLInputElement>('#idle');
+		expect(input).toBeTruthy();
+		return input!;
+	});
+	idle.value = '9007199254740993';
+	idle.dispatchEvent(new Event('input', { bubbles: true }));
+	target.querySelector<HTMLButtonElement>('[aria-label="Serve the control plane as an MCP server"]')!.click();
+	await tick();
+	button('Save changes')!.click();
+	await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('Idle shutdown'));
+	expect(patches).toEqual([]);
+	expect(idle.value).toBe('9007199254740993');
 });

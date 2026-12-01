@@ -25,8 +25,7 @@
 	);
 	const hosts = $derived(form.draft ? hostsWithInput(form.draft.allowed_hosts, pendingHost(form.draft.hostInput)) : []);
 	const exposed = $derived(form.draft?.bind_mode === 'expose' && form.settings?.bind_mode !== 'expose');
-	const openServers = $derived(form.servers.filter(s => s.enabled && s.runner !== 'mcpelevator' &&
-		s.auth === 'none' && (s.transports.mcp_http || s.transports.rest_openapi)));
+	const openServers = $derived(form.servers.filter(s => s.no_auth_when_exposed));
 	const warning = $derived.by(() => {
 		if (!form.settings || !form.draft) return '';
 		const current = normalizeHost(window.location.hostname);
