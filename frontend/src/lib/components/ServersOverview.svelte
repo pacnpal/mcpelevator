@@ -10,6 +10,9 @@
 		onupdated: (server: ServerSummary) => void;
 	} = $props();
 
+	const overviewId = $props.id();
+	let expanded = $state(false);
+
 	const hours = $derived((usage?.series ?? []).map((point) => {
 		const start = Date.parse(point.bucket);
 		const end = start + (usage?.bucket_seconds ?? 0) * 1000;
@@ -43,7 +46,26 @@
 	});
 </script>
 
-<div aria-label="Servers overview" role="region" class="overview grid items-start gap-3 xl:grid-cols-3">
+{#if servers.length}
+	<button
+		type="button"
+		aria-expanded={expanded}
+		aria-controls={overviewId}
+		onclick={() => (expanded = !expanded)}
+		class="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left text-sm font-medium text-ink hover:border-line-strong hover:bg-surface-2 xl:hidden"
+	>
+		Server state, usage and security
+		<svg class="size-4 shrink-0 text-ink-muted" class:rotate-180={expanded} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<path d="m4 6 4 4 4-4" />
+		</svg>
+	</button>
+{/if}
+<div
+	id={overviewId}
+	aria-label="Servers overview"
+	role="region"
+	class={['overview items-start gap-3 xl:grid xl:grid-cols-3', expanded || !servers.length ? 'grid' : 'hidden']}
+>
 	<section aria-labelledby="overview-states">
 		<h2 id="overview-states">Servers by state</h2>
 		{#if servers.length}
