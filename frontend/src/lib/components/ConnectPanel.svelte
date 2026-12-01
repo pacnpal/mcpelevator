@@ -1,51 +1,93 @@
 <script lang="ts">
-	import { BEARER_TOKEN_PLACEHOLDER, installOptions, type InstallOption } from '#lib/install.js';
+	import { tick, untrack } from 'svelte';
+	import { getConsole } from '#lib/consoleAuth.js';
+	import { BEARER_TOKEN_PLACEHOLDER, bearerCredential, installOptions, type InstallOption } from '#lib/install.js';
 	import { recipeInstallOptions } from '#lib/plugins.js';
 	import type { ServerSummary } from '#lib/types.js';
 	import CopyButton from './CopyButton.svelte';
 
-	let { server }: { server: Pick<ServerSummary, 'id' | 'slug' | 'urls' | 'auth'> } = $props();
+	let { server }: { server: Pick<ServerSummary, 'id' | 'slug' | 'urls' | 'auth' | 'runner'> } = $props();
 	const uid = $props.id();
+	const shell = getConsole();
+	const controlPlaneEnforced = $derived(shell?.readControlPlaneEnforced());
 
-	// The summary object is replaced by polling; only connection inputs reload recipes.
+	// A routine server poll leaves these connection inputs, and the current recipes, intact.
 	const endpoint = $derived(server.urls.mcp);
 	const serverId = $derived(server.id);
 	const auth = $derived(server.auth);
 	const recipeContext = $derived({ endpoint, serverId, auth });
-	let pluginResult = $state.raw<{ context: typeof recipeContext; options: InstallOption[]; failed?: boolean }>();
+	type RecipeResult = { context: typeof recipeContext; options: InstallOption[]; failed?: boolean };
+	let pluginResult = $state.raw<RecipeResult>();
+	let pendingContext = $state.raw<typeof recipeContext>();
+	let retryButton = $state<HTMLButtonElement>();
 	const pluginOptions = $derived(pluginResult?.context === recipeContext ? pluginResult.options : []);
 	const pluginsUnavailable = $derived(pluginResult?.context === recipeContext && pluginResult.failed);
+	const pluginsLoading = $derived(pendingContext === recipeContext);
 
 	$effect(() => {
 		const context = recipeContext;
-		if (!context.endpoint) return;
-		let active = true;
-		recipeInstallOptions(context.serverId).then(
-			(options) => { if (active) pluginResult = { context, options }; },
-			() => { if (active) pluginResult = { context, options: [], failed: true }; }
-		);
-		return () => { active = false; };
+		untrack(() => { void refreshPlugins(context); });
+		return () => {
+			if (pendingContext === context) pendingContext = undefined;
+		};
 	});
+
+	async function refreshPlugins(context = recipeContext) {
+		if (!context.endpoint || pendingContext === context) return;
+		pendingContext = context;
+		let result: RecipeResult;
+		try {
+			result = { context, options: await recipeInstallOptions(context.serverId) };
+		} catch {
+			result = { context, options: [], failed: true };
+		}
+		if (pendingContext !== context || recipeContext !== context) return;
+		pendingContext = undefined;
+		const focused = document.activeElement;
+		const selectedPluginRemoved = active?.key.startsWith('plugin:') &&
+			!result.options.some(option => pluginKey(option) === active.key);
+		const restoreFocus = (!result.failed && focused === retryButton) ||
+			(selectedPluginRemoved && tabOrPanelContainsFocus(activeIndex, focused));
+		if (selectedPluginRemoved) chosen = undefined;
+		pluginResult = result;
+		if (!restoreFocus) return;
+		await tick();
+		if (context === recipeContext && document.activeElement === document.body) {
+			focusTab(activeIndex);
+		}
+	}
 
 	const builtIn = $derived.by(() => {
 		const grouped = new Map<string, InstallOption[]>();
-		for (const option of installOptions(server)) {
+		for (const option of installOptions(server, controlPlaneEnforced)) {
 			const matched = grouped.get(option.label);
 			if (matched) matched.push(option);
 			else grouped.set(option.label, [option]);
 		}
 		return Array.from(grouped, ([label, options]) => ({ key: 'builtin:' + label, label, options }));
 	});
+	const pluginKey = (option: InstallOption) => 'plugin:' + option.label;
 	const clients = $derived([
 		...builtIn,
-		...pluginOptions.map(option => ({ key: 'plugin:' + option.label, label: option.label, options: [option] }))
+		...pluginOptions.map(option => ({ key: pluginKey(option), label: option.label, options: [option] }))
 	]);
 	let chosen = $state<{ serverId: string; key: string }>();
 	const active = $derived(
 		(chosen?.serverId === serverId && clients.find((client) => client.key === chosen?.key))
 		|| clients[0]
 	);
+	const activeIndex = $derived(clients.findIndex(client => client.key === active?.key));
 	const kindLabels = { cmd: 'command', json: 'configuration', url: 'URL' } as const;
+
+	const tabId = (index: number) => uid + '-tab-' + index;
+	const panelId = (index: number) => uid + '-client-' + index;
+	function tabOrPanelContainsFocus(index: number, focused: Element | null) {
+		return document.getElementById(tabId(index)) === focused ||
+			document.getElementById(panelId(index))?.contains(focused);
+	}
+	function focusTab(index: number) {
+		document.getElementById(tabId(index))?.focus();
+	}
 
 	function select(index: number) {
 		chosen = { serverId, key: clients[index].key };
@@ -63,9 +105,14 @@
 		}
 		event.preventDefault();
 		select(next);
-		document.getElementById(uid + '-tab-' + next)?.focus();
+		focusTab(next);
 	}
 </script>
+
+<svelte:window onfocus={() => void refreshPlugins()} />
+<svelte:document onvisibilitychange={() => {
+	if (document.visibilityState === 'visible') void refreshPlugins();
+}} />
 
 <section aria-labelledby={uid + '-title'} class="flex min-w-0 flex-col gap-3">
 	<h2 id={uid + '-title'} class="text-sm font-semibold text-ink">Connect a client</h2>
@@ -77,8 +124,8 @@
 				<button
 					type="button"
 					role="tab"
-					id={uid + '-tab-' + index}
-					aria-controls={uid + '-client-' + index}
+					id={tabId(index)}
+					aria-controls={panelId(index)}
 					aria-selected={active.key === client.key}
 					tabindex={active.key === client.key ? 0 : -1}
 					onclick={() => select(index)}
@@ -89,14 +136,14 @@
 		</div>
 		{#if auth === 'bearer'}
 			<p class="text-xs text-ink-muted">
-				Replace <code class="font-mono text-ink">{BEARER_TOKEN_PLACEHOLDER}</code> where shown with a token scoped to this server.
+				Replace <code class="font-mono text-ink">{BEARER_TOKEN_PLACEHOLDER}</code> where shown with {bearerCredential(server.runner, controlPlaneEnforced)}.
 			</p>
 		{/if}
 		{#each clients as client, index (client.key)}
 			<div
 				role="tabpanel"
-				id={uid + '-client-' + index}
-				aria-labelledby={uid + '-tab-' + index}
+				id={panelId(index)}
+				aria-labelledby={tabId(index)}
 				tabindex="0"
 				hidden={active.key !== client.key}
 			>
@@ -116,7 +163,16 @@
 			</div>
 		{/each}
 		{#if pluginsUnavailable}
-			<p role="status" class="text-xs text-ink-muted">Plugin recipes unavailable.</p>
+			<div class="flex flex-wrap items-center gap-2">
+				<p role="status" class="text-xs text-ink-muted">Plugin recipes unavailable.</p>
+				<button
+					type="button"
+					bind:this={retryButton}
+					aria-disabled={pluginsLoading}
+					onclick={() => void refreshPlugins()}
+					class="nav-item px-2.5 py-1.5 text-xs aria-disabled:opacity-70"
+				>{pluginsLoading ? 'Retrying…' : 'Retry plugin recipes'}</button>
+			</div>
 		{/if}
 	{/if}
 </section>

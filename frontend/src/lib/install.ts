@@ -67,7 +67,17 @@ function isLocalUrl(value: string): boolean {
 	);
 }
 
-export function installOptions(server: Pick<ServerSummary, 'slug' | 'urls' | 'auth'>): InstallOption[] {
+export function bearerCredential(runner: ServerSummary['runner'] | undefined, controlPlaneEnforced?: boolean): string {
+	const serverToken = 'a token scoped to this server';
+	if (runner !== 'mcpelevator') return serverToken;
+	const loginToken = 'a login token with access to the built-in server';
+	return controlPlaneEnforced === false ? `${loginToken} or ${serverToken}` : loginToken;
+}
+
+export function installOptions(
+	server: Pick<ServerSummary, 'slug' | 'urls' | 'auth'> & Partial<Pick<ServerSummary, 'runner'>>,
+	controlPlaneEnforced?: boolean
+): InstallOption[] {
 	const { mcp } = server.urls;
 	const name = server.slug;
 	const bearer = server.auth === 'bearer';
@@ -145,11 +155,16 @@ export function installOptions(server: Pick<ServerSummary, 'slug' | 'urls' | 'au
 
 		// — OpenAI —
 		const codexTokenEnv = 'MCPE_TOKEN';
+		const codexCredential = server.runner === 'mcpelevator'
+			? bearerCredential(server.runner, controlPlaneEnforced)
+			: 'your server token';
 		out.push({
 			kind: 'cmd',
 			group: 'OpenAI',
 			label: 'Codex',
-			hint: bearer ? `Set ${codexTokenEnv} to your server token in the environment running Codex.` : undefined,
+			hint: bearer
+				? `Set ${codexTokenEnv} to ${codexCredential} in the environment running Codex.`
+				: undefined,
 			value: bearer
 				? `codex mcp add ${qName} --url ${qMcp} --bearer-token-env-var ${codexTokenEnv}`
 				: `codex mcp add ${qName} --url ${qMcp}`

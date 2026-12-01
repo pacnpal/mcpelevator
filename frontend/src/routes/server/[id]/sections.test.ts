@@ -1,6 +1,8 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import DetailTestHost from './DetailTestHost.svelte';
+import Detail from './+page.svelte';
+import RouteHarness from '../../groups/RouteHarness.svelte';
 import { page } from '../../login/fakePage.svelte';
 
 vi.mock('$app/state', async () => {
@@ -18,22 +20,32 @@ const tools = [
 ];
 function render(
 	url: string, call?: () => Promise<Response>, auth = 'none',
-	fixture: { mcp?: string | null; recipes?: (target: string) => Response | Promise<Response> } = {}
+	fixture: {
+		mcp?: string | null; runner?: string; controlEnforced?: boolean;
+		recipes?: (target: string) => Response | Promise<Response>
+	} = {}
 ) {
 	page.url = new URL(url, 'http://localhost');
 	vi.stubGlobal('fetch', async (url: string) => {
 		if (url.endsWith('/tools/forecast/call') && call) return call();
-		if (url === '/api/auth/status') return Response.json({});
+		if (url === '/api/auth/status') return Response.json({
+			enforced: fixture.controlEnforced, authenticated: true,
+			user: { id: 'admin', name: 'Fixture', role: 'admin' }
+		});
+		if (url === '/api/shell/summary') return Response.json({});
+		if (url === '/api/health') return Response.json({ status: 'ok' });
 		if (url.startsWith('/api/settings/plugins/recipes?') && fixture.recipes)
 			return fixture.recipes(new URL(url, 'http://localhost').searchParams.get('target')!);
 		if (url.startsWith('/api/servers/lab?') || url === '/api/servers/lab' || url === '/api/servers/other') return Response.json({
-			id: url.endsWith('/other') ? 'other' : 'lab', slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: 'command', command: 'weather',
+			id: url.endsWith('/other') ? 'other' : 'lab', slug: 'lab', name: url.endsWith('/other') ? 'Other lab' : 'Weather', runner: fixture.runner ?? 'command', command: 'weather',
 			args: [], env: { API_KEY: '<hidden>' }, secret_env: ['API_KEY'], enabled: true, state: 'running', startup_status: null, auth,
 			tools, tools_count: 3, urls: { mcp: 'mcp' in fixture ? fixture.mcp : 'http://localhost/s/lab/mcp' }, transports: { mcp_http: true }
 		});
 		return new Response(null, {status: 404});
 	});
-	view = mount(DetailTestHost, {target: document.body, props: {editing: page.url.pathname.endsWith('/edit')}});
+	view = fixture.controlEnforced === undefined
+		? mount(DetailTestHost, {target: document.body, props: {editing: page.url.pathname.endsWith('/edit')}})
+		: mount(RouteHarness, {target: document.body, props: {Route: Detail}});
 	flushSync();
 }
 afterEach(async () => {
@@ -291,4 +303,86 @@ it('gives a reason when a server has no MCP URL and offers no recipe', async () 
 	await vi.waitFor(() => expect(connectPanel()?.textContent).toContain('An MCP URL is required'));
 	expect(connectPanel()!.querySelector('[role="tab"]')).toBeNull();
 	expect(recipes).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('guides built-in bearer clients when control auth is enforced: %s', async enforced => {
+	render('/server/lab', undefined, 'bearer', { runner: 'mcpelevator', controlEnforced: enforced });
+	await vi.waitFor(() => expect(connectPanel()?.textContent).toContain('login token with access to the built-in server'));
+	expect(connectPanel()!.textContent?.includes('or a token scoped to this server')).toBe(!enforced);
+	expect(clientContent().querySelector('pre')?.textContent).toBe(
+		'claude mcp add --transport http --header "Authorization: Bearer <YOUR_TOKEN>" lab http://localhost/s/lab/mcp'
+	);
+
+	clientTab('Codex')!.click();
+	flushSync();
+	expect(clientContent().textContent).toContain('Set MCPE_TOKEN to a login token with access to the built-in server');
+	expect(clientContent().textContent?.includes('or a token scoped to this server')).toBe(!enforced);
+	expect(clientContent().querySelector('pre')?.textContent).toBe(
+		'codex mcp add lab --url http://localhost/s/lab/mcp --bearer-token-env-var MCPE_TOKEN'
+	);
+
+	const menu = [...document.querySelectorAll<HTMLButtonElement>('#connect button')]
+		.find(button => button.textContent?.trim() === 'Add to client')!;
+	menu.click();
+	flushSync();
+	expect(document.getElementById(menu.getAttribute('aria-controls')!)?.textContent).toContain(
+		'Set MCPE_TOKEN to a login token with access to the built-in server'
+	);
+});
+
+it('can retry plugin recipes in place after the initial request fails', async () => {
+	let available = false;
+	render('/server/lab', undefined, 'none', {
+		recipes: () => available
+			? Response.json([{ id: 'org.example/studio', config: { endpoint: 'http://localhost/s/lab/mcp' } }])
+			: Response.json([], { status: 503 })
+	});
+	await vi.waitFor(() => expect(connectPanel()?.textContent).toContain('Plugin recipes unavailable.'));
+	const retry = [...connectPanel()!.querySelectorAll<HTMLButtonElement>('button')]
+		.find(button => button.textContent?.trim() === 'Retry plugin recipes');
+	expect(retry).toBeTruthy();
+	available = true;
+	clientTab('VS Code')!.click();
+	flushSync();
+	const bytes = clientContent().querySelector('pre')?.textContent;
+	retry!.focus();
+	retry!.click();
+	await vi.waitFor(() => {
+		expect(clientTab('org.example/studio')).toBeTruthy();
+		expect(document.activeElement).toBe(clientTab('VS Code'));
+	});
+	expect(clientContent().querySelector('pre')?.textContent).toBe(bytes);
+	expect(connectPanel()!.textContent).not.toContain('Plugin recipes unavailable.');
+});
+
+it('removes revoked recipes on window focus and keeps focus on a valid client', async () => {
+	let approved = true;
+	const recipe = { id: 'org.example/studio', config: { endpoint: 'http://localhost/s/lab/mcp' } };
+	render('/server/lab', undefined, 'none', { recipes: () => Response.json(approved ? [recipe] : []) });
+	const studio = () => clientTab('org.example/studio');
+	await vi.waitFor(() => expect(studio()).toBeTruthy());
+
+	const vscode = clientTab('VS Code')!;
+	vscode.click();
+	flushSync();
+	vscode.focus();
+	const snippet = clientContent().querySelector('pre')?.textContent;
+	approved = false;
+	window.dispatchEvent(new Event('focus'));
+	await vi.waitFor(() => expect(studio()).toBeUndefined());
+	expect(document.activeElement).toBe(vscode);
+	expect(clientContent().querySelector('pre')?.textContent).toBe(snippet);
+
+	approved = true;
+	window.dispatchEvent(new Event('focus'));
+	await vi.waitFor(() => expect(studio()).toBeTruthy());
+	studio()!.click();
+	flushSync();
+	clientContent().querySelector('button')!.focus();
+
+	approved = false;
+	window.dispatchEvent(new Event('focus'));
+	await vi.waitFor(() => expect(studio()).toBeUndefined());
+	expect(clientTab('Claude Code')!.getAttribute('aria-selected')).toBe('true');
+	await vi.waitFor(() => expect(document.activeElement).toBe(clientTab('Claude Code')));
 });
