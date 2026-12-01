@@ -568,6 +568,14 @@ def test_yaml_repository_discovery_staging_updates_and_registry_review(isolated,
         assert set(row["releases"][studio["digest"]]["sources"]) == {"direct", COMMUNITY}
         assert row["selected"] is None
         approve(client, SimpleNamespace(**studio)).raise_for_status()
+        changed = json.loads(github.manifests["studio/plugin.yml"])
+        changed["manifest"]["urlField"] = "uri"
+        github.manifests["studio/plugin.yml"] = json.dumps(changed).encode()
+        assert client.post(API + "/stage", json={**body, "registry": COMMUNITY}).status_code == 409
+        changed_digest = next(o["digest"] for o in discover() if o["id"] == studio["id"])
+        assert changed_digest != studio["digest"]
+        assert client.post(API + "/stage", json={**body, "digest": changed_digest}).status_code == 409
+        assert state(client)["selected"] == studio["digest"]
         publish("studio","1.1.0")
         options = client.post(API+"/updates").raise_for_status().json()["packages"][studio["id"]]["options"]
         assert len(options) == 1 and options[0]["version"] == "1.1.0"
@@ -578,3 +586,11 @@ def test_yaml_repository_discovery_staging_updates_and_registry_review(isolated,
         github.manifests["copy/info.yml"] = github.manifests["studio/plugin.yml"]
         assert client.post(API+"/github/discover",json={"url":PUBLISHER}).status_code == 422
         assert not github.assets
+        updated = SimpleNamespace(**{**studio, **next_version})
+        approve(client, updated).raise_for_status()
+        assert state(client)["selected"] == updated.digest
+        github.online = False
+    with TestClient(create_app(), headers=LOOPBACK) as offline:
+        assert state(offline)["selected"] == updated.digest
+        approve(offline, SimpleNamespace(**studio)).raise_for_status()
+        assert state(offline)["selected"] == studio["digest"]
