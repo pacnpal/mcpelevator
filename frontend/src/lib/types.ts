@@ -475,6 +475,8 @@ export interface CatalogServer {
 	registry_types: string[];
 	/** At least one stdio package maps to a supported runner (npm/pypi). */
 	installable: boolean;
+	/** Provider assessment of tool-definition quality on a 0–5 scale. */
+	quality_score?: number | null;
 	repository_url: string | null;
 	web_url: string | null;
 }

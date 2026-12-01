@@ -255,7 +255,7 @@
 		{#if panel.status}<p role="status"><strong>{panel.status}</strong> · {panel.message}</p>{/if}
 		{#if stage === 'status'}
 		{#if panel.preview?.length}
-			<details open><summary>Proposed public endpoints</summary><ul>{#each panel.preview as line}<li>{line}</li>{/each}</ul></details>
+			<details open><summary>Proposed changes and public endpoints</summary><ul>{#each panel.preview as line}<li>{line}</li>{/each}</ul></details>
 		{/if}
 		{#if panel.verified}<p>Last verified {new Date(panel.verified*1000).toLocaleString()}</p>{/if}
 		{#if panel.attempts}<p>Attempt {panel.attempts} · Next retry {new Date((panel.next ?? 0)*1000).toLocaleString()}</p>{/if}

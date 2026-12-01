@@ -4,6 +4,7 @@ import hashlib
 import json
 
 import pytest
+from app import db
 from app.config import get_settings
 from app.main import app
 from conftest import LOOPBACK
@@ -58,7 +59,8 @@ def install(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client():
+def client(install, monkeypatch):
+    monkeypatch.setattr(db, "_engine", None)
     with TestClient(app, headers=LOOPBACK, raise_server_exceptions=False) as client:
         yield client
 

@@ -22,7 +22,7 @@ from conftest import LOOPBACK, create_server
 
 from app.db import get_engine, init_db, repo
 from app.db.models import utcnow
-from app.main import app
+from app.main import app, create_app
 from app.registry import service
 from app.registry import settings as runtime_settings
 from app.supervisor.supervisor import Supervisor
@@ -363,7 +363,7 @@ def test_group_request_counts_members_in_flight():
     scopes this to what the hub is actually serving (a configured member excluded
     from the bundle serves none of the request), and in production an instance
     always exists by the time we get here — `app_for` returning None 503s first."""
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         srv = create_server(client, name="grp-member", auth="none")
         sid = srv["id"]
         # Configured into the group but NOT in the mounted topology — the state a

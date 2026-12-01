@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	// The usage dashboard: what every server and every tool is actually being used
 	// for, across the whole instance.
 	//
@@ -48,6 +50,15 @@
 	let tab = $state<'servers' | 'tools'>('tools');
 	let rowStyle = $state<'table' | 'bars'>('table');
 	let view = $state<UsageView>({ ...DEFAULT_VIEW });
+	const UNUSED_TOOLS_PARAM = 'unused';
+	const showUnusedTools = $derived(page.url.searchParams.get(UNUSED_TOOLS_PARAM) === '1');
+
+	function setShowUnusedTools(show: boolean) {
+		const url = new URL(page.url.href);
+		if (show) url.searchParams.set(UNUSED_TOOLS_PARAM, '1');
+		else url.searchParams.delete(UNUSED_TOOLS_PARAM);
+		void goto(url, { replace: true, reset: false });
+	}
 
 	// One request generation counter: a slow window switch must never overwrite the
 	// result of a faster one the operator clicked afterwards.
@@ -90,7 +101,12 @@
 	const clamped = $derived(effectiveDays !== null && effectiveDays < days);
 
 	const allRows = $derived(usage ? (tab === 'servers' ? serverRows(usage) : toolRows(usage)) : []);
-	const rows = $derived(applyView(allRows, view));
+	const rows = $derived(
+		applyView(allRows, {
+			...view,
+			hideUnused: tab === 'tools' ? !showUnusedTools : view.hideUnused
+		})
+	);
 	const toolsKnown = $derived(usage?.servers.reduce((n, s) => n + s.tools_known, 0) ?? 0);
 	const toolsCalled = $derived(usage?.servers.reduce((n, s) => n + s.tools_called, 0) ?? 0);
 
@@ -305,8 +321,18 @@
 				<label
 					class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2.5 py-1.5 text-xs text-[var(--color-ink-muted)]"
 				>
-					<input type="checkbox" bind:checked={view.hideUnused} class="size-3.5" />
-					Used only
+					{#if tab === 'tools'}
+						<input
+							type="checkbox"
+							checked={showUnusedTools}
+							onchange={(event) => setShowUnusedTools(event.currentTarget.checked)}
+							class="size-3.5"
+						/>
+						Show unused tools
+					{:else}
+						<input type="checkbox" bind:checked={view.hideUnused} class="size-3.5" />
+						Used only
+					{/if}
 				</label>
 				<div class="flex items-center gap-1" role="group" aria-label="Listing style">
 					{#each [{ value: 'table', label: 'Table' }, { value: 'bars', label: 'Bars' }] as option (option.value)}
@@ -336,7 +362,9 @@
 					? tab === 'tools'
 						? 'No tools have been discovered or called yet.'
 						: 'No servers registered yet.'
-					: 'Nothing matches this filter.'}
+					: tab === 'tools' && !showUnusedTools && !toolsCalled
+						? 'No tools were called in this window.'
+						: 'Nothing matches this filter.'}
 			/>
 		</div>
 

@@ -32,7 +32,7 @@ from app.db import get_engine, repo
 from app.db.models import Server, Token
 from app.groups import registry
 from app.groups.hub import GroupHub
-from app.main import app
+from app.main import app, create_app
 from app.registry import service
 from app.registry import settings as runtime_settings
 from app.supervisor.supervisor import Supervisor
@@ -677,7 +677,7 @@ def test_route_503_when_group_not_built(clean_settings):
     Force that state by overriding app_for -> None (poking _instances would race the
     reconciler, which rebuilds an instance for every declared group)."""
     _write_groups({"g": "*"})
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         client.app.state.supervisor.on_converged = None
         client.app.state.groups.app_for = lambda name: None
         r = client.post("/g/g/mcp", headers=LOOPBACK)
@@ -689,7 +689,7 @@ def test_route_delegates_with_mount_scope(clean_settings):
     """The dispatcher delegates to the group's app with Mount's scope shape: full path,
     root_path extended by /g/<name> — so the inner app's routing resolves /mcp."""
     _write_groups({"team": "*"})
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         _stub_group(client, "team")
         r = client.post("/g/team/mcp", headers=LOOPBACK)
         assert r.status_code == 200
@@ -702,7 +702,7 @@ def test_route_delegates_with_mount_scope(clean_settings):
 def test_route_delegates_when_proxy_strips_app_root_path(clean_settings):
     """Parse the group relative to /g when an upstream proxy strips app_root_path."""
     _write_groups({"team": "*"})
-    with TestClient(app, root_path="/mcpelevator") as client:
+    with TestClient(create_app(), root_path="/mcpelevator") as client:
         _stub_group(client, "team", _routed_fake_inner)
         r = client.post("/g/team/mcp", headers=LOOPBACK)
         assert r.status_code == 200
@@ -717,7 +717,7 @@ def test_route_bearer_matrix(clean_settings):
     """Default 'bearer': no token 401; a per-server token 403 (can't authorize the
     bundle); a group-scoped token passes for its own group and reaches the hub."""
     _write_groups({"team": "*"}, default_auth_provider="bearer")
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         _stub_group(client, "team")
         server_scoped = _mint_token(scope=new_id())  # some server's token
         group_scoped = _mint_token(scope="group:team")
@@ -740,7 +740,7 @@ def test_route_group_token_rejected_on_other_group(clean_settings):
     """A token scoped to group A hitting group B is rejected exactly like a
     wrong-server token (403), never accepted."""
     _write_groups({"a": "*", "b": "*"}, default_auth_provider="bearer")
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         _stub_group(client, "a")
         _stub_group(client, "b")
         a_token = _mint_token(scope="group:a")
@@ -1127,7 +1127,7 @@ def test_route_replaces_a_client_sent_original_host(clean_settings):
         await JSONResponse({"original": headers})(scope, receive, send)
 
     _write_groups({"team": "*"})
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         _stub_group(client, "team", inner=echo)
         r = client.post("/g/team/mcp", headers={**LOOPBACK, "x-mcpe-original-host": "evil.example"})
         assert r.json() == {"original": ["127.0.0.1"]}
@@ -1146,7 +1146,7 @@ def test_route_holds_its_instance_while_the_body_is_read(clean_settings, monkeyp
     old = _Counting(old_app)
     held = []
     _write_groups({"team": "*"})
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         _stub_group(client, "team", inner=old)
 
         async def swap_while_reading(request, receive, mounted):

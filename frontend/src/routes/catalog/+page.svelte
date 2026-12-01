@@ -36,11 +36,24 @@
 		[...new Set(servers.flatMap((s) => s.registry_types))].sort()
 	);
 	const filterActive = $derived(selectedTypes.length > 0);
-	const visibleServers = $derived(
-		filterActive
+	const visibleServers = $derived.by(() => {
+		const matches = filterActive
 			? servers.filter((s) => s.registry_types.some((t) => selectedTypes.includes(t)))
-			: servers
-	);
+			: [...servers];
+		return matches.sort(compareDiscovery);
+	});
+
+	// Rank loaded results without changing the directory's cursor order.
+	function compareDiscovery(a: CatalogServer, b: CatalogServer): number {
+		const aRunnable = a.status === 'active' && a.installable;
+		const bRunnable = b.status === 'active' && b.installable;
+		return (
+			(b.quality_score ?? -1) - (a.quality_score ?? -1) ||
+			Number(bRunnable) - Number(aRunnable) ||
+			(a.title || a.name).localeCompare(b.title || b.name) ||
+			a.id.localeCompare(b.id)
+		);
+	}
 
 	function toggleType(t: string) {
 		selectedTypes = selectedTypes.includes(t)

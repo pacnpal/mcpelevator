@@ -66,6 +66,7 @@ class Controller(Model):
     modes: dict[Key, Short] = Field(min_length=1, max_length=12)
     hostnameOptionsFrom: Key | None = None
     oauth: OAuthBinding | None = None
+    continuationVersion: Literal[1] | None = None
     interval: int = Field(default=60, ge=15, le=3600)
 
     @model_validator(mode="after")
@@ -142,6 +143,7 @@ class Endpoint(Model):
 
 class Outcome(Model):
     status: Literal["ready", "progress", "review", "blocked", "retry", "discovered"]
+    continuation: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$", repr=False)
     message: str = Field(max_length=1024)
     review: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
     state: dict = Field(default_factory=dict)
