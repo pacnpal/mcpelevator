@@ -125,7 +125,16 @@ it('locates runtime settings by their control names', async () => {
 	searchFor('usage retention');
 	expect(options().map(el => el.textContent)).toContainEqual(expect.stringContaining('Usage retention'));
 	key(input()!, 'Enter');
-	expect(go).toHaveBeenCalledWith('/settings?tab=runtime');
+	expect(go).toHaveBeenCalledWith('/instance/runtime#usage-retention');
+});
+
+it('finds the public base URL control on the Network page', async () => {
+	await render('admin');
+	key(window, 'k', {ctrlKey:true});
+	searchFor('public base url');
+	expect(options()).toHaveLength(1);
+	key(input()!, 'Enter');
+	expect(go).toHaveBeenCalledWith('/instance/network#public-base-url');
 });
 
 it('opens the named group on the group management page for an admin', async () => {
@@ -134,8 +143,7 @@ it('opens the named group on the group management page for an admin', async () =
 	searchFor('data-team');
 	await vi.waitFor(() => expect(options()[0]?.textContent).toContain('data-team'));
 	key(input()!, 'Enter');
-	const groups = [...document.querySelectorAll<HTMLAnchorElement>('nav a')].find(a => a.textContent?.trim() === 'Groups')!;
-	expect(go).toHaveBeenCalledWith(groups.getAttribute('href') + '#group-row-data-team');
+	expect(go).toHaveBeenCalledWith('/groups#group-row-data-team');
 });
 
 it('requires confirmation to stop a running server and offers no Start on that server', async () => {

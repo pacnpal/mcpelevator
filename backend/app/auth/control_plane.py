@@ -24,13 +24,13 @@ from app.registry import settings as runtime_settings
 from app.util import hash_token, new_id, new_token
 
 
-def _has_off_host_origin() -> bool:
-    """True when the operator has declared an off-host origin via env — a public base URL
-    (``MCPE_PUBLIC_BASE_URL``) or extra allowed hosts (``MCPE_ALLOWED_HOSTS``). Both are
+def _has_off_host_origin(session: Session) -> bool:
+    """True when the operator has declared an off-host origin via the saved public
+    base URL or extra allowed hosts (``MCPE_ALLOWED_HOSTS``). Both are
     always trusted by ``request_allowlist``, so a request reaching /api via that hostname
     must require a token under ``auto`` or those routes would be exposed unauthenticated."""
     settings = get_settings()
-    return settings.public_host is not None or bool(settings.extra_allowed_hosts)
+    return bool(runtime_settings.public_base_url(session) or settings.extra_allowed_hosts)
 
 
 def _enforced(mode: str, bind_mode: str, has_off_host_origin: bool, allow_private_lan: bool) -> bool:
@@ -53,7 +53,7 @@ def enforcement_enabled(session: Session) -> bool:
     return _enforced(
         runtime_settings.control_plane_auth(session),
         runtime_settings.bind_mode(session),
-        _has_off_host_origin(),
+        _has_off_host_origin(session),
         runtime_settings.allow_private_lan(session),
     )
 
@@ -100,7 +100,7 @@ def would_lock_out(
     mode = changes.get("control_plane_auth", runtime_settings.control_plane_auth(session))
     bind = changes.get("bind_mode", runtime_settings.bind_mode(session))
     lan = changes.get("allow_private_lan", runtime_settings.allow_private_lan(session))
-    return _enforced(mode, bind, _has_off_host_origin(), lan)
+    return _enforced(mode, bind, _has_off_host_origin(session), lan)
 
 
 def _bearer(request: Request) -> str:

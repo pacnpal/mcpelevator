@@ -36,8 +36,10 @@
 		for (const section of navigationSections(admin)) {
 			for (const link of section.items) {
 				commands.push({ ...link, detail: section.label });
-				for (const setting of link.settings ?? []) {
-					commands.push({ label: setting, href: link.href, detail: link.label + ' setting' });
+				for (const [anchor, settings] of Object.entries(link.settings ?? {})) {
+					for (const label of settings) {
+						commands.push({ label, href: link.href + '#' + anchor, detail: link.label + ' setting' });
+					}
 				}
 			}
 		}

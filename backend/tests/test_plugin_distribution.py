@@ -39,6 +39,9 @@ class Releases:
         self.downloads = 0
         self.manifests = {}
         self.folder_index = None
+        self.source_commits = None
+        self.published_index = None
+        self.trees = {}
 
     def publish(self, doc, *, scoped=False):
         data = json.dumps(doc).encode()
@@ -90,6 +93,9 @@ class Releases:
         return listing
 
     def respond(self, request):
+        if request.url.host == "mcpelevator.github.io":
+            assert request.url.path == "/plugin-registry/v3/index.json"
+            return httpx.Response(200, json=self.published_index)
         assert request.url.host == "api.github.com"
         if not self.online:
             raise httpx.ConnectError("offline")
@@ -111,17 +117,29 @@ class Releases:
         elif suffix == "branches/main":
             obj = {"commit": {"sha": self.commit}}
         elif suffix.startswith("git/trees/"):
+            ref = rest[-1]
+            files = self.manifests if ref == "HEAD" else self.trees[ref]
             obj = {"truncated": False, "tree": [
                 {"path": p, "mode": "100644", "type": "blob", "size": len(d),
-                 "sha": hashlib.sha1(d).hexdigest()} for p, d in self.manifests.items()
+                 "sha": hashlib.sha1(d).hexdigest()} for p, d in files.items()
             ]}
         elif suffix.startswith("git/blobs/"):
-            return httpx.Response(200, content=next(d for d in self.manifests.values()
+            return httpx.Response(200, content=next(d for files in (self.manifests, *self.trees.values()) for d in files.values()
                                                     if suffix.endswith(hashlib.sha1(d).hexdigest())))
+        elif suffix == "contents/trusted-repositories.json":
+            assert request.url.params["ref"] == self.commit
+            if self.published_index is None:
+                return httpx.Response(404)
+            obj = {"repositories": []}
         elif suffix == "contents/v2/index.json":
             if self.folder_index is None:
                 return httpx.Response(404)
             obj = {"schema_version": 2, "entries": self.folder_index}
+        elif suffix == "contents/v2/sources.json":
+            assert request.url.params["ref"] == self.commit
+            if self.source_commits is None:
+                return httpx.Response(404)
+            obj = self.source_commits
         elif suffix == "contents/v1/index.json":
             assert request.url.params["ref"] == self.commit
             obj = {"schema_version": 1, "entries": self.index}
@@ -594,3 +612,59 @@ def test_yaml_repository_discovery_staging_updates_and_registry_review(isolated,
         assert state(offline)["selected"] == updated.digest
         approve(offline, SimpleNamespace(**studio)).raise_for_status()
         assert state(offline)["selected"] == studio["digest"]
+
+
+def test_reviewed_version_stages_after_publisher_changes(isolated, github):
+    descriptor = dict(namespace="org.example", name="studio", version="0.3.0", summary="Client example",
+                      license="MIT", support="https://example.org/issues",
+                      manifest={"kind": "client.recipe@1", "urlField": "url", "credentialField": "token"})
+    path = "studio/plugin.yml"
+    github.manifests[path] = json.dumps(descriptor).encode()
+    commit = "c" * 40
+    github.trees[commit] = github.manifests.copy()
+    with TestClient(create_app(), headers=LOOPBACK) as client:
+        row, = client.post(API + "/github/discover", json={"url": PUBLISHER}).raise_for_status().json()
+        row.pop("name")
+        github.folder_index = [{**row, "status": "listed", "reviewed_by": "Community maintainers"}]
+        body = {k: row[k] for k in ("id", "version", "digest")} | {"url": PUBLISHER, "registry": COMMUNITY}
+        github.manifests[path] = json.dumps({**descriptor, "version": "0.3.1"}).encode()
+        github.source_commits = {row["digest"]: commit}
+        result = client.post(API + "/stage", json=body)
+        assert result.status_code == 204, result.text
+        staged = state(client)
+        assert staged["staged"] == row["digest"] and staged["selected"] is None
+        assert staged["releases"][row["digest"]]["version"] == "0.3.0"
+
+        github.published_index = {"schema_version": 3, "registry_commit": github.commit,
+                                  "entries": [{**github.folder_index[0], "commit": commit}]}
+        github.source_commits = {}
+        client.post(API + "/stage", json=body).raise_for_status()
+        github.published_index["registry_commit"] = "d" * 40
+        assert client.post(API + "/stage", json=body).status_code == 503
+        github.published_index = None
+
+        github.source_commits = {row["digest"]: "HEAD"}
+        assert client.post(API + "/stage", json=body).status_code == 422
+        github.source_commits = {}
+        assert client.post(API + "/stage", json=body).status_code == 422
+        github.source_commits = {row["digest"]: commit}
+        github.trees[commit][path] = json.dumps({**descriptor, "manifest": {
+            **descriptor["manifest"], "urlField": "changed"}}).encode()
+        assert client.post(API + "/stage", json=body).status_code == 409
+
+
+@pytest.mark.parametrize(("worker", "continuation", "expected"), [
+    ("worker.py", False, "ade594b720d5ccf8aaea73672e25cc0d2d9cd6841bff22767eea00f1736731bc"),
+    ("worker.py", True, "8dc8bdc0948b8cb1aede296a97d7d54d8adf9ef2cae7e19bf066eaef29905df1"),
+    ("worker.mts", False, "05bc9fa49947e64c92a4b2da1cbf404c65a7d48c16c3874bf0fd7b66e85146da"),
+    ("worker.mts", True, "fe91e8bf1c774c5d353ff322d51c354d5229e7100c42ace657d63efbbbc941b0"),
+])
+def test_publisher_reproduces_reviewed_worker_bytes(worker, continuation, expected):
+    from sdk.mcpe_recipe.publisher import pack_source
+
+    controller = {"point": "exposure.controller@1"}
+    if continuation:
+        controller["continuationVersion"] = 1
+    descriptor = {"namespace": "test.example", "name": "ingress", "version": "1.0.0",
+                  "worker": worker, "manifest": {"contributes": [controller]}}
+    assert hashlib.sha256(pack_source(descriptor, b"// fixture\n")).hexdigest() == expected

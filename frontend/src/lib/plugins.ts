@@ -1,4 +1,5 @@
 import { request } from './api';
+import { BEARER_TOKEN_PLACEHOLDER, type InstallOption } from './install';
 
 export const pluginPath = '/settings/plugins';
 const plugins = pluginPath;
@@ -28,7 +29,7 @@ export interface Release {
 	id: string; version: string; tag?: string; digest: string; repository: string;
 	host_api: string; runtime: string; contributions: string[]; grants: string[];
 	dependencies: Record<string, string>;
-	summary: string; reviewed_by: string; status: string; reason?: string; advisory?: string;
+	summary: string; reviewed_by: string; publisher_trusted?: boolean; status: string; reason?: string; advisory?: string;
 }
 
 export interface UpdateOption {
@@ -73,5 +74,23 @@ export function setApproval(row: PluginReview) {
 	});
 }
 
-export const recipesFor = (target: string) =>
-	request<ClientRecipe[]>(`${plugins}/recipes?target=${encodeURIComponent(target)}`);
+export async function recipesFor(target: string, endpoint: string): Promise<ClientRecipe[]> {
+	const recipes = await request<ClientRecipe[]>(`${plugins}/recipes?target=${encodeURIComponent(target)}`);
+	// client.recipe@1 supplies exactly its authored URL field and an optional bearer placeholder.
+	// The recipe list and the displayed endpoint can reflect different Network settings revisions.
+	return recipes.filter(recipe => {
+		const values = Object.values(recipe.config);
+		return values.includes(endpoint) && (values.length === 1 ||
+			(values.length === 2 && values.includes(BEARER_TOKEN_PLACEHOLDER)));
+	});
+}
+
+export function recipeInstallOption(recipe: ClientRecipe, token?: string): InstallOption {
+	const config = token ? Object.fromEntries(Object.entries(recipe.config).map(([key, value]) =>
+		[key, value === BEARER_TOKEN_PLACEHOLDER ? token : value])) : recipe.config;
+	return { kind: 'json', group: 'Generic', label: recipe.id, value: JSON.stringify(config, null, 2) };
+}
+
+export async function recipeInstallOptions(target: string, endpoint: string): Promise<InstallOption[]> {
+	return (await recipesFor(target, endpoint)).map(recipe => recipeInstallOption(recipe));
+}

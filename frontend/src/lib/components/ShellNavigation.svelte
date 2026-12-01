@@ -2,20 +2,14 @@
 	import { navigationSections, reference, type Link } from '#lib/navigation.js';
 	import { page } from '$app/state';
 
-	let { admin, attention, sso, onfollow }: {
-		admin: boolean; attention?: number; sso: boolean; onfollow?: () => void
+	let { admin, setupProgress, attention, groupCount, tokenCount, userCount, sso, onfollow }: {
+		admin: boolean; setupProgress?: number; attention?: number; groupCount?: number; tokenCount?: number; userCount?: number; sso: boolean; onfollow?: () => void
 	} = $props();
 	const visible = $derived(navigationSections(admin));
 
 	function active(href: string) {
-		const { pathname, searchParams, hash } = page.url;
-		if (pathname === '/settings') {
-			const tab = '/settings?tab=' + searchParams.get('tab');
-			const known = [...visible.flatMap(section => section.items), ...reference];
-			return href === (known.some(link => link.href === tab) ? tab : '/settings');
-		}
-		if (pathname === '/usage') return href === (hash === '#activity' ? '/usage#activity' : '/usage');
-		if (pathname === '/settings/plugin-oauth') return href === '/settings?tab=plugins';
+		const { pathname } = page.url;
+		if (pathname === '/settings/plugin-oauth') return href === '/instance/plugins';
 		if (pathname.startsWith('/catalog')) return href === '/catalog';
 		if (pathname.startsWith('/server/') || pathname === '/add') return href === '/';
 		return pathname === href;
@@ -26,10 +20,19 @@
 	{#snippet item(link: Link)}
 		<a href={link.href} onclick={onfollow} aria-current={active(link.href) ? 'page' : undefined} class="shell-link">
 			<span>{link.label}</span>
-			{#if link.href === '/' && attention}
-				<span class="text-xs text-state-unhealthy">{attention} {attention === 1 ? 'needs' : 'need'} attention</span>
-			{:else if link.href === '/settings?tab=sso' && !sso}
-				<span class="text-xs text-ink-dim">SSO Off</span>
+			{#if link.href === '/' && (setupProgress !== undefined || attention)}
+				<span class="flex flex-col items-end text-xs">
+					{#if setupProgress !== undefined}<span class="tabular-nums text-accent">Setup {setupProgress} of 5</span>{/if}
+					{#if attention}<span class="text-state-unhealthy">{attention} {attention === 1 ? 'needs' : 'need'} attention</span>{/if}
+				</span>
+			{:else if link.href === '/groups' && groupCount !== undefined}
+				<span class="font-mono text-xs text-ink-dim tabular-nums">{groupCount}</span>
+			{:else if link.href === '/tokens' && tokenCount !== undefined}
+				<span class="font-mono text-xs text-ink-dim tabular-nums">{tokenCount}</span>
+			{:else if link.href === '/users' && userCount !== undefined}
+				<span class="font-mono text-xs text-ink-dim tabular-nums">{userCount}</span>
+			{:else if link.href === '/sso'}
+				<span class="text-xs text-ink-dim">SSO {sso ? 'On' : 'Off'}</span>
 			{/if}
 		</a>
 	{/snippet}

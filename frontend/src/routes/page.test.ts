@@ -1,39 +1,48 @@
 import { flushSync, mount, unmount } from 'svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { page } from './login/fakePage.svelte';
+import type { ServerState, ServerSummary } from '#lib/types.js';
 import Dashboard from './+page.svelte';
 
 const nav = vi.hoisted(() => ({ goto: vi.fn(), pending: [] as (() => void)[] }));
 
 vi.mock('$app/state', async () => ({ page: (await import('./login/fakePage.svelte')).page }));
 vi.mock('$app/navigation', () => ({ goto: nav.goto }));
-vi.mock('#lib/api.js', () => {
-	const server = (name: string, state: string) => ({
-		id: name,
-		slug: name,
-		name,
-		runner: 'npx',
-		enabled: state !== 'stopped',
-		state,
-		startup_status: null,
-		transports: { mcp_http: true, rest_openapi: false },
-		urls: { mcp: `http://localhost/s/${name}/mcp`, rest: null },
-		auth: 'none',
-		last_error: null,
-		pid: null,
-		port: null,
-		tools_count: 0,
-		tool_names: [],
-		owner_id: null,
-		owner_name: null
+const server = (name: string, state: ServerState): ServerSummary => ({
+	id: name,
+	slug: name,
+	name,
+	runner: 'npx',
+	enabled: state !== 'stopped',
+	state,
+	startup_status: null,
+	transports: { mcp_http: true, rest_openapi: false },
+	urls: { mcp: `http://localhost/s/${name}/mcp`, rest: null },
+	auth: 'none',
+	last_error: null,
+	pid: null,
+	port: null,
+	tools_count: 0,
+	tool_names: [],
+	owner_id: null,
+	owner_name: null
+});
+
+let servers: ServerSummary[];
+beforeEach(() => {
+	servers = [server('files', 'stopped'), server('fetch', 'running')];
+	vi.stubGlobal('fetch', async (url: string) => {
+		if (url === '/api/servers') return Response.json(servers);
+		if (url === '/api/auth/status') return Response.json({ user: null });
+		if (url === '/api/usage?days=1') return Response.json({ servers: [
+			{ server_id: 'files', tool_calls: 12 }, { server_id: 'fetch', tool_calls: 0 }
+		] });
+		if (url === '/api/usage?days=7') return Response.json({ servers: [
+			{ server_id: 'files', tool_calls: 30 }, { server_id: 'fetch', tool_calls: 85 }
+		] });
+		throw new Error('Unexpected request ' + url);
 	});
-	return {
-		errorMessage: () => 'error',
-		listServers: async () => [server('files', 'stopped'), server('fetch', 'running')],
-		getAuthStatus: async () => ({ user: null }),
-		getInstanceUsage: async () => ({ servers: [] })
-	};
 });
 
 let dispose: (() => void) | undefined;
@@ -41,6 +50,7 @@ afterEach(() => {
 	dispose?.();
 	dispose = undefined;
 	document.body.innerHTML = '';
+	vi.unstubAllGlobals();
 	nav.goto.mockReset();
 	nav.pending = [];
 });
@@ -106,4 +116,168 @@ describe('dashboard filters follow the URL', () => {
 		flushSync();
 		expect(input.value).toBe('other');
 	});
+});
+
+it('counts only running servers as running and terminal failures as needing attention', async () => {
+	servers.push(server('sleeper', 'idle'), server('boot', 'starting'), server('broken', 'unhealthy'), server('down', 'failed'));
+	const view = await render('http://localhost/');
+	expect(view.text()).toContain('6 servers · 1 running · 2 need attention');
+});
+
+it('only offers filter chips with matching servers under the other filters', async () => {
+	servers.push({ ...server('store', 'stopped'), runner: 'docker' });
+	const view = await render('http://localhost/?state=running&runner=npx');
+	expect(view.chip('Running')).toBeTruthy();
+	expect(view.chip('Stopped')).toBeTruthy();
+	expect(view.chip('Idle')).toBeUndefined();
+	expect(view.chip('Problems')).toBeUndefined();
+	const runnerGroup = document.querySelector('[aria-label="Filter by runner"]');
+	expect(runnerGroup?.textContent).toContain('npx');
+	expect(runnerGroup?.textContent).not.toContain('docker');
+});
+
+it('copies the advertised MCP endpoint from its server row', async () => {
+	const copy = vi.fn().mockResolvedValue(undefined);
+	vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
+	servers[0].urls.mcp = 'https://edge.example:8443/install/s/files/mcp';
+	await render('http://localhost/');
+	const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')?.closest('tr');
+	expect(row?.textContent).toContain('https://edge.example:8443/install/s/files/mcp');
+	row!.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!.click();
+	await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('https://edge.example:8443/install/s/files/mcp'));
+});
+
+it('reports clipboard failure without claiming the endpoint was copied', async () => {
+	const copy = vi.fn().mockRejectedValueOnce(new Error('clipboard unavailable')).mockResolvedValue(undefined);
+	vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
+	const previous = Object.getOwnPropertyDescriptor(document, 'execCommand');
+	const legacyCopy = vi.fn(() => false);
+	Object.defineProperty(document, 'execCommand', { configurable: true, value: legacyCopy });
+	try {
+		await render('http://localhost/');
+		const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')!.closest('tr')!;
+		const button = row.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!;
+		button.focus();
+		button.click();
+		await vi.waitFor(() => expect(button.textContent).toContain('Copy failed'));
+		expect(legacyCopy).toHaveBeenCalledWith('copy');
+		expect(row.textContent).not.toContain('MCP URL copied');
+		expect(row.textContent).toContain('http://localhost/s/files/mcp');
+		expect(document.querySelector('textarea')).toBeNull();
+		expect(document.activeElement).toBe(button);
+		button.click();
+		await vi.waitFor(() => expect(row.textContent).toContain('MCP URL copied'));
+	} finally {
+		if (previous) Object.defineProperty(document, 'execCommand', previous);
+		else Reflect.deleteProperty(document, 'execCommand');
+	}
+});
+
+it('closes the client and row action menus one level at a time with Escape', async () => {
+	await render('http://localhost/');
+	const row = document.querySelector('table[aria-label="Servers"] a[href="/server/files"]')!.closest('tr')!;
+	const actions = row.querySelector<HTMLButtonElement>('button[aria-label="Server actions"]')!;
+	actions.click();
+	flushSync();
+	const client = [...row.querySelectorAll<HTMLButtonElement>('button')]
+		.find((button) => button.textContent?.includes('Add to client'))!;
+	client.click();
+	flushSync();
+	const panel = document.getElementById(client.getAttribute('aria-controls')!)!;
+	const option = panel.querySelector('button')!;
+	option.focus();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const escape = (target: HTMLElement) =>
+		target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+	escape(option);
+	flushSync();
+	expect(actions.getAttribute('aria-expanded')).toBe('true');
+	expect(client.getAttribute('aria-expanded')).toBe('false');
+	expect(document.activeElement).toBe(client);
+
+	escape(client);
+	flushSync();
+	expect(actions.getAttribute('aria-expanded')).toBe('false');
+	expect(document.activeElement).toBe(actions);
+});
+
+function cell(id: string, column: string) {
+	const index = [...document.querySelectorAll('table[aria-label="Servers"] th')].findIndex(th => th.textContent === column);
+	return document.querySelector(`table[aria-label="Servers"] a[href="/server/${id}"]`)!.closest('tr')!.cells[index];
+}
+
+it('shows tools and one-day calls while sorting by seven-day usage', async () => {
+	servers[0].tools_count = 8;
+	await render('http://localhost/?sort=used');
+	const rows = [...document.querySelectorAll('table[aria-label="Servers"] tbody tr')];
+	expect(rows.map(row => row.querySelector('a')?.textContent)).toEqual(['fetch', 'files']);
+	const value = (id: string, column: string) => cell(id, column).textContent?.replace(column, '').trim();
+	expect(value('fetch', 'Calls · 24h')).toBe('0');
+	expect(value('files', 'Calls · 24h')).toBe('12');
+	expect(value('files', 'Tools')).toBe('8');
+});
+
+it('marks only endpoints with no effective auth with an open lock and a readable label', async () => {
+	servers[1].auth = 'bearer';
+	servers.push({ ...server('secure', 'idle'), auth: 'oauth' });
+	await render('http://localhost/');
+	const auth = (id: string) => cell(id, 'Auth');
+	expect(auth('files')?.textContent).toContain('No auth');
+	expect(auth('files')?.querySelector('svg')).toBeTruthy();
+	expect(auth('fetch')?.textContent).toContain('Bearer');
+	expect(auth('fetch')?.querySelector('svg')).toBeNull();
+	expect(auth('secure')?.textContent).toContain('OAuth');
+});
+
+it('names the provider and Expose restriction separately for enabled and disabled servers', async () => {
+	servers = [
+		{ ...server('open', 'running'), no_auth_when_exposed: true },
+		{ ...server('built-in', 'running'), runner: 'mcpelevator', no_auth_when_exposed: false },
+		{ ...server('disabled', 'stopped'), no_auth_when_exposed: false }
+	];
+	await render('http://localhost/');
+	const open = cell('open', 'Auth');
+	expect(open?.querySelector('svg')).toBeTruthy();
+	expect(open?.textContent).toContain('No auth');
+	const protectedEndpoint = cell('built-in', 'Auth');
+	expect(protectedEndpoint?.textContent).toContain('No auth provider');
+	expect(protectedEndpoint?.textContent).toContain('Restricted in Expose mode');
+	expect(protectedEndpoint?.querySelector('svg')).toBeNull();
+	expect(cell('disabled', 'Auth')?.textContent).not.toContain('Restricted in Expose mode');
+});
+
+it('shows the parked glyph and wake explanation alongside the idle state', async () => {
+	servers[0].state = 'idle';
+	servers[0].enabled = true;
+	await render('http://localhost/');
+	const state = cell('files', 'State');
+	expect(state.textContent).toContain('Idle');
+	expect(state.textContent).toContain('parked · wakes on the next request');
+	expect(state.querySelector('svg')).toBeTruthy();
+	expect(document.querySelector('table[aria-label="Servers"] a[href="/server/fetch"]')!.closest('tr')!.textContent).not.toContain('parked');
+});
+
+it('updates a stopped server to running while the operator stays on the page', async () => {
+	vi.useFakeTimers();
+	try {
+		const mounted = render('http://localhost/');
+		await vi.advanceTimersByTimeAsync(0);
+		const view = await mounted;
+		expect(view.text()).toContain('2 servers · 1 running');
+		servers[0] = server('files', 'running');
+		await vi.advanceTimersByTimeAsync(5000);
+		flushSync();
+		expect(view.text()).toContain('2 servers · 2 running');
+		expect([...document.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Refresh')).toBe(false);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('gives an empty instance one catalog action and one manual add link', async () => {
+	servers = [];
+	await render('http://localhost/');
+	const creationLinks = [...document.querySelectorAll('a[href="/catalog"], a[href="/add"]')];
+	expect(creationLinks.map(link => link.textContent?.trim())).toEqual(['Browse the catalog', 'Add manually']);
 });

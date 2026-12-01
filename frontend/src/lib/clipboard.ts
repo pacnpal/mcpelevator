@@ -1,6 +1,6 @@
 export async function writeClipboard(
 	text: string,
-	fallbackContainer: () => HTMLElement | null = () => document.body
+	fallback: HTMLElement | (() => HTMLElement | null) = document.body
 ): Promise<boolean> {
 	try {
 		if (navigator.clipboard?.writeText) {
@@ -11,8 +11,9 @@ export async function writeClipboard(
 		// fall through to the legacy path (non-secure contexts)
 	}
 	try {
-		const container = fallbackContainer();
+		const container = typeof fallback === 'function' ? fallback() : fallback;
 		if (!container) return false;
+		const focused = document.activeElement;
 		const ta = document.createElement('textarea');
 		ta.value = text;
 		ta.style.position = 'fixed';
@@ -23,6 +24,9 @@ export async function writeClipboard(
 			return document.execCommand('copy');
 		} finally {
 			ta.remove(); // always unmount, even if copy throws
+			if (focused instanceof HTMLElement && focused.isConnected && document.activeElement !== focused) {
+				focused.focus({ preventScroll: true });
+			}
 		}
 	} catch {
 		return false;

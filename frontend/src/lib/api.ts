@@ -167,10 +167,12 @@ export async function request<T>(path: string, init?: RequestInit, withToken = t
 function jsonRequest<T>(
 	path: string,
 	method: string,
-	body: unknown
+	body: unknown,
+	signal?: AbortSignal
 ): Promise<T> {
 	return request<T>(path, {
 		method,
+		signal,
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify(body)
 	});
@@ -212,9 +214,9 @@ export function getServerUsage(id: string, days = 7): Promise<ServerUsage> {
  * @param days - Trailing window in days.
  * @returns Usage for the whole instance over that window.
  */
-export function getInstanceUsage(days = 7): Promise<InstanceUsage> {
+export function getInstanceUsage(days = 7, signal?: AbortSignal): Promise<InstanceUsage> {
 	const q = new URLSearchParams({ days: String(days) });
-	return request<InstanceUsage>(`/usage?${q.toString()}`);
+	return request<InstanceUsage>(`/usage?${q.toString()}`, { signal });
 }
 
 export function createServer(body: ServerCreate): Promise<ServerSummary> {
@@ -339,6 +341,13 @@ export function updateServer(
 		`/servers/${encodeURIComponent(id)}`,
 		'PATCH',
 		body
+	);
+}
+
+/** Apply the Overview confirmation only while the reviewed state still holds. */
+export function requireServerToken(id: string, signal: AbortSignal): Promise<ServerSummary> {
+	return jsonRequest<ServerSummary>(
+		`/servers/${encodeURIComponent(id)}?if_unprotected_running=true`, 'PATCH', { auth_provider: 'bearer' }, signal
 	);
 }
 
@@ -547,6 +556,10 @@ export async function logout(
 }
 
 /** Current security settings: bind mode, allowed hosts, default auth provider. */
+export function recheckPublicUrl(): Promise<SettingsInfo> {
+	return request<SettingsInfo>('/settings/public-url/check', { method: 'POST' });
+}
+
 export function getSettings(): Promise<SettingsInfo> {
 	return request<SettingsInfo>('/settings');
 }
@@ -573,8 +586,8 @@ export function listTokens(): Promise<TokenInfo[]> {
  * immediately. `scope` is `'all'` (every bearer-protected server) or a server id
  * to restrict the token to that one server.
  */
-export function createToken(name: string, scope = 'all'): Promise<TokenCreated> {
-	return jsonRequest<TokenCreated>('/tokens', 'POST', { name, scope });
+export function createToken(name: string, scope = 'all', signal?: AbortSignal): Promise<TokenCreated> {
+	return jsonRequest<TokenCreated>('/tokens', 'POST', { name, scope }, signal);
 }
 
 /** Revoke a token by id. */

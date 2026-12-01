@@ -7,7 +7,7 @@ mkdir -p "$PLUGIN_DIR/org.mcpelevator"
 mcpe-recipe pack-blueprint manifest.json plugin.py > "$PLUGIN_DIR/org.mcpelevator/runbook-studio.json"
 ```
 
-In **Settings → Plugins**, review and approve the package digest and the `server.publish` grant. Each owner can open **Add a server → Runbook Studio**, enter a title and add pages. A slug such as `on-call` gives the page its stable resource URI. Select **Published** for the pages clients may read, choose **Preview**, review the component list, then choose **Create Server**.
+In **Instance → Plugins**, review and approve the package digest and the `server.publish` grant. Each owner can open **Add a server → Runbook Studio**, enter a title and add pages. A slug such as `on-call` gives the page its stable resource URI. Select **Published** for the pages clients may read, choose **Preview**, review the component list, then choose **Create Server**.
 
 Enable the created Server and mint a bearer token scoped to its ID. Connect an MCP client to its displayed URL, call `search_runbooks` with a `query`, read `runbook://guides/on-call`, and request `handoff`. The Server's **Edit** page reopens the owner's authored pages, including drafts. Publishing an edit preserves the Server URL.
 

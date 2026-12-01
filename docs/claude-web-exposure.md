@@ -78,31 +78,37 @@ ever published to a public interface.
 
 ## Shared baseline (do this for every path)
 
-Whichever path you choose, harden mcpelevator first. These are runtime settings on
-the **Settings** page (or the `/api/settings` endpoint) plus two env vars. Assume
+Whichever path you choose, harden mcpelevator first. Use the **Network**, **Tokens** and **Server auth** pages. Network settings are also available through `/api/settings`. Assume
 your public hostname will be `mcp.example.com` — substitute your own throughout.
 
 1. **Keep the socket loopback-only.** Leave the published port at
    `127.0.0.1:8080` (the Docker default). The tunnel connects to it from the same
    host; nothing else can.
-2. **Set the public URL.** Add `MCPE_PUBLIC_BASE_URL=https://mcp.example.com` to the
-   container environment — the **full absolute HTTPS URL including the scheme**, not
-   a bare hostname (it is parsed as a URL). This host is always trusted by the
-   Host/Origin guard, so the advertised URL won't 403 itself.
-3. **Switch bind mode to `expose`.** Settings → bind mode. This widens the
-   Host/Origin allowlist to the hosts you add and, with `control_plane_auth=auto`
-   (the default), **requires an admin token on `/api`**.
-4. **Add your public host to the allowlist** (`allowed_hosts`). Enter just the
-   **hostname** (`mcp.example.com`), not a URL. DNS-rebinding defense — only the
-   hostnames you list (plus the `MCPE_PUBLIC_BASE_URL` host) are accepted.
-5. **Generate an admin (control-plane) token.** The Settings page can mint one,
-   which logs you in immediately. Optionally set `MCPE_ADMIN_TOKEN` as a break-glass
-   credential so you can't lock yourself out. **To flip to `expose` from the UI you
-   must mint a token first** — by design.
+2. **Sign in as an admin.** On a fresh local installation, generate a login token
+   in **Access → Tokens** before enabling off-host access. Optionally set
+   `MCPE_ADMIN_TOKEN` as a break-glass credential.
+3. **Set the public URL.** In **Instance → Network**, save the full HTTPS URL
+   (for example, `https://mcp.example.com`) as **Public base URL**. The change
+   applies immediately. Check again once the tunnel is running to see whether
+   the gateway can reach its own health endpoint through it. For a new install,
+   `MCPE_PUBLIC_BASE_URL=https://mcp.example.com` seeds this field on first startup.
+4. **Switch bind mode to Expose** in **Instance → Network** to accept additional
+   allowed hosts. With control-plane auth set to Auto, either a public URL or
+   Expose mode requires an admin credential for control-plane changes.
+5. **Allow additional hostnames as needed.** The Host/Origin guard already trusts
+   the saved public URL's hostname. Enter any additional hostnames, such as
+   `console.example.com`, under **Allowed hosts**.
 6. **Set per-server auth.** For **Path B**, set each server to `bearer` and mint a
    token (scope `all` or one server). For **Path C**, configure the OAuth resource
-   server in Settings and set each server to `oauth`. For **Path A**, the Access edge
+   server in **Instance → Server auth** and set each server to `oauth`. For **Path A**, the Access edge
    handles user auth; choose `none` or `bearer` per the trade-off in Path A step 4.
+
+If the public URL includes a prefix such as `/office`, route the prefixed
+endpoints and OAuth callbacks to mcpelevator with that prefix stripped. The
+management dashboard uses the origin root for its routes, assets and API.
+To use browser sign-in there, serve the dashboard at that root on the same
+origin. A successful sign-in returns to its dashboard route (for example,
+`/users`), and errors return to `/login`.
 
 At this point the instance is hardened but still loopback-only. The tunnel makes it
 reachable.
@@ -217,9 +223,9 @@ Managed OAuth ([secure MCP servers with Access](https://developers.cloudflare.co
    hostname from step 2).
 3. **Add an Access policy** that defines who may log in — e.g. an **Allow** policy
    with an **Emails** rule listing your address, or **Emails ending in** your
-   domain. (Configure an identity provider first under
-   **Settings → Authentication** if you haven't; Cloudflare's own login works as a
-   default IdP.)
+   domain. To add a login method, open **Zero Trust → Integrations → Identity providers**
+   in the Cloudflare dashboard. New Zero Trust organizations use Cloudflare sign-in by
+   default. [Cloudflare identity provider setup](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/).
 4. Open the application's **Advanced settings** and toggle **Managed OAuth** **on**.
    This is the piece that makes Access emit OAuth discovery metadata and complete the
    PKCE flow for Claude.
@@ -283,7 +289,7 @@ The forwarded request won't carry an mcpe bearer token, so pick one:
   `http.host eq "mcp.example.com" and starts_with(http.request.uri.path, "/s/")`, not
   the bare host. A host-only rule also overwrites `Authorization` on `/api/*`, and
   the control plane only accepts `control`-scoped tokens — so injecting a per-server
-  proxy token there returns `wrong_scope`/403 and **locks you out of Settings via the
+  proxy token there returns `wrong_scope`/403 and **locks you out of the control plane via the
   public URL**. ⚠️ **Mind token scope across servers:** one host-wide `/s/` rule
   injects the *same* token on every slug, so it must be an **all-servers** token —
   a token scoped to a single server returns `insufficient_scope`/403 on the others.
@@ -298,7 +304,7 @@ mcpelevator user, so passing the Access gate isn't enough: the control plane has
 know who you are. Neither option above tells it. Set `MCPE_CF_ACCESS_TEAM_DOMAIN` to
 your team domain (`myteam.cloudflareaccess.com`) and `MCPE_CF_ACCESS_AUD` to this
 Access application's AUD tag (shown on the application's overview), then create a
-user in **Settings → Users** whose name is the email you sign in to Access with.
+user in **Access → Users** whose name is the email you sign in to Access with.
 The server checks the `Cf-Access-Jwt-Assertion` header Cloudflare adds to every
 request it lets through and runs each call as that user. You can leave the server on
 `bearer`, since the check accepts that identity in place of a token. A 403 from
@@ -476,7 +482,7 @@ Setup:
    reverse proxy). Add the public hostname to the Host/Origin allowlist.
 2. Create an OAuth2/OIDC provider + application at your AS for Claude. Redirect
    URI: Claude publishes its connector callback (`https://claude.ai/api/mcp/auth_callback`).
-3. Point mcpelevator at the AS (Settings, or the API):
+3. Point mcpelevator at the AS (Server auth, or the API):
 
    ```bash
    curl -X PATCH http://127.0.0.1:8080/api/settings \
@@ -553,8 +559,8 @@ Either tunnel gives you a public HTTPS URL mapped to `http://127.0.0.1:8080`:
 
 - **Cloudflare Tunnel** — exactly as in **Path A step 2** (dashboard-managed or
   `config.yml`), but **skip the Access application** — the mcpe bearer token is your
-  auth boundary here. After it's up, set `MCPE_PUBLIC_BASE_URL` and add the host to
-  `allowed_hosts` (Shared baseline steps 2 and 4).
+  auth boundary here. After it's up, save its HTTPS URL in
+  **Instance → Network → Public base URL** (Shared baseline step 3).
 - **Tailscale Funnel** — also a **public** HTTPS tunnel. Tailscale documents Funnel
   as sharing a service "for anyone to access — even if they don't use Tailscale"
   (that's Funnel; `tailscale serve` is the tailnet-only variant). Funnel does **not**
@@ -571,9 +577,7 @@ Either tunnel gives you a public HTTPS URL mapped to `http://127.0.0.1:8080`:
   disappears the moment you close the terminal, which would drop a long-lived
   connector.
 
-  Use the printed `*.ts.net` host — the **full URL** `https://<device>.<tailnet>.ts.net`
-  for `MCPE_PUBLIC_BASE_URL`, and the **bare hostname** `<device>.<tailnet>.ts.net`
-  for `allowed_hosts`.
+  Save the full URL `https://<device>.<tailnet>.ts.net` in **Instance → Network → Public base URL**.
 
 ### Step 3 — Add the connector in your client
 
@@ -653,7 +657,7 @@ Desktop is acceptable, take **Path B** because it is secure and simpler.
 ## Security checklist before you go live
 
 - [ ] Published port is still `127.0.0.1:8080` (tunnel does the public part).
-- [ ] `MCPE_PUBLIC_BASE_URL` set to the full HTTPS URL (e.g. `https://mcp.example.com`); that host is in `allowed_hosts`.
+- [ ] **Instance → Network → Public base URL** contains the full HTTPS URL (e.g. `https://mcp.example.com`).
 - [ ] `bind_mode = expose`; control-plane auth enforced (admin token minted).
 - [ ] `MCPE_ADMIN_TOKEN` set as break-glass (so you can't lock yourself out).
 - [ ] **Path A:** an Access self-hosted application guards the hostname **and** Managed OAuth is **on**; a `curl` to `/s/<slug>/mcp` returns `401` whose `WWW-Authenticate` carries the Cloudflare `resource_metadata=`/`.well-known` marker (a *bare* `Bearer` challenge means mcpelevator is answering directly — Access is **not** in front).

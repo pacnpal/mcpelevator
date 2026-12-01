@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 from starlette.staticfiles import StaticFiles
 
-from app import __version__, control_mcp, debug, logconfig, usage
+from app import __version__, control_mcp, debug, first_client, logconfig, public_url, usage
 from app.api import auth as auth_api
 from app.api import catalog as catalog_api
 from app.account_setup import router as account_setup_api
@@ -47,10 +47,11 @@ from app.auth.control_plane import (
 )
 from app.auth.middleware import enforce_host
 from app.config import get_settings
-from app.db import get_engine, init_db, repo
+from app.db import FIRST_CLIENT_PENDING, get_engine, init_db, repo
 from app.groups import registry as group_registry
 from app.groups.hub import GroupHub
 from app.groups.route import GroupDispatch
+from app.lifecycle import activity
 from app.lifecycle import delivery as lifecycle_delivery
 from app.lifecycle.router import router as lifecycle_router
 from app.plugins import controllers, controller_routes
@@ -59,6 +60,7 @@ from app.proxy.router import router as proxy_router
 from app.registry import service
 from app.registry import settings as runtime_settings
 from app.supervisor.supervisor import Supervisor
+from app.util import dashboard_login_url
 
 
 _UNSET = object()
@@ -189,13 +191,14 @@ def _bootstrap_control_plane_auth() -> None:
         # invalidate tokens already in use; point the operator at recovery instead.
         credential = (
             "\n  An admin token already exists — log in with the one you saved, set"
-            "\n  MCPE_ADMIN_TOKEN to a known value, or rotate it from Settings → Security."
+            "\n  MCPE_ADMIN_TOKEN to a known value, or rotate it from Access → Tokens."
         )
+    login_url = dashboard_login_url(runtime_settings.public_base_url() or get_settings().local_base_url)
     bar = "=" * 72
     print(
         f"\n{bar}\n  mcpelevator control-plane auth is ON."
         f"{credential}"
-        f"\n  Log in at:  {get_settings().base_url}/login\n{bar}\n",
+        f"\n  Log in at:  {login_url}\n{bar}\n",
         flush=True,
     )
 
@@ -212,8 +215,14 @@ async def lifespan(app: FastAPI):
         logconfig.configure()
     logconfig.quiet_client_disconnects()
     init_db()
+    app.state.public_url_key = public_url.installation_key()
+    with Session(get_engine()) as session:
+        if repo.setting_get(session, "public_base_url", _UNSET) is _UNSET:
+            seed = runtime_settings.normalize_public_url(get_settings().public_base_url or "")
+            repo.setting_seed(session, "public_base_url", seed)
     cf_access.prewarm()
     with Session(get_engine()) as session:
+        app.state.first_client_pending = repo.setting_get(session, FIRST_CLIENT_PENDING, False)
         service.normalize_auth_providers(session)  # canonicalize legacy auth_provider values
         service.normalize_docker_servers(session)  # canonicalize legacy docker rows before enable
         service.normalize_reserved_slugs(session)  # rename rows a reserved slug would shadow
@@ -224,7 +233,7 @@ async def lifespan(app: FastAPI):
                 # Its slug is "mcpelevator" unless a server already took it; say where it is.
                 print(
                     f"[mcpelevator] built-in control-plane MCP server ready at "
-                    f"{get_settings().base_url}/s/{created.slug}/mcp",
+                    f"{runtime_settings.public_base_url(session) or get_settings().local_base_url}/s/{created.slug}/mcp",
                     flush=True,
                 )
         # The group registry is the single source of truth for /g/<name>. Validate it
@@ -323,6 +332,8 @@ def create_app() -> FastAPI:
     """
     settings = get_settings()
     app = FastAPI(title="mcpelevator", version=__version__, lifespan=lifespan)
+    app.state.first_client_pending = False  # Loaded from SQLite on startup.
+    app.add_middleware(first_client.FirstClientObserver)
 
 
     if slug := settings.experimental_notebook_events_server:
@@ -369,6 +380,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_api.router, prefix="/api", dependencies=gated)
     app.include_router(controller_routes.router, prefix="/api", dependencies=gated)
     app.include_router(usage_api.router, prefix="/api", dependencies=gated)
+    app.include_router(activity.router, prefix="/api", dependencies=gated)
     app.include_router(lifecycle_router, prefix="/api", dependencies=gated)
     # Groups and user management are global, admin-owned surfaces (their routers
     # also declare require_admin themselves — defense in depth at include time).

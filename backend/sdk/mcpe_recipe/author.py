@@ -7,6 +7,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+def worker_adapter(document, filename):
+    """Adapter bytes are part of the approved package digest."""
+    contributions = document.get("contributes")
+    if isinstance(contributions, list) and any(
+        isinstance(entry, dict) and entry.get("point") == "exposure.controller@1"
+        and entry.get("continuationVersion") == 1 for entry in contributions
+    ):
+        filename = filename.replace("worker.", "worker_continuation_v1.")
+    return Path(__file__).with_name(filename).read_text(encoding="utf-8")
+
+
 def scaffold(directory: Path, template: str) -> None:
     names = (
         ["recipe.json"]

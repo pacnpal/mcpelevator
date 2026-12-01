@@ -105,6 +105,27 @@ def test_tool_calls_go_through_the_api(client):
     assert not is_error
 
 
+def test_export_servers_round_trips_through_import_servers(client):
+    _, created = _call(
+        client,
+        "create_server",
+        {"spec": {"name": "echo", "runner": "command", "command": "echo",
+                  "env": {"MODE": "x", "KEY": "hush"}, "secret_env": ["KEY"]}},
+    )
+    is_error, doc = _call(client, "export_servers", {"server_ids": [created["id"]]})
+    assert not is_error and doc["format"] == "mcpelevator.servers"
+    assert [(s["name"], s["env"], s["withheld_env"]) for s in doc["servers"]] == [
+        ("echo", {"MODE": "x"}, ["KEY"])
+    ]
+    is_error, everything = _call(client, "export_servers")
+    assert not is_error and [s["name"] for s in everything["servers"]] == ["echo"]
+    is_error, empty = _call(client, "export_servers", {"server_ids": []})
+    assert is_error and "Select at least one server" in json.dumps(empty)
+    is_error, imported = _call(client, "import_servers", {"config": doc})
+    assert not is_error and [s["name"] for s in imported["created"]] == ["echo"]
+    assert "KEY" in " ".join(imported["warnings"][0]["warnings"])
+
+
 def test_list_users_shows_the_linked_issuer_and_unlink_clears_it(client):
     with Session(get_engine()) as s:
         uid = repo.create_user(
@@ -1335,3 +1356,13 @@ def test_bridge_calls_pass_the_host_check_behind_a_forwarding_proxy():
         with pytest.raises(HTTPException) as exc:
             enforce_host(request(internal=False), s)  # a real remote peer still doesn't
     assert exc.value.status_code == 403
+
+
+def test_admin_settings_tools_set_read_and_clear_the_public_url(client):
+    auth = {"authorization": f"Bearer {mint_token('control')}"}
+    error, saved = _call(client, "update_settings", {"changes": {"public_base_url": "http://edge.example/site/"}}, auth)
+    assert not error and saved["public_url_check"]["status"] == "not_https"
+    error, settings = _call(client, "get_settings", headers=auth)
+    assert not error and settings["public_base_url"] == "http://edge.example/site"
+    error, cleared = _call(client, "update_settings", {"changes": {"public_base_url": ""}}, auth)
+    assert not error and cleared["public_url_check"] is None

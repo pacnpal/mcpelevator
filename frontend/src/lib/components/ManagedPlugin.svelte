@@ -1,9 +1,11 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { revealFragment } from '#lib/revealFragment.js';
 	import PluginController from './PluginController.svelte';
 	import { request } from '#lib/api.js';
 	import { disablePackage, pluginPath, pluginPost, type Managed, type PluginReview, type RecoveryReport, type UpdateOption, type UpdateCheck } from '#lib/plugins.js';
 
-	let { item, report, rows, busy, update, checkedUpdates }: { item: Managed; report: RecoveryReport; rows: PluginReview[];
+	let { item, report, rows, busy, update, checkedUpdates, children }: { children?: Snippet; item: Managed; report: RecoveryReport; rows: PluginReview[];
 		checkedUpdates?: UpdateCheck['packages'][string]; busy: boolean; update: (action: () => Promise<void>) => Promise<void> } = $props();
 	let active = $derived(item.selected ? item.releases[item.selected] : undefined);
 	let current = $derived(rows.find(r => r.namespace + '/' + r.name === item.id));
@@ -30,31 +32,32 @@
 </script>
 
 <article class="space-y-2 border-t border-[var(--color-line)] pt-3 text-sm">
-	<h3 class="font-medium">{item.id}</h3>
+	<h3 {@attach revealFragment} class="font-medium" id={'plugin-'+item.id} tabindex="-1">{item.id}</h3>
+	{@render children?.()}
 	{#if item.mount_conflict}<p role="alert">The operator mount also contains this ID. Resolve the conflict before approving a release.</p>{/if}
 	{#if active}
 		<p>Selected {active.version} · {current?.enabled ? 'Approved' : 'Disabled or unavailable'}</p>
+	{#if candidate && !report.recovery_mode}
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+				<strong>Newer version · {candidate.version ?? candidate.tag}</strong>
+				{#if options.length > 1}
+					<label>Available versions <select class="rounded border bg-[var(--color-surface)] p-1"
+						value={optionKey(candidate)} onchange={event => selectedOption = event.currentTarget.value}>
+						{#each options as option (optionKey(option))}
+							<option value={optionKey(option)}>{option.version ?? option.tag} · {option.source ?? 'Direct from publisher'}</option>
+						{/each}
+					</select></label>
+				{/if}
+				<p class="order-last w-full text-[var(--color-ink-muted)]">{candidate.source ? candidate.source + ' · Reviewed by ' + candidate.reviewed_by : 'Direct from publisher · ' + candidate.repository}</p>
+				<button class={button} disabled={busy || item.mount_conflict} onclick={() => reviewUpdate(candidate)}>Review update</button>
+			</div>
+		{/if}
 		{#if current?.enabled}<button class={button} disabled={busy} onclick={() => update(() => disablePackage(item.id))}>Disable</button>{/if}
 		{#if current?.controller && current.enabled && !report.recovery_mode}<PluginController id={item.id} />{/if}
 	{/if}
-	{#if candidate && !report.recovery_mode}
-		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
-			<strong>Newer version · {candidate.version ?? candidate.tag}</strong>
-			{#if options.length > 1}
-				<label>Available versions <select class="rounded border bg-[var(--color-surface)] p-1"
-					value={optionKey(candidate)} onchange={event => selectedOption = event.currentTarget.value}>
-					{#each options as option (optionKey(option))}
-						<option value={optionKey(option)}>{option.version ?? option.tag} · {option.source ?? 'Direct from publisher'}</option>
-					{/each}
-				</select></label>
-			{/if}
-			<p>{candidate.source ? candidate.source + ' · Reviewed by ' + candidate.reviewed_by : 'Direct from publisher · ' + candidate.repository}</p>
-			<button class={button} disabled={busy || item.mount_conflict} onclick={() => reviewUpdate(candidate)}>Review update</button>
-		</div>
-	{/if}
 	{#each approvals as release (release.digest)}
-		<div class="space-y-1 rounded border border-[var(--color-line)] p-3">
-			<strong>{release.version} · {item.staged === release.digest ? 'Staged for review' : active?.digest === release.digest ? 'Selected release' : 'Retained for rollback'}</strong>
+		<details class="space-y-1" open={release.digest === item.staged || !!report.withdrawals?.[release.digest]}>
+			<summary class="cursor-pointer">{release.version} · {item.staged === release.digest ? 'Staged for review' : active?.digest === release.digest ? 'Selected release' : 'Retained for rollback'}</summary>
 			<p>Publisher <a class="underline" href={'https://github.com/' + release.repository}>{release.repository}</a></p>
 			{#each Object.values(release.sources) as source}
 				<p>{source.reviewed_by ? 'Reviewed by ' + source.reviewed_by + ' · ' + source.repository : 'Direct from publisher'}</p>
@@ -84,7 +87,7 @@
 					body: JSON.stringify({ digest: release.digest, grants: release.grants, revision: item.revision })
 				}))}>{approvalLabel(release.version)}</button>
 			{/if}
-		</div>
+		</details>
 	{/each}
 	{#if item.dependents.length}<p>Dependent packages · {item.dependents.join(', ')}</p>{/if}
 	{#if removing}

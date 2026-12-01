@@ -4,7 +4,6 @@
 	import {
 		createServer,
 		errorMessage,
-		getAuthStatus,
 		getRepositoryDraft,
 		importServers
 	} from '#lib/api.js';
@@ -21,6 +20,8 @@
 	import { blueprints, label, type Blueprint } from '#lib/publication.js';
 	import ServerForm from '#lib/components/ServerForm.svelte';
 	import { flashToast } from '#lib/toast.svelte.js';
+	import { getConsoleUser } from '#lib/consoleAuth.js';
+	import { isServerExport, previewExport } from '#lib/serverExport.js';
 
 	type Tab = 'manual' | 'import' | 'definition' | 'repo' | 'blueprint';
 	let choices = $state<Blueprint[]>([]);
@@ -30,12 +31,11 @@
 
 	// A repository installs through npx/uvx — local runners — so the tab is hidden from an
 	// account that may not configure them (the backend refuses the create regardless).
-	let localRunnersAllowed = $state(true);
+	const readUser = getConsoleUser();
+	const viewer = $derived(readUser?.());
+	const localRunnersAllowed = $derived(viewer?.role === 'admin' || !!viewer?.local_runners);
 	onMount(() => {
 		blueprints().then(result => (choices = result)).catch(err => (blueprintError = errorMessage(err)));
-		getAuthStatus()
-			.then((a) => (localRunnersAllowed = a.user ? a.user.local_runners : true))
-			.catch(() => (localRunnersAllowed = true));
 	});
 
 	// ---- Manual create --------------------------------------------------------
@@ -110,6 +110,9 @@
 		skip: boolean;
 		remote?: boolean;
 		reason?: string;
+		// From an mcpelevator export: the runner it names, and the secrets to set again.
+		runner?: string;
+		withheld?: string[];
 	};
 
 	// Entry shapes the backend treats as a remote server (mirrors import_mcp_servers).
@@ -137,9 +140,9 @@
 		return out;
 	}
 
-	const parsed = $derived<Parsed>(parseImport(importText));
+	const parsed = $derived<Parsed>(parseImport(importText, localRunnersAllowed));
 
-	function parseImport(text: string): Parsed {
+	function parseImport(text: string, allowLocal: boolean): Parsed {
 		const trimmed = text.trim();
 		if (!trimmed) return { empty: true };
 		let raw: unknown;
@@ -150,6 +153,14 @@
 				ok: false,
 				error: err instanceof Error ? err.message : 'Invalid JSON'
 			};
+		}
+		if (isServerExport(raw)) {
+			const preview = previewExport(raw, allowLocal);
+			if ('error' in preview) return { ok: false, error: preview.error };
+			return { ok: true, entries: preview.entries, payload: raw };
+		}
+		if (raw && typeof raw === 'object' && typeof (raw as {format?: unknown}).format === 'string') {
+			return { ok: false, error: 'Unsupported server export format.' };
 		}
 		const map = extractMap(raw);
 		if (!map) {
@@ -227,9 +238,11 @@
 			const result: ImportResult = await importServers(parsed.payload);
 			summarizeImport(result);
 			if (result.warnings && result.warnings.length > 0) {
-				// The hardened runner dropped some pasted docker options. Stay on the page and
+				// Dropped docker options, or secrets an export withheld. Stay on the page and
 				// show them so the operator reads them BEFORE going off to enable the server.
 				importWarnings = result.warnings;
+				// Created already: clear the paste so a second click can't import it twice.
+				importText = '';
 				importing = false;
 			} else {
 				await goto('/');
@@ -256,6 +269,21 @@
 	function loadExample() {
 		importText = EXAMPLE;
 	}
+
+	// A file saved by the dashboard's Export (or any mcpServers config on disk).
+	async function loadFile(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		try {
+			importText = await file.text();
+		} catch (err) {
+			flashToast(errorMessage(err), 'error');
+		}
+	}
+
+	const servers = (n: number) => `${n} server${n === 1 ? '' : 's'}`;
 </script>
 
 <section class="mx-auto flex w-full max-w-2xl flex-col gap-7">
@@ -431,15 +459,23 @@
 					for="import-json"
 					class="text-sm font-medium text-[var(--color-ink)]"
 				>
-					Paste <code class="font-mono text-xs">mcpServers</code> JSON
+					Paste <code class="font-mono text-xs">mcpServers</code> JSON or an mcpelevator export
 				</label>
-				<button
-					type="button"
-					onclick={loadExample}
-					class="text-xs font-medium text-[var(--color-accent)] transition hover:text-[var(--color-accent-strong)]"
-				>
-					Insert example
-				</button>
+				<div class="flex items-center gap-3">
+					<label
+						class="cursor-pointer text-xs font-medium text-[var(--color-accent)] transition hover:text-[var(--color-accent-strong)]"
+					>
+						Load file
+						<input type="file" accept=".json,application/json" class="sr-only" onchange={loadFile} />
+					</label>
+					<button
+						type="button"
+						onclick={loadExample}
+						class="text-xs font-medium text-[var(--color-accent)] transition hover:text-[var(--color-accent-strong)]"
+					>
+						Insert example
+					</button>
+				</div>
 			</div>
 
 			<textarea
@@ -463,10 +499,11 @@
 			{:else if 'ok' in parsed && parsed.ok}
 				<div class="flex flex-col gap-2">
 					<p class="text-xs text-[var(--color-ink-muted)]">
-						{creatableCount} of {parsed.entries.length} will be created
+						{creatableCount} of {parsed.entries.length} ready to submit
 					</p>
 					<ul class="flex flex-col gap-2">
-						{#each parsed.entries as entry (entry.name)}
+						<!-- Keyed by position: an export can hold two servers with the same name. -->
+						{#each parsed.entries as entry, i (i)}
 							<li
 								class="flex flex-col gap-1 rounded-lg border px-3.5 py-2.5"
 								style={entry.skip
@@ -509,13 +546,21 @@
 									<code
 										class="truncate font-mono text-[11px] text-[var(--color-ink-muted)]"
 									>
-										{#if entry.remote}
+										{#if entry.runner}
+											{entry.runner} · {entry.command}
+											{entry.args.join(' ')}
+										{:else if entry.remote}
 											remote → {entry.command} ({entry.args.join(' ')})
 										{:else}
 											{entry.command}
 											{entry.args.join(' ')}
 										{/if}
 									</code>
+									{#if entry.withheld?.length}
+										<p class="text-[11px] text-[var(--color-ink-dim)]">
+											Secrets to set before enabling: {entry.withheld.join(', ')}
+										</p>
+									{/if}
 								{/if}
 							</li>
 						{/each}
@@ -525,13 +570,15 @@
 				<p
 					class="rounded-lg border border-dashed border-[var(--color-line)] px-3.5 py-3 text-xs text-[var(--color-ink-dim)]"
 				>
-					Paste a config to preview what will be imported. Entries with a
-					<code class="font-mono">url</code> (remote servers) are imported as proxied
-					remote endpoints; only malformed entries are skipped.
+					Paste a config, or load a file exported from the Servers page, to preview what
+					will be imported. Entries with a <code class="font-mono">url</code> (remote
+					servers) are imported as proxied remote endpoints; only malformed entries are
+					skipped. Imported servers start disabled.
 				</p>
 			{/if}
 
-			<!-- Post-import warnings: docker run-options the hardened runner dropped. Shown here
+			<!-- Post-import notes (docker run-options the hardened runner dropped, secrets an
+			     export withheld). Shown here
 			     (instead of navigating away) so the operator reviews them before enabling. -->
 			{#if importWarnings.length > 0}
 				<div
@@ -540,11 +587,10 @@
 					style="border-color: color-mix(in oklab, var(--color-state-unhealthy) 45%, transparent); background-color: color-mix(in oklab, var(--color-state-unhealthy) 8%, transparent);"
 				>
 					<p class="font-semibold text-[var(--color-ink)]">
-						Imported — but some Docker options were dropped by the hardened runner. Review
-						before enabling:
+						Imported. Review these notes before enabling:
 					</p>
 					<ul class="mt-2 flex flex-col gap-2">
-						{#each importWarnings as w (w.name)}
+						{#each importWarnings as w, i (i)}
 							<li>
 								<span class="font-mono text-[var(--color-ink)]">{w.name}</span>
 								<ul class="mt-1 list-disc pl-5 text-[var(--color-ink-muted)]">
@@ -590,7 +636,7 @@
 						</svg>
 						Importing
 					{:else}
-						Import {creatableCount > 0 ? `${creatableCount} server${creatableCount === 1 ? '' : 's'}` : ''}
+						Import {creatableCount > 0 ? servers(creatableCount) : ''}
 					{/if}
 				</button>
 			</div>
