@@ -594,3 +594,20 @@ def test_yaml_repository_discovery_staging_updates_and_registry_review(isolated,
         assert state(offline)["selected"] == updated.digest
         approve(offline, SimpleNamespace(**studio)).raise_for_status()
         assert state(offline)["selected"] == studio["digest"]
+
+
+@pytest.mark.parametrize(("worker", "continuation", "expected"), [
+    ("worker.py", False, "ade594b720d5ccf8aaea73672e25cc0d2d9cd6841bff22767eea00f1736731bc"),
+    ("worker.py", True, "8dc8bdc0948b8cb1aede296a97d7d54d8adf9ef2cae7e19bf066eaef29905df1"),
+    ("worker.mts", False, "05bc9fa49947e64c92a4b2da1cbf404c65a7d48c16c3874bf0fd7b66e85146da"),
+    ("worker.mts", True, "fe91e8bf1c774c5d353ff322d51c354d5229e7100c42ace657d63efbbbc941b0"),
+])
+def test_publisher_reproduces_reviewed_worker_bytes(worker, continuation, expected):
+    from sdk.mcpe_recipe.publisher import pack_source
+
+    controller = {"point": "exposure.controller@1"}
+    if continuation:
+        controller["continuationVersion"] = 1
+    descriptor = {"namespace": "test.example", "name": "ingress", "version": "1.0.0",
+                  "worker": worker, "manifest": {"contributes": [controller]}}
+    assert hashlib.sha256(pack_source(descriptor, b"// fixture\n")).hexdigest() == expected

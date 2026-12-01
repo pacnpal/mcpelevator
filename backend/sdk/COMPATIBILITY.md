@@ -49,3 +49,7 @@ The independent builder and formatter fixtures use the historical workflow-capab
 | Historical builder, deliberately incompatible result | Python → TypeScript | The tool reported the declared output type and package without returning the worker's result or caller's input. |
 
 Run the two focused files from `backend/` with `PYTHONPATH=tests:. .venv/bin/python -m pytest -p conftest -q sdk/tests/compatibility`. The peer test builds each revision's artifacts offline, installs them in separate external projects, approves the packed bundles, previews and commits through the control API, and invokes the published Server through MCP stdio. The [previous-host qualification](tests/blueprints/compatible-hosts.sh) covers the other axis, using current SDK artifacts with older gateways.
+
+## Reproducible worker packages
+
+The bundled adapter is part of the package SHA-256. A YAML descriptor or blueprint manifest selects the original worker adapter by default. An `exposure.controller@1` contribution that declares `continuationVersion: 1` selects the continuation-aware adapter. Both Python and TypeScript follow this rule. Treat the exact bytes of each published adapter as immutable. Introduce a separate adapter for a new opt-in contract so upgrading the gateway can reproduce previously reviewed packages.
