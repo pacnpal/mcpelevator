@@ -37,6 +37,8 @@ def test_new_token_prefixed_unique_and_hash_stable():
 def test_settings_defaults_and_write(session):
     assert runtime_settings.read_all(session) == {
         "bind_mode": "local",
+        "public_base_url": "",
+        "public_url_check": None,
         "allowed_hosts": [],
         "default_auth_provider": "none",
         "control_plane_auth": "auto",
