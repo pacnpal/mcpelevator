@@ -57,7 +57,7 @@ def idp(monkeypatch):
                 s.delete(row)
         s.commit()
         runtime_settings.write(s, {
-            "control_plane_auth": "auto", "bind_mode": "local", "groups": {},
+            "control_plane_auth": "auto", "bind_mode": "local", "public_base_url": "", "groups": {},
             "default_auth_provider": "none",
         })
         for model in (SignInSession, Token, User, Server):
@@ -166,9 +166,8 @@ def test_next_must_be_a_same_origin_path(idp):
 
 
 def test_login_on_a_non_canonical_host_goes_to_the_public_base_first(idp, monkeypatch):
-    from app.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "public_base_url", "https://mcp.example.com")
+    with Session(get_engine()) as s:
+        runtime_settings.write(s, {"public_base_url": "https://mcp.example.com"})
     with TestClient(app) as client:
         r = client.get(
             "/api/auth/oidc/login", params={"next": "/users"}, headers=LOOPBACK,
@@ -839,9 +838,8 @@ def test_a_logout_whose_delete_fails_is_not_success(idp, monkeypatch):
 
 
 def test_login_over_http_on_an_https_public_host_moves_to_https_first(idp, monkeypatch):
-    from app.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "public_base_url", "https://mcp.example.com")
+    with Session(get_engine()) as s:
+        runtime_settings.write(s, {"public_base_url": "https://mcp.example.com"})
     host = {"host": "mcp.example.com"}
     with TestClient(app) as client:
         r = client.get(
@@ -851,6 +849,12 @@ def test_login_over_http_on_an_https_public_host_moves_to_https_first(idp, monke
         assert r.status_code == 303
         assert r.headers["location"] == "https://mcp.example.com/api/auth/oidc/login?next=%2Fusers"
         assert not r.headers.get_list("set-cookie")  # no flow cookie on the http origin
+        other_port = client.get(
+            "/api/auth/oidc/login", headers={"host": "mcp.example.com:8443", "x-forwarded-proto": "https"},
+            follow_redirects=False,
+        )
+        assert other_port.headers["location"].startswith("https://mcp.example.com/api/auth/oidc/login?")
+
         r = client.get(
             "/api/auth/oidc/login", headers={**host, "x-forwarded-proto": "https"},
             follow_redirects=False,
@@ -1261,3 +1265,40 @@ def test_a_deactivation_while_a_sign_in_finishes_leaves_no_session(idp, monkeypa
         r = client.patch(f"/api/users/{uid}", json={"active": True}, headers=admin)
         assert r.status_code == 200
         assert _sessions() == 0
+
+
+def test_sign_in_through_a_public_path_prefix_completes_and_cleans_up(idp):
+    """Exercise the cookie jar on the browser URL before a proxy strips /office."""
+    idp.end_session = True
+    _user("ada@example.com")
+    idp.claims = {"email": "ada@example.com"}
+    with Session(get_engine()) as session:
+        runtime_settings.write(session, {"public_base_url": "https://edge.example/office"})
+
+    async def proxy(scope, receive, send):
+        if scope["type"] == "http":
+            path = scope["path"].removeprefix("/office")
+            scope = {**scope, "path": path, "raw_path": path.encode()}
+        await app(scope, receive, send)
+
+    with TestClient(proxy, base_url="https://edge.example") as browser:
+        start = browser.get("/office/api/auth/oidc/login", params={"next": "/users"}, follow_redirects=False)
+        query = idp.authorize(start.headers["location"])
+        callback = idp.last_authorize["redirect_uri"]
+        assert callback == "https://edge.example/office/api/auth/oidc/callback"
+        cookie = next(c for c in browser.cookies.jar if c.name.startswith("mcpe_oidc_"))
+        assert cookie.path == "/office/api/auth/oidc" and cookie.secure
+        done = browser.get(callback, params=query, follow_redirects=False)
+        assert done.headers["location"] == "/users"
+        assert browser.get("/office/api/auth/status").json()["user"]["name"] == "ada@example.com"
+        assert not any(c.name.startswith("mcpe_oidc_") for c in browser.cookies.jar)
+        session_cookie = next(c for c in browser.cookies.jar if c.name == "__Host-mcpe_session")
+        assert session_cookie.path == "/" and session_cookie.secure
+        logout = browser.post("/office/api/auth/logout").json()["provider_logout_url"]
+        assert parse_qs(urlsplit(logout).query)["post_logout_redirect_uri"] == ["https://edge.example/login"]
+
+        again = browser.get("/office/api/auth/oidc/login", follow_redirects=False)
+        denied = idp.authorize(again.headers["location"])
+        error = browser.get(callback, params={"error": "access_denied", "state": denied["state"]}, follow_redirects=False)
+        assert urlsplit(error.headers["location"]).path == "/login"
+        assert not any(c.name.startswith("mcpe_oidc_") for c in browser.cookies.jar)

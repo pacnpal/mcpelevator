@@ -80,7 +80,7 @@
 		pendingContext = context;
 		let result: RecipeResult;
 		try {
-			result = { context, recipes: await recipesFor(context.serverId) };
+			result = { context, recipes: await recipesFor(context.serverId, context.endpoint) };
 		} catch {
 			result = { context, recipes: [], failed: true };
 		}

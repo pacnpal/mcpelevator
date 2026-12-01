@@ -360,6 +360,7 @@ def _detail(
         execution = "plugin-backed"
     return ServerDetail(
         **summary.model_dump(),
+        public_url_check=repo.setting_get(session, "public_url_check"),
         execution=execution,
         missing_bindings=service.missing_bindings(server),
         command=server.command,
@@ -456,7 +457,7 @@ async def shell_summary(
             "default_server_auth": default,
             "control_plane_auth": runtime_settings.control_plane_auth(session),
             "control_enforced": enforced,
-            "public_url": get_settings().base_url if get_settings().public_base_url else None,
+            "public_url": runtime_settings.public_base_url(session) or None,
             "sso_enabled": bool(repo.setting_get(session, "oidc_enabled", False)),
         }
     return summary

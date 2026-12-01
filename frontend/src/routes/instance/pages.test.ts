@@ -10,7 +10,7 @@ import ServerAuth from './server-auth/+page.svelte';
 type BeforeNavigate = Parameters<Parameters<typeof beforeNavigate>[0]>[0];
 
 const settings = {
-	bind_mode: 'local', allowed_hosts: ['console.test'], allow_private_lan: false,
+	bind_mode: 'local', allowed_hosts: ['console.test'], allow_private_lan: false, public_base_url: '',
 	control_plane_auth: 'auto', default_auth_provider: 'none',
 	oauth_config_url: '', oauth_audience: '', oauth_allowed_subjects: [], oauth_scopes: [],
 	oauth_accept_bearer: false, oauth_member_access: 'additive', upstream_oauth_client_mode: 'auto',
@@ -26,7 +26,7 @@ function fixture(options: { settings?: object; servers?: object[]; authenticated
 	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
 		if (url === '/api/auth/status') return Response.json({ authenticated: options.authenticated ?? true, user: { role: options.role ?? 'admin' } });
 		if (url === '/api/servers') return Response.json(options.servers ?? []);
-		if (url === '/api/settings') {
+		if (url === '/api/settings' || (url === '/api/settings/public-url/check' && init.method === 'POST')) {
 			if (init?.method === 'PATCH') {
 				patches.push(JSON.parse(String(init.body)));
 				if (options.rejectFirst && patches.length === 1) return Response.json({detail: 'Settings conflict'}, {status: 409});
@@ -48,6 +48,35 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	vi.clearAllMocks();
+});
+
+it('saves and clears the public URL through Network and explains the observed check', async () => {
+	const patches = fixture({ settings: { public_url_check: { url: 'https://gateway.example/office', status: 'reachable',
+		reason: 'This gateway reached its own health endpoint over HTTPS.', checked_at: '2026-12-01T10:00:00Z' } } });
+	component = mount(Network, { target });
+	const input = await vi.waitFor(() => {
+		const field = target.querySelector<HTMLInputElement>('#public-base-url');
+		expect(field).toBeTruthy(); return field!;
+	});
+	input.value = 'https://gateway.example/office'; input.dispatchEvent(new Event('input', { bubbles: true }));
+	await tick(); button('Save changes')!.click();
+	await vi.waitFor(() => expect(target.textContent).toContain('This gateway reached its own health endpoint'));
+	expect(patches).toEqual([{ public_base_url: 'https://gateway.example/office' }]);
+	input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
+	await tick(); button('Save changes')!.click();
+	await vi.waitFor(() => expect(patches[1]).toEqual({ public_base_url: '' }));
+});
+
+it('checks the currently saved URL after another admin changes it', async () => {
+	const stored = { public_base_url: 'https://first.example' };
+	const writes = fixture({ settings: stored });
+	component = mount(Network, { target });
+	const input = () => target.querySelector<HTMLInputElement>('#public-base-url')?.value;
+	await vi.waitFor(() => expect(input()).toBe(stored.public_base_url));
+	stored.public_base_url = 'https://second.example';
+	button('Check again')!.click();
+	await vi.waitFor(() => expect(input()).toBe('https://second.example'));
+	expect(writes).toEqual([]);
 });
 
 it('saves binary and numeric runtime changes together only after Save', async () => {

@@ -556,6 +556,10 @@ export async function logout(
 }
 
 /** Current security settings: bind mode, allowed hosts, default auth provider. */
+export function recheckPublicUrl(): Promise<SettingsInfo> {
+	return request<SettingsInfo>('/settings/public-url/check', { method: 'POST' });
+}
+
 export function getSettings(): Promise<SettingsInfo> {
 	return request<SettingsInfo>('/settings');
 }

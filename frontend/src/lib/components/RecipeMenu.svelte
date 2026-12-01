@@ -3,8 +3,8 @@
 	import type { InstallOption } from '#lib/install.js';
 	import { recipeInstallOptions } from '#lib/plugins.js';
 
-	let { target, item }: { target: string; item: Snippet<[InstallOption]> } = $props();
-	const recipes = $derived(recipeInstallOptions(target));
+	let { target, endpoint, item }: { target: string; endpoint: string; item: Snippet<[InstallOption]> } = $props();
+	const recipes = $derived(recipeInstallOptions(target, endpoint));
 </script>
 
 {#await recipes then rows}

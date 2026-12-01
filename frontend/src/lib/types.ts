@@ -242,6 +242,7 @@ export interface OAuthStatus {
 
 // Superset of ServerSummary returned by GET /api/servers/{id}.
 export interface ServerDetail extends ServerSummary {
+	public_url_check?: PublicUrlCheck | null;
 	execution?: 'detached' | 'plugin-backed' | null;
 	missing_bindings?: string[];
 	command: string;
@@ -578,7 +579,16 @@ export type UpstreamOauthClientMode = 'auto' | 'cimd' | 'dcr';
 export type ServerOauthClientMode = 'inherit' | UpstreamOauthClientMode;
 
 /** Shape of GET/PATCH /api/settings. */
+export interface PublicUrlCheck {
+	url: string;
+	status: 'unchecked' | 'reachable' | 'unreachable' | 'not_https';
+	reason: string;
+	checked_at: string | null;
+}
+
 export interface SettingsInfo {
+	public_base_url?: string;
+	public_url_check?: PublicUrlCheck | null;
 	bind_mode: BindMode;
 	allowed_hosts: string[];
 	default_auth_provider: AuthProvider;

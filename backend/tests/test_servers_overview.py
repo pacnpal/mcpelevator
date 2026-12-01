@@ -132,10 +132,12 @@ def test_posture_reflects_current_control_enforcement_and_the_viewers_tokens(cli
     assert client.get(path).json()["accepts_unauthenticated_requests"] is True
 
 
-def test_posture_shows_the_configured_public_url(client, monkeypatch):
-    monkeypatch.setattr(get_settings(), "public_base_url", "https://gateway.example:8443/office/")
-    response = client.get("/api/shell/summary?overview=true")
-    assert response.json()["posture"]["public_url"] == "https://gateway.example:8443/office"
+def test_posture_follows_the_saved_and_cleared_public_url(client):
+    overview = "/api/shell/summary?overview=true"
+    client.patch("/api/settings", json={"public_base_url": "http://gateway.example:8080/office/"}).raise_for_status()
+    assert client.get(overview).json()["posture"]["public_url"] == "http://gateway.example:8080/office"
+    client.patch("/api/settings", json={"public_base_url": ""}).raise_for_status()
+    assert client.get(overview).json()["posture"]["public_url"] is None
 
 
 def test_reviewed_token_action_preserves_a_newer_auth_policy(client):

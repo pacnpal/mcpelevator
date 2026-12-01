@@ -15,15 +15,17 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
 from sqlmodel import Session
 
 from app import sealed
 from app.config import get_settings
-from app.db import repo
-from app.util import host_only
+from app.db import get_engine, repo
+from app.util import host_only, new_id
 
 DEFAULTS: dict[str, Any] = {
     "bind_mode": "local",  # 'local' | 'expose'
+    "public_base_url": "",
     "allowed_hosts": [],  # Host/Origin allowlist when exposed (DNS-rebinding defense)
     "default_auth_provider": "none",  # 'none' | 'bearer' — used when a server is 'inherit'
     "control_plane_auth": "auto",  # 'auto' (require iff expose) | 'always' — gates /api bearer auth
@@ -141,6 +143,7 @@ def read_all(session: Session) -> dict[str, Any]:
     """Every setting as the API shows it: the client secret reads ``HIDDEN`` when one
     is configured (stored or from the env), never its value."""
     values = {key: repo.setting_get(session, key, default) for key, default in DEFAULTS.items()}
+    values["public_url_check"] = repo.setting_get(session, "public_url_check")
     if values["oidc_client_secret"] or get_settings().oidc_client_secret:
         values["oidc_client_secret"] = sealed.HIDDEN
     return values
@@ -204,6 +207,45 @@ def is_valid_oauth_endpoint_url(value: Any) -> bool:
         return ipaddress.ip_address(parsed.hostname).is_loopback
     except ValueError:
         return False
+
+
+def normalize_public_url(value: str) -> str:
+    value = value.strip()
+    if not value:
+        return ""
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+        host = parsed.hostname
+        valid = (
+            parsed.scheme in ("https", "http") and host and parsed.username is None
+            and parsed.password is None and not any(c in value for c in ("?", "#", "\\"))
+            and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
+            and "%" not in parsed.netloc and port != 0
+        )
+        if valid and not (":" in host or all(
+            re.fullmatch(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?", label, re.I)
+            for label in host.encode("idna").decode().rstrip(".").split(".")
+        )):
+            valid = False
+        if valid:
+            value = str(httpx.URL(value))
+    except (ValueError, UnicodeError, httpx.InvalidURL):
+        valid = False
+    if not valid:
+        raise ValueError("Enter an absolute HTTP or HTTPS public URL without credentials, query or fragment.")
+    return value.rstrip("/")
+
+
+def new_public_url_check(url: str) -> dict:
+    return {"revision": new_id(), "url": url, "status": "unchecked"}
+
+
+def public_base_url(session: Session | None = None) -> str:
+    if session is not None:
+        return repo.setting_get(session, "public_base_url", "")
+    with Session(get_engine()) as own:
+        return public_base_url(own)
 
 
 def normalize_config_url(config_url: str) -> str:
@@ -396,6 +438,9 @@ def write(
                 if v not in scopes:
                     scopes.append(v)
             value = scopes
+        if key == "public_base_url":
+            value = normalize_public_url(value)
+            pending["public_url_check"] = new_public_url_check(value) if value else None
         if key == "allowed_hosts":
             value = _normalize_hosts(value)
         pending[key] = value
