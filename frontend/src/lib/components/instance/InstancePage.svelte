@@ -40,7 +40,7 @@
 			<p role="alert">{form.error}</p><button type="button" onclick={() => form.load()}>Try again</button>
 		{:else}<p role="status">Loading settings…</p>{/if}
 	{:else}
-		<form onsubmit={submit} class="flex flex-col gap-4 [&_[id]]:scroll-mt-32 md:[&_[id]]:scroll-mt-20">
+		<form onsubmit={submit} class="flex flex-col gap-4">
 			<fieldset disabled={form.saving} class="min-w-0 divide-y divide-line rounded-xl border border-line bg-surface">
 				{@render children()}
 			</fieldset>

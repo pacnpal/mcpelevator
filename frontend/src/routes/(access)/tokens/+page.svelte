@@ -194,7 +194,7 @@
 		{/if}
 
 		<!-- New token -->
-		<form id="create-token" onsubmit={handleCreateToken} class="scroll-mt-20 flex flex-wrap items-end gap-2">
+		<form id="create-token" onsubmit={handleCreateToken} class="flex flex-wrap items-end gap-2">
 			<div class="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
 				<label for="token-name" class="text-xs font-medium text-[var(--color-ink-muted)]">
 					New token

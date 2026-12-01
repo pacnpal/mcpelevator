@@ -138,7 +138,7 @@
 			</p>
 		</div>
 		<form id="enable"
-			class="scroll-mt-20 flex flex-col divide-y divide-[var(--color-line)] rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)]"
+			class="flex flex-col divide-y divide-[var(--color-line)] rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)]"
 			onsubmit={saveOidcSettings}
 		>
 			<!-- On/off first: it decides whether anything below is live. -->
@@ -169,7 +169,7 @@
 			<!-- What to register at the provider -->
 			<div class="flex flex-col gap-3 p-5">
 				<div class="flex flex-col gap-1">
-					<h3 id="register" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">Register at the provider</h3>
+					<h3 id="register" class="text-sm font-semibold text-[var(--color-ink)]">Register at the provider</h3>
 					<p class="max-w-prose text-xs leading-relaxed text-[var(--color-ink-dim)]">
 						Add both to the provider's application. Log out also ends the provider session
 						when its discovery document lists an <code class="font-mono">end_session_endpoint</code>,
@@ -202,7 +202,7 @@
 
 			<!-- Provider connection -->
 			<div class="flex flex-col gap-3 p-5">
-				<h3 id="provider" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">Provider</h3>
+				<h3 id="provider" class="text-sm font-semibold text-[var(--color-ink)]">Provider</h3>
 				<label class="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-[var(--color-ink-muted)]">
 					Discovery URL or issuer
 					<input
@@ -277,7 +277,7 @@
 
 			<!-- Who a sign-in becomes, and for how long -->
 			<div class="flex flex-col gap-3 p-5">
-				<h3 id="sign-in" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">Sign-in</h3>
+				<h3 id="sign-in" class="text-sm font-semibold text-[var(--color-ink)]">Sign-in</h3>
 				<div class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
 					<label class="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-[var(--color-ink-muted)]">
 						Identity claim
@@ -355,7 +355,7 @@
 			<!-- Group mapping -->
 			<div class="flex flex-col gap-3 p-5">
 				<div class="flex flex-col gap-1">
-					<h3 id="access-rules" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">Access rules</h3>
+					<h3 id="access-rules" class="text-sm font-semibold text-[var(--color-ink)]">Access rules</h3>
 					<p class="max-w-prose text-xs leading-relaxed text-[var(--color-ink-dim)]">
 						Applied at every sign-in. Leave a list empty to keep that field manual. A filled admin
 						or local-runner list sets the field for everyone who signs in and locks it on the
@@ -411,7 +411,7 @@
 		</form>
 		<div class="flex flex-col gap-4 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5">
 			<div class="flex flex-col gap-1">
-				<h3 id="scim" class="scroll-mt-20 text-sm font-semibold text-[var(--color-ink)]">SCIM provisioning</h3>
+				<h3 id="scim" class="text-sm font-semibold text-[var(--color-ink)]">SCIM provisioning</h3>
 				<p class="max-w-prose text-xs leading-relaxed text-[var(--color-ink-dim)]">
 					Let the identity provider create, update and deactivate users. Give its SCIM client
 					this URL and a SCIM token as the Bearer secret. The token opens SCIM and nothing else.
