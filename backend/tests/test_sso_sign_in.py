@@ -23,7 +23,7 @@ from fake_idp import CLIENT_ID, ISSUER, FakeIdP
 from app.auth import oidc, sign_in
 from app.db import get_engine, repo
 from app.db.models import Server, Setting, SignInSession, Token, User
-from app.main import app
+from app.main import app, create_app
 from app.registry import settings as runtime_settings
 from app.registry import service
 from app.supervisor.supervisor import Supervisor
@@ -457,7 +457,7 @@ async def _echo_headers(scope, receive, send):
 
 def test_the_s_proxy_and_the_group_hub_drop_the_cookie_and_csrf_header(idp):
     browser = {**LOOPBACK, "cookie": "mcpe_session=abc", "x-mcpe-csrf": "def"}
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         srv = create_server(client, name="px", auth="none")
         client.app.state.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=_echo_headers))
         client.app.state.supervisor.endpoint = lambda slug: ("backend", 9000)

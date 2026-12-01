@@ -28,7 +28,7 @@ from test_sso_sign_in import (
 from app.auth import principal as principal_mod
 from app.db import get_engine
 from app.db.models import Server, Token, User
-from app.main import app
+from app.main import app, create_app
 from app.util import hash_token, new_id, new_token
 
 
@@ -57,7 +57,7 @@ def _get_user(uid: str) -> User:
 def test_deactivating_stops_every_credential_and_keeps_the_server(idp):
     uid = _user("ada@example.com", role="admin")
     idp.claims = {"email": "ada@example.com"}
-    with TestClient(app) as client:
+    with TestClient(create_app()) as client:
         srv = create_server(client, name="hers", auth="bearer")
         admin = _enforce()
         with Session(get_engine()) as s:
