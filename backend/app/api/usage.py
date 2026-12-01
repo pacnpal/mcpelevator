@@ -121,7 +121,9 @@ def put_usage_export(
         old_token = existing.get("usage_export_token")
         if "bearer_token" in payload.model_fields_set:
             bearer = payload.bearer_token.get_secret_value() if payload.bearer_token else ""
-            token = sealed.seal(bearer) if bearer else None
+            token = None
+            if bearer:
+                token = old_token if sealed.unseal(old_token) == bearer else sealed.seal(bearer)
         else:
             token = old_token if old_url == payload.url else None
         values = {
@@ -132,6 +134,7 @@ def put_usage_export(
         def guard(s):
             if not principal_mod.admin_now(s, principal):
                 raise HTTPException(403, "admin role required")
+            repo.record_config_save(s, ("usage_export_url", "usage_export_token"))
 
         repo.setting_set_many(session, values, guard=guard)
     exporter.configuration_changed()
@@ -148,6 +151,7 @@ def delete_usage_export(principal: Principal = Depends(require_admin)):
         def guard(s):
             if not principal_mod.admin_now(s, principal):
                 raise HTTPException(403, "admin role required")
+            repo.record_config_save(s, ("usage_export_url", "usage_export_token"))
 
         repo.setting_set_many(session, {
             "usage_export_url": None,

@@ -1005,9 +1005,10 @@
 					</h1>
 					<StatePill state={server.state} startupStatus={startup} />
 				</div>
-				<p class="mt-1 truncate font-mono text-sm text-[var(--color-ink-dim)]">
-					{server.slug}
-				</p>
+				<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+					<span class="truncate font-mono text-ink-dim">{server.slug}</span>
+					<a href={'/activity?server=' + encodeURIComponent(server.id)} class="text-accent underline">Activity</a>
+				</div>
 			</div>
 
 			<div

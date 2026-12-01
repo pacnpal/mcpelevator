@@ -18,7 +18,7 @@
 		] },
 		{ label: 'Observability', items: [
 			{ label: 'Usage', href: '/usage' },
-			{ label: 'Activity', href: '/usage#activity' }
+			{ label: 'Activity', href: '/activity' }
 		] },
 		{ label: 'Instance', items: [
 			{ label: 'Network', href: '/instance/network', admin: true },
@@ -33,13 +33,12 @@
 	const reference = [{ label: 'Help', href: '/settings?tab=help' }, { label: 'About', href: '/settings?tab=about' }];
 
 	function active(href: string) {
-		const { pathname, searchParams, hash } = page.url;
+		const { pathname, searchParams } = page.url;
 		if (pathname === '/settings') {
 			const tab = '/settings?tab=' + searchParams.get('tab');
 			const known = [...visible.flatMap(section => section.items), ...reference];
 			return href === (known.some(link => link.href === tab) ? tab : '/tokens');
 		}
-		if (pathname === '/usage') return href === (hash === '#activity' ? '/usage#activity' : '/usage');
 		if (pathname === '/settings/plugin-oauth') return href === '/settings?tab=plugins';
 		if (pathname.startsWith('/catalog')) return href === '/catalog';
 		if (pathname.startsWith('/server/') || pathname === '/add') return href === '/';
