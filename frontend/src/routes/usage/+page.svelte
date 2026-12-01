@@ -238,7 +238,7 @@
 					<span>Last call {formatLastCall(usage.last_call_at)}</span>
 					{#if clamped}
 						<span
-							title="Usage retention is shorter than the window you picked, so there is no older data to show. Change it in Settings."
+							title="Usage retention is shorter than the window you picked, so there is no older data to show. Change it in Runtime."
 						>
 							· showing {effectiveDays}d — limited by retention
 						</span>
@@ -383,7 +383,7 @@
 		<p class="text-xs text-[var(--color-ink-dim)]">
 			Call counts and when each was last seen — arguments and results are never recorded.
 			The window reaches back no further than the usage retention set in
-			<a href="/settings?tab=runtime" class="underline underline-offset-2">Settings</a>. A server's
+			<a href="/instance/runtime#usage-retention" class="underline underline-offset-2">Runtime</a>. A server's
 			tools are listed while it is running.
 		</p>
 	{/if}

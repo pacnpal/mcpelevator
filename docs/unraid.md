@@ -45,7 +45,7 @@ flash drive yourself:
 | Network type | **Host** | mcpelevator gates LAN access by the *real* client IP. With bridge networking + a published port, Docker masquerades every client to the bridge gateway IP, so the LAN gate can't tell your phone from the internet. Host networking preserves real peer IPs, so the gate works as designed. Linux-only, which Unraid is. |
 | WebUI Port (`MCPE_PORT`) | `8080` | Under host networking there is no port *mapping* — the container binds this port on the host directly. Change it here if 8080 is already taken (it also updates the WebUI link). |
 | Appdata (`/data`) | `/mnt/user/appdata/mcpelevator` | SQLite database (servers, tokens, settings) plus the npm/uv package caches, so installed MCP servers survive restarts and cold-start fast. |
-| Allow LAN Access (`MCPE_ALLOW_PRIVATE_LAN`) | `true` | Unraid is headless — there's no loopback browser on the box to click the Settings toggle. This seeds the **allow LAN access** setting on first boot so you can reach the UI from another device at `http://<unraid-ip>:8080`. It only seeds the *first* boot; afterwards the toggle in Settings is authoritative. |
+| Allow LAN Access (`MCPE_ALLOW_PRIVATE_LAN`) | `true` | Unraid is headless — there's no loopback browser on the box to click the Network toggle. This seeds the **allow LAN access** setting on first boot so you can reach the UI from another device at `http://<unraid-ip>:8080`. It only seeds the *first* boot; afterwards the toggle in Network is authoritative. |
 
 Turning LAN access on automatically turns **control-plane auth** on, so `/api` (and the
 web UI) require an admin token — see the next section.
@@ -74,7 +74,7 @@ this is your one chance to copy it:
 container, add the variable, restart):
 
 - `MCPE_ADMIN_TOKEN=<your-secret>` — a break-glass token that is always accepted on
-  `/api`. Set it, log in, generate a fresh token in Settings, then remove the var.
+  `/api`. Set it, log in, generate a fresh token in Tokens, then remove the var.
 - `MCPE_MINT_ADMIN_TOKEN=true` — mints a *new* token on boot and prints it to the logs
   (existing tokens keep working). Unset it after grabbing the token, or you'll mint
   another one on every restart.
@@ -154,7 +154,7 @@ effectively root on the host. Only enable it if you trust every image you run.
 To turn it on in the template (both steps are required):
 
 1. Set **Docker Runner (root-equivalent)** (`MCPE_DOCKER_RUNNER`) to `true`. This seeds the
-   `docker_runner` setting on first boot; the Settings toggle is authoritative afterwards.
+   `docker_runner` setting on first boot; the Network toggle is authoritative afterwards.
 2. Add the **Docker socket mount** manually — in the container's edit page click **Add another
    Path, Port, Variable, Label or Device**, choose **Path**, and set both **Container Path** and
    **Host Path** to `/var/run/docker.sock`. This is the *sibling-container* model: launched
@@ -220,7 +220,7 @@ bearer auth, or mcpelevator's OAuth resource server with your own authorization 
 | Variable | Default | Meaning |
 |---|---|---|
 | `MCPE_PORT` | `8080` | Port the control plane binds (host networking: this *is* the host port) |
-| `MCPE_ALLOW_PRIVATE_LAN` | `true` (template) | First-boot seed for the LAN-access setting; the Settings toggle is authoritative afterwards |
+| `MCPE_ALLOW_PRIVATE_LAN` | `true` (template) | First-boot seed for the LAN-access setting; the Network toggle is authoritative afterwards |
 | `MCPE_ADMIN_TOKEN` | _(unset)_ | Break-glass admin token, always accepted on `/api` |
 | `MCPE_MINT_ADMIN_TOKEN` | `false` | Mint + print a fresh admin token on boot (recovery); unset after use |
 | `MCPE_PUBLIC_BASE_URL` | _(unset)_ | Absolute URL clients use when the box sits behind a tunnel/reverse proxy |
@@ -240,7 +240,7 @@ The full list, including reverse-proxy knobs (`MCPE_TRUSTED_PROXIES`,
 - **403 on `http://<unraid-ip>:8080`** — LAN access is off (or the request isn't coming
   from a private-network peer). Check the container log for the auth banner; verify
   `MCPE_ALLOW_PRIVATE_LAN=true` was set on *first* boot, or toggle **Allow access from
-  devices on your local network** in Settings via a loopback path (SSH tunnel:
+  devices on your local network** in Network via a loopback path (SSH tunnel:
   `ssh -L 8080:127.0.0.1:8080 root@<unraid-ip>`, then `http://localhost:8080` —
   substitute your `MCPE_PORT` for both `8080`s if you changed it).
   Only private-IP-literal hosts qualify — a hostname that resolves to a LAN IP is

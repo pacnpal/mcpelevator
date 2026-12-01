@@ -36,7 +36,7 @@ it('gives a signed-in member working navigation to their workloads, tokens and u
 		const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Main navigation"] a'));
 		expect(links.map(a => [a.querySelector('span')?.textContent.trim(), a.getAttribute('href')])).toEqual([
 			['Servers', '/'], ['Catalog', '/catalog'], ['Tokens', '/tokens'],
-			['Usage', '/usage'], ['Activity', '/usage#activity'], ['Help', '/settings?tab=help'], ['About', '/settings?tab=about']
+			['Usage', '/usage'], ['Activity', '/usage#activity'], ['Help', '/help'], ['About', '/about']
 		]);
 		expect(links.find(a => a.getAttribute('aria-current') === 'page')?.textContent.trim()).toBe('Tokens 3');
 	});
@@ -51,7 +51,7 @@ it.each([true, false])('gives the admin instance navigation with enforcement %s'
 		]);
 		expect(nav.querySelector('a[href="/users"]')?.textContent.trim()).toBe('Users 2');
 		expect(nav.querySelector('a[href="/sso"]')?.textContent.trim()).toBe('Single sign-on SSO Off');
-		for (const href of ['/instance/network', '/instance/server-auth', '/instance/runtime', '/settings?tab=plugins']) {
+		for (const href of ['/instance/network', '/instance/server-auth', '/instance/runtime', '/instance/plugins']) {
 			expect(nav.querySelector(`a[href="${href}"]`)).toBeTruthy();
 		}
 	});

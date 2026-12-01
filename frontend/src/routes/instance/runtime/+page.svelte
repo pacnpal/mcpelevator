@@ -40,4 +40,4 @@
 		</div>
 	{/if}
 </InstancePage>
-{#if form.draft}<div class="mx-auto w-full max-w-4xl px-4 pb-6 sm:px-8"><a href="/settings?tab=plugins" class="text-sm text-accent underline">Manage plugins</a></div>{/if}
+{#if form.draft}<div class="mx-auto w-full max-w-4xl px-4 pb-6 sm:px-8"><a href="/instance/plugins" class="text-sm text-accent underline">Manage plugins</a></div>{/if}

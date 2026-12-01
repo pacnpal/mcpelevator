@@ -1345,10 +1345,10 @@
 						Requests need <code class="font-mono text-[var(--color-ink-muted)]">Authorization: Bearer &lt;token&gt;</code>.
 						Manage tokens in
 						<a
-							href="/settings"
+							href="/tokens"
 							class="text-[var(--color-ink-muted)] underline decoration-dotted underline-offset-2 transition hover:text-[var(--color-ink)]"
 						>
-							Settings
+							Tokens
 						</a>.
 					</span>
 				</p>
@@ -1372,10 +1372,10 @@
 					<span>
 						Requests need an access token from the OAuth authorization server configured in
 						<a
-							href="/settings?tab=auth"
+							href="/instance/server-auth#oauth-resource-server"
 							class="text-[var(--color-ink-muted)] underline decoration-dotted underline-offset-2 transition hover:text-[var(--color-ink)]"
 						>
-							Settings
+							Server auth
 						</a>.
 					</span>
 				</p>
@@ -1404,9 +1404,9 @@
 							>Edit</a
 						>, or change the default in
 						<a
-							href="/settings?tab=auth"
+							href="/instance/server-auth#default-auth"
 							class="text-[var(--color-ink-muted)] underline decoration-dotted underline-offset-2 transition hover:text-[var(--color-ink)]"
-							>Settings</a
+							>Server auth</a
 						>.
 					</span>
 				</p>
@@ -1858,7 +1858,7 @@
 					<span>Last call {formatLastCall(usageStats.last_call_at)}</span>
 					{#if usageClamped}
 						<span
-							title="Usage retention is shorter than the window you picked, so there is no older data to show. Change it in Settings."
+							title="Usage retention is shorter than the window you picked, so there is no older data to show. Change it in Runtime."
 						>
 							· showing {usageEffectiveDays}d — limited by retention
 						</span>

@@ -24,23 +24,18 @@
 			{ label: 'Network', href: '/instance/network', admin: true },
 			{ label: 'Server auth', href: '/instance/server-auth', admin: true },
 			{ label: 'Runtime', href: '/instance/runtime', admin: true },
-			{ label: 'Plugins', href: '/settings?tab=plugins', admin: true }
+			{ label: 'Plugins', href: '/instance/plugins', admin: true }
 		] }
 	];
 	const visible = $derived(sections.map(section => ({
 		label: section.label, items: section.items.filter(link => admin || !link.admin)
 	})).filter(section => section.items.length));
-	const reference = [{ label: 'Help', href: '/settings?tab=help' }, { label: 'About', href: '/settings?tab=about' }];
+	const reference = [{ label: 'Help', href: '/help' }, { label: 'About', href: '/about' }];
 
 	function active(href: string) {
-		const { pathname, searchParams, hash } = page.url;
-		if (pathname === '/settings') {
-			const tab = '/settings?tab=' + searchParams.get('tab');
-			const known = [...visible.flatMap(section => section.items), ...reference];
-			return href === (known.some(link => link.href === tab) ? tab : '/tokens');
-		}
+		const { pathname, hash } = page.url;
 		if (pathname === '/usage') return href === (hash === '#activity' ? '/usage#activity' : '/usage');
-		if (pathname === '/settings/plugin-oauth') return href === '/settings?tab=plugins';
+		if (pathname === '/settings/plugin-oauth') return href === '/instance/plugins';
 		if (pathname.startsWith('/catalog')) return href === '/catalog';
 		if (pathname.startsWith('/server/') || pathname === '/add') return href === '/';
 		return pathname === href;

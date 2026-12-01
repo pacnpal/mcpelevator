@@ -189,7 +189,7 @@ def _bootstrap_control_plane_auth() -> None:
         # invalidate tokens already in use; point the operator at recovery instead.
         credential = (
             "\n  An admin token already exists — log in with the one you saved, set"
-            "\n  MCPE_ADMIN_TOKEN to a known value, or rotate it from Settings → Security."
+            "\n  MCPE_ADMIN_TOKEN to a known value, or rotate it from Access → Tokens."
         )
     bar = "=" * 72
     print(
