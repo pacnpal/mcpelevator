@@ -579,7 +579,7 @@
 					placeholder="Search name, slug, runner or tool"
 					autocomplete="off"
 					spellcheck="false"
-					class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-ink)] outline-hidden transition placeholder:text-[var(--color-ink-dim)] focus:border-[var(--color-line-strong)]"
+					class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-ink)] transition placeholder:text-[var(--color-ink-dim)] focus:border-[var(--color-line-strong)]"
 				/>
 				<div class="flex gap-2">
 					{#if owners.length > 1}
@@ -601,7 +601,7 @@
 						id="server-sort"
 						value={query.sort}
 						onchange={(e) => setQuery({ sort: e.currentTarget.value as SortKey })}
-						class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-ink)] outline-hidden transition focus:border-[var(--color-line-strong)] sm:flex-none"
+						class="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-ink)] transition focus:border-[var(--color-line-strong)] sm:flex-none"
 					>
 						{#each Object.entries(SORT_LABEL) as [value, label] (value)}
 							<option {value}>Sort: {label}</option>
