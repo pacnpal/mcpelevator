@@ -58,10 +58,11 @@
 			: null
 	);
 
-	let sso = $state<AuthStatus['sso']>(null);
+	let authStatus = $state<AuthStatus | null>(null);
+	const sso = $derived(authStatus?.sso);
 	$effect(() => {
 		getAuthStatus()
-			.then((status) => (sso = status.sso))
+			.then((status) => (authStatus = status))
 			.catch(() => {
 				// best effort: the token form works without it
 			});
@@ -104,14 +105,14 @@
 
 <section class="mx-auto flex w-full max-w-md flex-col gap-6 py-8">
 	<div class="flex flex-col gap-2">
-		<h1 class="text-2xl font-semibold tracking-tight text-[var(--color-ink)]">Admin sign-in</h1>
-		<p class="text-sm text-[var(--color-ink-muted)]">
-			Control-plane access is protected. Paste the admin token printed in the server logs at
-			startup (look for <span class="font-mono text-xs">control-plane auth is ON</span>), or the
-			value of <code class="rounded bg-[var(--color-surface-2)] px-1 py-0.5 font-mono text-xs"
-				>MCPE_ADMIN_TOKEN</code
-			>.
-		</p>
+		<h1 class="text-2xl font-semibold tracking-tight text-[var(--color-ink)]">Sign in</h1>
+		{#if authStatus}
+			<p class="text-sm text-[var(--color-ink-muted)]">
+				{authStatus.enforced
+					? 'Sign in to access the control plane.'
+					: 'You can access the control plane without signing in.'}
+			</p>
+		{/if}
 	</div>
 
 	{#if ssoError}
@@ -132,11 +133,11 @@
 		onsubmit={submit}
 		class="flex flex-col gap-3 rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)] p-5"
 	>
-		<label for="admin-token" class="text-xs font-medium text-[var(--color-ink-muted)]">
-			Admin token
+		<label for="login-token" class="text-xs font-medium text-[var(--color-ink-muted)]">
+			Login token
 		</label>
 		<input
-			id="admin-token"
+			id="login-token"
 			type="password"
 			bind:value={token}
 			autocomplete="off"

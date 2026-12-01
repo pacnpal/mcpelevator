@@ -98,7 +98,7 @@
 			<div class="flex items-center gap-3 sm:gap-4">
 				<a
 					href="/catalog"
-					aria-label="Browse the registry"
+					aria-label="Catalog"
 					aria-current={onCatalog ? 'page' : undefined}
 					class="nav-item px-3"
 				>
@@ -115,7 +115,7 @@
 						<circle cx="11" cy="11" r="8" />
 						<path d="m21 21-4.3-4.3" />
 					</svg>
-					<span class="hidden sm:inline">Browse</span>
+					<span class="hidden sm:inline">Catalog</span>
 				</a>
 				<a
 					href="/usage"

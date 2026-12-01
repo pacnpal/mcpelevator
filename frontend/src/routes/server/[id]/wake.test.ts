@@ -30,6 +30,11 @@ it('discloses Setup before the separate wake action and then shows fresh discove
 			runner: 'command', command: 'echo', setup_script: 'echo setup', args: [], env: {},
 			auth: 'none', tools: [], tools_count: 0, urls: { mcp: route }, transports: {}
 		});
+		if (url === '/api/servers/fixture/logs') {
+			return new Response('data: {"type":"info"}\n\n', {
+				headers: { 'Content-Type': 'text/event-stream' }
+			});
+		}
 		if (url === diagnostics && init?.method === 'POST') return Response.json({
 			...report, can_wake: true,
 			stages: [{ stage: 'activation', status: 'skipped', reason: 'server_idle',
@@ -51,6 +56,12 @@ it('discloses Setup before the separate wake action and then shows fresh discove
 		[...target.querySelectorAll('button')].find((element) => element.textContent?.trim() === label);
 	try {
 		await vi.waitFor(() => expect(button('Check connection')).toBeDefined());
+		const idleMessage = 'Idle. The next request to this server’s endpoint wakes it and may take longer to complete.';
+		await vi.waitFor(() => {
+			const logs = target.querySelector('[aria-label="Server logs"]');
+			expect(logs?.textContent).toContain(idleMessage);
+			expect(target.textContent?.split(idleMessage)).toHaveLength(3);
+		});
 		expect(button('Wake and recheck')).toBeUndefined();
 		button('Check connection')!.click();
 
