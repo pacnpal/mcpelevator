@@ -101,6 +101,21 @@ def test_export_withholds_secrets_and_round_trips(session):
     assert "client-secret" not in text
 
 
+def test_export_reads_a_legacy_row_with_null_columns(session):
+    """An upgraded instance's rows can hold NULL in every nullable column (added by
+    db._add_missing_columns): one such row must not fail the whole export."""
+    from app.db.models import Server
+
+    server = service.create_server(session, name="Old", runner="command", command="/bin/true")
+    for column in Server.__table__.columns:
+        if column.nullable and column.name in portable.PortableServer.model_fields:
+            setattr(server, column.name, None)
+    exported = portable.export_servers([server]).servers[0]
+    assert (exported.args, exported.env, exported.disabled_tools, exported.tool_overrides) == (
+        [], {}, [], {}
+    )
+
+
 def test_import_skips_bad_entries_and_local_runners_for_members(session):
     doc = {
         "format": "mcpelevator.servers",

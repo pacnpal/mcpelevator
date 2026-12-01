@@ -114,7 +114,8 @@ def portable_server(server: Server) -> PortableServer:
     fields = {
         key: getattr(server, key)
         for key in PortableServer.model_fields
-        if key not in _EXPORT_ONLY and key not in {"env", "args", "run_args", "tool_overrides"}
+        if key not in _EXPORT_ONLY
+        and key not in {"env", "args", "run_args", "disabled_tools", "tool_overrides"}
     }
     return PortableServer.model_validate({
         **fields,
@@ -122,6 +123,8 @@ def portable_server(server: Server) -> PortableServer:
         "run_args": list(server.run_args or []),
         "env": {k: v for k, v in env.items() if not sealed.is_sealed(v)},
         "withheld_env": sorted(k for k, v in env.items() if sealed.is_sealed(v)),
+        # Nullable JSON columns: a row from before the column existed holds NULL.
+        "disabled_tools": list(server.disabled_tools or []),
         "tool_overrides": {k: dict(v) for k, v in (server.tool_overrides or {}).items()},
         "setup_script": server.setup_script or "",
         "repo_url": server.repo_url or "",
