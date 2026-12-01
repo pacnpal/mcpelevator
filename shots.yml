@@ -24,6 +24,27 @@
     document.querySelector('#overview-security')?.parentElement.querySelector('dl')
   wait: 500
 
+# Follow the real row link because each isolated seed creates a new server ID.
+- output: docs/screenshots/server-detail.png
+  url: http://localhost:8080/?q=Memory
+  width: 1440
+  height: 1100
+  javascript: |
+    (async () => {
+      for (let i = 0; i < 100; i++) {
+        const link = Array.from(document.querySelectorAll('table[aria-label="Servers"] a'))
+          .find(a => a.textContent.trim() === 'Memory');
+        if (link) { link.click(); return; }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Memory row did not load');
+    })()
+  wait_for: |
+    document.querySelector('main h1')?.textContent.trim() === 'Memory' &&
+    document.querySelector('[aria-label="Ready"]') &&
+    document.querySelector('[role="tablist"][aria-label="Clients"]') &&
+    !document.querySelector('.ready-doors')
+
 # Add a server — the manual runner form (npx / uvx / command / remote).
 - output: docs/screenshots/add-server.png
   url: http://localhost:8080/add
@@ -57,16 +78,20 @@
       };
       // Throw on timeout so shot-scraper (run with --fail) fails the workflow
       // instead of committing a blank/wrong search screenshot.
-      if (!await until(() => document.querySelector('input'), 10000)) {
+      const names = () => Array.from(document.querySelectorAll('main h3[title]'), card => card.title);
+      if (!await until(() => document.querySelector('main input[aria-label="Search the catalog"]') && names().length, 15000)) {
         throw new Error('catalog search input never appeared');
       }
-      const box = document.querySelector('input');
+      const before = names().join('\n');
+      const box = document.querySelector('main input[aria-label="Search the catalog"]');
       box.focus();
       box.value = 'github';
       box.dispatchEvent(new Event('input', { bubbles: true }));
       // Wait until github-named result cards have replaced the default listing.
       if (!await until(
-        () => Array.from(document.querySelectorAll('h3')).filter(h => /github/i.test(h.textContent)).length >= 3,
+        () => box.value === 'github' && names().join('\n') !== before &&
+          Array.from(document.querySelectorAll('main h3[title]'))
+          .filter(card => /github/i.test(card.title + ' ' + card.textContent)).length >= 3,
         15000,
       )) {
         throw new Error("catalog search for 'github' returned no results in time");
@@ -182,3 +207,30 @@
     document.querySelector('#overview-calls')?.parentElement.querySelector('table') &&
     document.querySelector('#overview-security')?.parentElement.querySelector('dl')
   wait: 500
+
+# Same fleet and overview in the user's Dark theme.
+- output: docs/screenshots/servers-dark.png
+  url: http://localhost:8080/
+  width: 1440
+  height: 1100
+  javascript: |
+    (async () => {
+      for (let i = 0; i < 100; i++) {
+        const theme = document.querySelector('select[aria-label="Theme"]');
+        if (theme) {
+          theme.value = 'dark';
+          theme.dispatchEvent(new Event('change', { bubbles: true }));
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition)
+            .map(a => a.finished.catch(() => {})));
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Theme chooser did not load');
+    })()
+  wait_for: |
+    document.documentElement.dataset.theme === 'dark' &&
+    document.querySelector('table[aria-label="Servers"] tbody')?.innerText.includes('HF.co') &&
+    document.querySelector('#overview-calls')?.parentElement.querySelector('table') &&
+    document.querySelector('#overview-security')?.parentElement.querySelector('dl')
