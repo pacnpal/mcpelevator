@@ -23,29 +23,29 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # one major. Bump both together when moving to the next line.
 # openssh-client: git's ssh transport for source-repository servers (`ssh://…`,
 # `git@host:path`); --no-install-recommends would otherwise drop it from git's deps.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=bind,source=scripts/npm-11-tar-8.patch,target=/tmp/npm-tar.patch \
+    apt-get update && apt-get install -y --no-install-recommends \
         curl ca-certificates gnupg tini git openssh-client \
     && curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
-    # Refresh npm to a build whose bundled deps carry the fixes Trivy flags in the
-    # version Node ships: tar >=7.5.21, brace-expansion >=5.0.12,
-    # ip-address >=10.3.1.
-    && npm install -g npm@11.21.1 \
-    # npm 11.21.1 still bundles undici 6.29.0; CVE-2026-87018/-109383/-109869 are
-    # fixed in 6.29.1. Its only consumer is npm's node-gyp (range ^6.25.0) and it has
-    # no deps, so swap it in place (npm pack checks the registry integrity hash).
-    # Drop this once an npm release bundles undici >=6.29.1.
-    && npm_mods="$(npm root -g)/npm/node_modules" \
-    && npm pack -q --pack-destination /tmp undici@6.29.1 \
-    && rm -rf "${npm_mods}/undici" && mkdir "${npm_mods}/undici" \
-    && tar xzf /tmp/undici-6.29.1.tgz -C "${npm_mods}/undici" --strip-components=1 \
-    && rm /tmp/undici-6.29.1.tgz \
+    # npm 11.21.3 bundles fixed undici, but still uses tar 7's Node streams.
+    # Apply the matching call-site migration until npm ships tar 8 itself.
+    && npm install -g npm@11.21.3 \
+    && npm_dir="$(npm root -g)/npm" \
+    && archive="$(npm pack --silent --pack-destination /tmp tar@8.0.5)" \
+    && (cd "${npm_dir}" && git apply --no-index /tmp/npm-tar.patch) \
+    && rm -rf "${npm_dir}/node_modules/tar" && mkdir "${npm_dir}/node_modules/tar" \
+    && tar xzf "/tmp/${archive}" -C "${npm_dir}/node_modules/tar" --strip-components=1 \
+    && rm "/tmp/${archive}" \
     && npm cache clean --force \
     # Remove the base image's system pip: nothing here uses it (the app runs from a
     # uv venv, servers install via uv/uvx), and its vendored msgpack, urllib3 and
     # pkg_resources (setuptools) carry HIGH CVEs no pip release has picked up yet.
     && python -m pip uninstall -y -q pip \
     && rm -rf /var/lib/apt/lists/*
+
+RUN --network=none --mount=type=bind,source=scripts/check-runtime-npm.sh,target=/tmp/check-runtime-npm.sh \
+    sh /tmp/check-runtime-npm.sh
 
 # Common native build toolchain, baked in (issue #81): plenty of npx/uvx MCP servers
 # compile native extensions on install (node-gyp, cmake-based wheels, Go/Rust builds)
