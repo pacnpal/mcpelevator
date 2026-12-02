@@ -5,8 +5,8 @@ static assets. It runs on a Cloudflare route, and route Workers run before whate
 the rest of the zone. So the personal site at the root keeps working, and nothing outside
 `/mcpelevator` is touched.
 
-GitHub Pages (`.github/workflows/pages.yml`) still publishes the same files at
-`pacnpal.github.io/mcpelevator/`.
+GitHub Pages (`.github/workflows/pages.yml`) publishes the same files at
+[mcpelevator.app](https://mcpelevator.app/).
 
 ## Deploy
 
