@@ -11,6 +11,8 @@ on:
   pull_request:
     paths:
       - 'Dockerfile'
+      - 'scripts/npm-11-tar-8.patch'
+      - 'scripts/check-runtime-npm.sh'
       - '.dockerignore'
       - 'docker-compose.yml'
       - '.github/workflows/docker-build.yml'
