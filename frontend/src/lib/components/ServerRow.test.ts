@@ -73,7 +73,49 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
+it('copies the full endpoint with a compact, labeled control', async () => {
+	const mcp = 'https://elevator.example/s/a-long-server-slug-for-reports-and-analytics/mcp';
+	const writeText = vi.fn().mockResolvedValue(undefined);
+	vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+	try {
+		const { target } = render(summary({ urls: { mcp, rest: null } }));
+		const copy = target.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!;
+		expect(copy.textContent?.trim()).toBe('');
+		copy.click();
+		await vi.waitFor(() => expect(target.querySelector('[aria-live="polite"]')?.textContent).toContain('MCP URL copied'));
+		expect(writeText).toHaveBeenCalledWith(mcp);
+		expect(copy.textContent?.trim()).toBe('');
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
 describe('ServerRow startup actions', () => {
+	it('keeps startup diagnostics behind the current phase', () => {
+		const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-01T12:00:05Z'));
+		try {
+			const { target } = render(summary({ state: 'starting', startup_status: {
+				...startup,
+				phase: 'readiness',
+				floors: ['bridge', 'readiness', 'ready'],
+				activation_started_at: '2026-11-01T12:00:00Z',
+				deadline_at: '2026-11-01T12:00:30Z',
+				message: 'Waiting for the server to answer'
+			} }));
+			const phase = target.querySelector('summary');
+			expect(phase?.textContent ?? '').toContain('Checking readiness');
+			expect(target.querySelector('details')?.open).toBe(false);
+			phase!.click();
+			const diagnostics = target.querySelector('details[open]');
+			expect(diagnostics?.textContent).toContain('Attempt 2 of 5');
+			expect(diagnostics?.textContent).toContain('5s elapsed');
+			expect(diagnostics?.textContent).toContain('25s until timeout');
+			expect(diagnostics?.textContent).toContain('Waiting for the server to answer');
+		} finally {
+			now.mockRestore();
+		}
+	});
+
 	it('shows the current floor in the ordered route reported by the supervisor', () => {
 		const { target } = render(summary({ state: 'starting', startup_status: {
 			...startup, phase: 'bridge', floors: ['checkout', 'setup', 'bridge', 'readiness', 'health', 'ready']
@@ -111,12 +153,22 @@ describe('ServerRow startup actions', () => {
 		const { target, onchange } = render(server);
 
 		expect(target.textContent).toContain('Running setup');
-		expect(target.textContent).toContain('attempt 2/5');
+		expect(target.textContent).toContain('Attempt 2 of 5');
 		expect(target.textContent).not.toContain('stale failure');
 		button(target, 'Stop').click();
 
 		await vi.waitFor(() => expect(onchange).toHaveBeenCalled());
 		expect(api.disableServer).toHaveBeenCalledWith('srv-1');
+	});
+
+	it('makes the full terminal error available from the failed status', () => {
+		const error = 'Bridge stopped before completing the readiness check';
+		const { target } = render(summary({ state: 'failed', last_error: error }));
+		const status = target.querySelector('summary');
+		expect(status?.textContent ?? '').toContain('Failed');
+		expect(status!.textContent).not.toContain(error);
+		status!.click();
+		expect(target.querySelector('details[open]')?.textContent).toContain(error);
 	});
 
 	it('offers Retry for an enabled terminal failure', async () => {

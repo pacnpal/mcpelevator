@@ -6,6 +6,7 @@
 		label,
 		kind = 'URL',
 		text,
+		iconOnly = false,
 		oncopied
 	}: {
 		value: string | null;
@@ -14,6 +15,7 @@
 		kind?: 'URL' | 'command' | 'configuration' | 'token';
 		/** Visible button text; defaults to `label`. */
 		text?: string;
+		iconOnly?: boolean;
 		oncopied?: (value: string) => void;
 	} = $props();
 
@@ -21,6 +23,10 @@
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const disabled = $derived(!value);
+	const feedback = $derived(
+		result === 'copied' ? `${label} ${kind} copied`
+			: result === 'failed' ? `Could not copy ${label} ${kind}` : null
+	);
 
 	async function copy(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
 		if (!value) return;
@@ -40,8 +46,8 @@
 	onclick={copy}
 	{disabled}
 	aria-label={value ? `Copy ${label} ${kind}` : `${label} ${kind} unavailable`}
-	title={value ?? `${label} ${kind} unavailable`}
-	class="group inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink-muted)] transition active:translate-y-px enabled:hover:border-[var(--color-line-strong)] enabled:hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-40"
+	title={iconOnly && value ? feedback ?? `Copy ${label} ${kind}` : value ?? `${label} ${kind} unavailable`}
+	class="group inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] {iconOnly ? 'size-8 justify-center' : 'px-2.5 py-1.5'} text-xs font-medium text-[var(--color-ink-muted)] transition active:translate-y-px enabled:hover:border-[var(--color-line-strong)] enabled:hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-40"
 >
 	{#if result === 'copied'}
 		<svg
@@ -56,7 +62,12 @@
 		>
 			<path d="M20 6 9 17l-5-5" />
 		</svg>
-		<span class="text-[var(--color-accent)]">Copied</span>
+		{#if !iconOnly}<span class="text-[var(--color-accent)]">Copied</span>{/if}
+	{:else if result === 'failed' && iconOnly}
+		<svg class="size-3.5 text-state-failed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+			<circle cx="12" cy="12" r="9" />
+			<path d="M12 8v5m0 3h.01" />
+		</svg>
 	{:else}
 		<svg
 			class="size-3.5"
@@ -71,11 +82,7 @@
 			<rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
 			<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
 		</svg>
-		<span>{result === 'failed' ? 'Copy failed' : (text ?? label)}</span>
+		{#if !iconOnly}<span>{result === 'failed' ? 'Copy failed' : (text ?? label)}</span>{/if}
 	{/if}
 </button>
-<span class="sr-only" aria-live="polite">
-	{#if result === 'copied'}{label} {kind} copied
-	{:else if result === 'failed'}Could not copy {label} {kind}
-	{/if}
-</span>
+<span class="sr-only" aria-live="polite">{feedback}</span>
