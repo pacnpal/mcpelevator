@@ -1168,8 +1168,12 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
         try:
             with anyio.fail_after(timeout):
                 async with lock:
+                    # A successful discover already negotiates the kept-alive stdio
+                    # session. Let the SDK adopt it, including advertised extensions.
+                    # Trying initialize afterward is a duplicate on strict servers.
                     if (
-                        self.mode == "auto"
+                        self._routing() is None
+                        and self.mode == "auto"
                         and self.session.protocol_version is None
                         and not self.transport.legacy_only
                     ):
@@ -1189,7 +1193,7 @@ class _HandshakeOnceProxyClient(_TurnAwareProxyClient):
                             self.session,
                             prefer_handshake=not remote or legacy_caller or can_supply_input,
                             remote_tools=remote and method in ("tools/list", "tools/call"),
-                            handshake_first=legacy_caller and self._routing() is None,
+                            handshake_first=legacy_caller,
                         )
                     await super()._negotiate(timeout)
         except TimeoutError as e:
