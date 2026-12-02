@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import wait_for_unit
+from fastmcp import Client
 
 from app.bridge.host import UPSTREAM_META_KEY
 from app.db.models import Server
@@ -131,6 +132,28 @@ async def test_setup_runs_before_bridge_with_child_environment_and_cwd(tmp_path,
         assert "setup stdout" in logs
         assert "setup stderr" in logs
         assert any("attempt 1/2: bridge" in line for line in logs)
+    finally:
+        await unit.stop()
+
+
+async def test_readiness_discovers_a_strict_dual_era_stdio_server(tmp_path, monkeypatch):
+    from app.supervisor import unit as unit_module
+
+    monkeypatch.setattr(
+        unit_module,
+        "get_settings",
+        lambda: _settings(tmp_path, restart_budget=1, start_timeout_s=60),
+    )
+    server = _server(tmp_path, setup_script="")
+    server.args = [str(FIXTURE.with_name("strict_stdio_server_fixture.py")), "dual-era"]
+    unit = ServerUnit(server)
+    await unit.start(_port())
+    try:
+        await wait_for_unit(unit, lambda: unit.state == "running")
+        assert [tool["name"] for tool in unit.tools] == ["ping"]
+        async with Client(f"http://{unit.host}:{unit.port}/mcp") as caller:
+            assert [tool.name for tool in await caller.list_tools()] == ["ping"]
+            assert (await caller.call_tool("ping", {})).content[0].text == "pong"
     finally:
         await unit.stop()
 
