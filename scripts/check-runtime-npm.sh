@@ -18,6 +18,19 @@ node -e '
   assert.ok(files.some(file => file.path === "cli.js" && (file.mode & 0o111) === 0o111))
 '
 
+# An uncompressed tar can end before pacote finishes hashing and caching the input.
+gzip -dc runtime-check-1.0.0.tgz > package.tar
+node --input-type=module - "$(npm root -g)/npm/package.json" <<'JS'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+const pacote = createRequire(process.argv[2])('pacote')
+const hash = createHash('sha512').update(readFileSync('package.tar')).digest('base64')
+const result = await pacote.extract('./package.tar', 'unpacked', { cache: 'tar-cache' })
+assert.equal(result.integrity, `sha512-${hash}`)
+JS
+
 cd consumer
 echo '{"name":"consumer","version":"1.0.0","private":true}' > package.json
 npm install ../runtime-check-1.0.0.tgz

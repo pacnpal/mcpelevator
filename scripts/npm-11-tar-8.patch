@@ -203,10 +203,10 @@ index 04846eb..35d8299 100644
        .catch(er => stream.emit('error', er))
      return stream
 diff --git a/node_modules/pacote/lib/fetcher.js b/node_modules/pacote/lib/fetcher.js
-index 8324f46..a718907 100644
+index 8324f46..0c7fb6b 100644
 --- a/node_modules/pacote/lib/fetcher.js
 +++ b/node_modules/pacote/lib/fetcher.js
-@@ -381,28 +381,19 @@ class FetcherBase {
+@@ -381,28 +381,25 @@ class FetcherBase {
      return this.#toFile(dest)
    }
 
@@ -234,7 +234,13 @@ index 8324f46..a718907 100644
 -    return p
 +  async #extract (dest, tarball) {
 +    try {
-+      await tar.x({ ...this.#tarxOptions({ cwd: dest }), input: tarball })
++      // tar can finish at the archive's end marker before the cache or
++      // integrity stream has finished. Drain the source and observe its errors.
++      await Promise.all([
++        tarball.promise(),
++        tar.x({ ...this.#tarxOptions({ cwd: dest }), input: tarball })
++          .finally(() => tarball.resume()),
++      ])
 +    } catch (er) {
 +      log.warn('tar', er.message)
 +      log.silly('tar', er)
