@@ -39,6 +39,7 @@ jobs:
           # Don't leave any checkout token on disk while npm/uv/pip/cargo/npx/uvx run.
           # The separate commit job is the only job with write permission.
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -94,7 +95,10 @@ jobs:
         run: which oxipng || cargo install oxipng
 
       - name: Boot backend + seed demo servers
-        run: bash scripts/screenshots-serve.sh
+        run: |
+          # Match the published image version. An untagged history uses the source version.
+          version=$(git tag --merged HEAD --sort=version:refname | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | tail -n 1)
+          MCPE_VERSION="$version" bash scripts/screenshots-serve.sh
 
       - name: Take screenshots
         # --fail turns HTTP errors and wait_for timeouts into a non-zero exit, so a

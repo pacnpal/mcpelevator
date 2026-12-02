@@ -6,7 +6,7 @@ the rest of the zone. So the personal site at the root keeps working, and nothin
 `/mcpelevator` is touched.
 
 GitHub Pages (`.github/workflows/pages.yml`) still publishes the same files at
-`pacnpal.github.io/mcpelevator/`.
+`mcpelevator.github.io/mcpelevator/`.
 
 ## Deploy
 

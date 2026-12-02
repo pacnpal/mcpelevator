@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mcpelevator · All your MCP servers, one place you own</title>
+<title>mcpelevator · A self-hosted console for your MCP servers</title>
 <meta name="description" content="Consolidate every MCP server you use into one self-hosted container. Each one gets an authenticated HTTP endpoint, and roles, ownership and scoped tokens decide who can see, run and call what.">
-<meta name="theme-color" content="#09090b">
+<meta name="theme-color" content="#0c3a37" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151a19" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
-<meta property="og:title" content="mcpelevator: all your MCP servers, one place you own">
+<meta property="og:title" content="mcpelevator · A self-hosted console for your MCP servers">
 <meta property="og:description" content="Run every MCP server in one self-hosted container, with role-based access control, scoped tokens and encrypted secrets.">
 <link rel="canonical" href="https://pacnp.al/mcpelevator/">
 <meta property="og:url" content="https://pacnp.al/mcpelevator/">
@@ -15,35 +16,33 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="mcpelevator.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="mcpelevator.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root {
-  color-scheme: dark;
-  --accent: #34d399;
-  --accent-deep: #10b981;
-  --accent-ink: #022c22;
-  --canvas: #09090b;
-  --surface: #101012;
-  --surface-2: #161619;
-  --elevated: #1c1c20;
-  --line: #26262b;
-  --line-strong: #34343a;
-  --ink: #f4f4f5;
-  --ink-muted: #a1a1aa;
-  --ink-dim: #87878f;
-  --running: #34d399;
-  --starting: #fbbf24;
-  --unhealthy: #fb923c;
-  --failed: #f87171;
-  --stopped: #87878f;
-  --idle: #60a5fa;
+  color-scheme: light dark;
+  --canvas: light-dark(#f4f6f8, #0e1211);
+  --surface: light-dark(#ffffff, #151a19);
+  --surface-2: light-dark(#edf2f1, #1c2321);
+  --elevated: light-dark(#ffffff, #232c29);
+  --line: light-dark(#cdd7d4, #34413c);
+  --line-strong: light-dark(#9dada8, #52635b);
+  --ink: light-dark(#182320, #edf4f1);
+  --ink-muted: light-dark(#465951, #b8c8c1);
+  --ink-dim: light-dark(#52625c, #9caea5);
+  --top-bar: light-dark(#0c3a37, #151a19);
+  --accent: light-dark(#0f766e, #2dd4a4);
+  --accent-deep: light-dark(#0b615b, #53e4b6);
+  --accent-ink: light-dark(#ffffff, #04231b);
+  --running: light-dark(#09665e, #2dd4a4);
+  --starting: light-dark(#705000, #f3c665);
+  --unhealthy: light-dark(#883d0d, #ffad75);
+  --failed: light-dark(#a1273c, #ff98a7);
+  --stopped: light-dark(#52625c, #9caea5);
+  --idle: light-dark(#27558b, #92bbef);
   --lamp: #f5a524;
   --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --r-sm: 6px; --r-md: 8px; --r-card: 14px;
-  --wrap: 1180px;
+  --r-sm: 6px; --r-md: 8px; --r-card: 12px;
+  --wrap: 1264px;
 }
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 72px; -webkit-text-size-adjust: 100%; }
@@ -62,42 +61,34 @@ code, pre, .mono { font-family: var(--mono); }
 .skip { position: absolute; left: -999px; top: 8px; background: var(--accent); color: var(--accent-ink); padding: 8px 12px; border-radius: var(--r-md); z-index: 100; }
 .skip:focus { left: 8px; }
 
-/* ambient glow + grid */
-.ambient { position: absolute; inset: 0 0 auto 0; height: 1200px; pointer-events: none; z-index: 0; overflow: hidden; }
-.ambient::before { content: ""; position: absolute; inset: 0; background: radial-gradient(60% 55% at 50% 0%, color-mix(in oklab, var(--accent) 16%, transparent), transparent 70%); }
-.ambient::after {
-  content: ""; position: absolute; inset: 0;
-  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
-  background-size: 56px 56px; opacity: .35;
-  mask-image: radial-gradient(70% 60% at 50% 0%, #000 20%, transparent 75%);
-}
-
 /* nav */
 header.nav {
   position: sticky; top: 0; z-index: 50;
-  background: color-mix(in oklab, var(--canvas) 80%, transparent);
-  backdrop-filter: blur(12px) saturate(140%); -webkit-backdrop-filter: blur(12px) saturate(140%);
-  border-bottom: 1px solid transparent; transition: border-color .2s;
+  background: var(--top-bar); color: #edf4f1; border-bottom: 1px solid #344c46;
 }
-header.nav.scrolled { border-bottom-color: var(--line); }
+.nav-in :focus-visible { outline-color: #2dd4a4; }
 .nav-in { display: flex; align-items: center; gap: 12px; height: 60px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 600; font-size: 16px; letter-spacing: -.01em; margin-right: auto; }
 .brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-2); flex: none; }
 .brand-mark svg { width: 17px; height: 17px; }
 .brand b { color: var(--accent); font-weight: 600; }
 .nav-links { display: none; gap: 2px; }
-.nav-links a { text-decoration: none; color: var(--ink-muted); font-size: 14px; font-weight: 500; padding: 6px 10px; border-radius: var(--r-md); transition: color .15s, background .15s; }
-.nav-links a:hover, .nav-links a.on { color: var(--ink); background: var(--surface-2); }
+.nav-links a { text-decoration: none; color: #d4e5df; font-size: 14px; font-weight: 500; padding: 6px 10px; border-radius: var(--r-md); transition: color .15s, background .15s; }
+.nav-links a:hover, .nav-links a.on { color: #fff; background: #294d47; }
+.nav .brand b { color: #7aebca; }
+.nav .brand-mark { --accent: #58dfb7; background: #193f39; border-color: #55736a; }
 .menu { position: relative; }
-.menu summary { list-style: none; cursor: pointer; display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-md); border: 1px solid var(--line); color: var(--ink-muted); }
+.menu summary { list-style: none; cursor: pointer; display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-md); border: 1px solid #66827a; color: #edf4f1; }
 .menu summary::-webkit-details-marker { display: none; }
 .menu summary svg { width: 18px; height: 18px; }
-.menu-panel { position: absolute; right: 0; top: 46px; width: 220px; padding: 6px; background: var(--elevated); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 20px 50px -10px rgba(0,0,0,.7); display: grid; }
+.menu-panel { position: absolute; right: 0; top: 46px; width: 220px; padding: 6px; background: var(--elevated); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .15); display: grid; }
 .menu-panel a { padding: 10px 12px; border-radius: var(--r-md); text-decoration: none; color: var(--ink-muted); font-size: 15px; }
 .menu-panel a:hover { background: var(--surface-2); color: var(--ink); }
 @media (min-width: 980px) { .nav-links { display: flex; } .menu { display: none; } }
-.nav-gh { display: none; }
-@media (min-width: 560px) { .nav-gh { display: inline-flex; } }
+.nav .nav-gh { display: none; color: #edf4f1; background: transparent; border-color: #658178; }
+.nav .nav-gh:hover { background: #294d47; }
+.nav .gh-stars { color: #d4e5df; border-color: #658178; }
+@media (min-width: 560px) { .nav .nav-gh { display: inline-flex; } }
 
 /* buttons */
 .btn {
@@ -144,8 +135,8 @@ header.nav.scrolled { border-bottom-color: var(--line); }
 .code pre { margin: 0; padding: 16px 52px 16px 18px; overflow-x: auto; color: var(--ink); }
 .code .c { color: var(--ink-dim); }
 .code .p { color: var(--accent); user-select: none; }
-.code .s { color: #a7f3d0; }
-.code .k { color: #93c5fd; }
+.code .s { color: var(--running); }
+.code .k { color: var(--idle); }
 .copy {
   position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px;
   border-radius: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-dim); cursor: pointer;
@@ -160,69 +151,23 @@ p code, li code, td code { font-size: .86em; color: var(--ink); background: var(
 
 /* hero */
 main { position: relative; z-index: 1; }
-.hero { padding: 56px 0 64px; }
-@media (min-width: 960px) { .hero { padding: 84px 0 88px; } }
-.hero-grid { display: grid; gap: 56px; align-items: center; }
-@media (min-width: 1040px) { .hero-grid { grid-template-columns: 1.05fr 1fr; gap: 56px; } }
-.hero-grid > *, .gallery > *, .qs-step > *, .rbac > *, .agent > *, .ba > * { min-width: 0; }
-.eyebrow {
-  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 8px; border-radius: 999px;
-  border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent); background: color-mix(in oklab, var(--accent) 8%, transparent);
-  color: var(--accent); font: 500 12px/1.4 var(--sans); letter-spacing: .02em; text-decoration: none;
+.hero { padding: clamp(28px, 3vw, 44px) 0 40px; }
+.hero-intro { display: grid; gap: 20px; align-items: center; margin-bottom: clamp(22px, 2vw, 30px); }
+@media (min-width: 900px) { .hero-intro { grid-template-columns: 1.05fr 1fr; gap: 64px; } }
+h1 { max-width: 13em; margin: 0; font-size: clamp(2.5rem, 5.2vw, 4.6rem); font-weight: 600; line-height: 1.02; letter-spacing: -.055em; text-wrap: balance; }
+h1 span { color: var(--accent); }
+.lede { margin: 0 0 18px; max-width: 53ch; font-size: clamp(1rem, 1.25vw, 1.125rem); line-height: 1.55; color: var(--ink-muted); }
+.cta { display: flex; flex-wrap: wrap; gap: 10px; }
+.fleet-preview { margin: 0; }
+.fleet-preview picture { display: block; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--r-card); }
+.fleet-preview img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; object-position: top; }
+.fleet-preview figcaption { display: flex; justify-content: space-between; gap: 12px; margin: 10px 0 0; font-size: 14px; color: var(--ink-muted); }
+@media (max-width: 699px) {
+  .hero { padding-bottom: 24px; }
+  .fleet-preview { max-width: 460px; margin-inline: auto; }
+  .fleet-preview img { aspect-ratio: 1 / 2; }
 }
-.eyebrow .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.eyebrow .ver { font-family: var(--mono); color: var(--ink-muted); }
-.eyebrow .ver:empty { display: none; }
-h1 { font-size: clamp(2.5rem, 1.3rem + 4.6vw, 4.4rem); line-height: 1.02; letter-spacing: -.045em; font-weight: 700; margin: 22px 0 22px; text-wrap: balance; }
-h1 .lift { color: var(--accent); display: block; }
-.lede { font-size: clamp(1.03rem, .95rem + .35vw, 1.2rem); color: var(--ink-muted); max-width: 35em; margin: 0 0 30px; text-wrap: pretty; }
-.lede strong { color: var(--ink); font-weight: 500; }
-.cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 28px; }
-.proof { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0; margin: 0; list-style: none; font-size: 13.5px; color: var(--ink-muted); }
-.proof li { display: inline-flex; align-items: center; gap: 8px; }
-.proof svg { width: 15px; height: 15px; color: var(--accent); }
-
-/* hero console */
-.stage { position: relative; }
-.stage::before {
-  content: ""; position: absolute; inset: -40px 0; z-index: -1; border-radius: 40px;
-  background: radial-gradient(50% 50% at 60% 40%, color-mix(in oklab, var(--accent) 13%, transparent), transparent 70%); filter: blur(10px);
-}
-.console { border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 30px 80px -20px rgba(0,0,0,.7); overflow: hidden; }
-.c-bar { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
-.c-title { font: 500 12px var(--sans); color: var(--ink-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.who { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font: 500 12px var(--sans); color: var(--ink-muted); white-space: nowrap; }
-.avatar { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font: 600 10px var(--sans); color: var(--accent-ink); background: var(--accent); flex: none; }
-.c-cmd { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); font: 13px/1.5 var(--mono); min-height: 52px; }
-.c-cmd code { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.caret { width: 7px; height: 16px; background: var(--accent); flex: none; animation: blink 1s steps(2) infinite; margin-left: -6px; }
-@keyframes blink { 50% { opacity: 0; } }
-.rows { list-style: none; margin: 0; padding: 6px; }
-.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 9px 10px; border-radius: 10px; border: 1px solid transparent; transition: background .3s, border-color .3s; }
-.row.active { background: var(--surface-2); border-color: var(--line); }
-.row-name { font: 600 14px/1.3 var(--sans); min-width: 0; }
-.row-meta { grid-column: 1; display: flex; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--ink-dim); min-width: 0; }
-.row-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .pill { grid-row: 1 / span 2; grid-column: 2; }
-.c-url { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); background: color-mix(in oklab, var(--accent) 5%, var(--surface)); }
-.c-url .lbl { font: 500 11px var(--sans); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-dim); flex: none; }
-.c-url code { font-size: 12.5px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
-.c-url code .slug { color: #d1fae5; }
-.c-url code.empty { color: var(--ink-dim); }
-.float-tag {
-  position: absolute; display: none; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px;
-  background: var(--elevated); border: 1px solid var(--line-strong); box-shadow: 0 20px 40px -12px rgba(0,0,0,.6);
-  font: 500 12px var(--sans); color: var(--ink-muted); white-space: nowrap;
-}
-.float-tag b { color: var(--ink); font-weight: 600; font-family: var(--mono); }
-.float-tag svg { width: 15px; height: 15px; color: var(--accent); }
-@media (min-width: 1200px) {
-  .float-tag { display: inline-flex; animation: bob 6s ease-in-out infinite; }
-  .ft-1 { left: -40px; bottom: -24px; }
-  .ft-2 { right: 20px; top: -54px; animation-delay: -3s; }
-}
-@keyframes bob { 50% { transform: translateY(-6px); } }
-
+.gallery > *, .qs-step > *, .rbac > *, .agent > *, .ba > * { min-width: 0; }
 /* clients that can connect */
 .clients-strip { border-block: 1px solid var(--line); padding: 20px 0; }
 .clients-strip p { margin: 0 0 12px; text-align: center; font: 500 12px var(--mono); color: var(--ink-dim); letter-spacing: .04em; }
@@ -291,11 +236,11 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 8px;
 }
 .persona:hover { border-color: var(--line-strong); color: var(--ink); }
 .persona[aria-selected="true"] { border-color: color-mix(in oklab, var(--accent) 45%, transparent); background: color-mix(in oklab, var(--accent) 6%, var(--surface)); color: var(--ink); }
-.persona .avatar { width: 34px; height: 34px; font-size: 12px; background: var(--elevated); color: var(--ink-muted); border: 1px solid var(--line-strong); }
+.persona .avatar { display: grid; place-items: center; flex: none; border-radius: 50%; font-weight: 600; width: 34px; height: 34px; font-size: 12px; background: var(--elevated); color: var(--ink-muted); border: 1px solid var(--line-strong); }
 .persona[aria-selected="true"] .avatar { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .persona b { display: block; font-size: 14px; font-weight: 600; color: var(--ink); }
 .persona small { display: block; font-size: 12.5px; color: var(--ink-dim); line-height: 1.4; }
-.view { border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); overflow: hidden; box-shadow: 0 30px 80px -30px rgba(0,0,0,.7); }
+.view { border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); overflow: hidden;  }
 .view-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 13px; color: var(--ink-muted); }
 .view-bar .role { font: 500 11px var(--mono); padding: 3px 8px; border-radius: 999px; border: 1px solid color-mix(in oklab, var(--accent) 40%, transparent); color: var(--accent); background: color-mix(in oklab, var(--accent) 8%, transparent); }
 .view-bar .via { margin-left: auto; font: 12px var(--mono); color: var(--ink-dim); }
@@ -422,7 +367,9 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 8px;
 .agent-points li { display: flex; gap: 12px; color: var(--ink-muted); font-size: 15px; }
 .agent-points svg { width: 18px; height: 18px; color: var(--accent); flex: none; margin-top: 3px; }
 .agent-points b { color: var(--ink); font-weight: 600; }
-.chat { border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); overflow: hidden; box-shadow: 0 30px 80px -30px rgba(0,0,0,.7); }
+.chat { border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); overflow: hidden;  }
+.c-bar { display: flex; align-items: center; gap: 10px; padding: 11px 16px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.c-title { font-size: 12px; color: var(--ink-dim); }
 .chat-body { padding: 16px; display: grid; gap: 12px; min-height: 440px; align-content: start; }
 .msg { max-width: 92%; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.5; }
 .msg.user { justify-self: end; background: var(--elevated); border: 1px solid var(--line-strong); color: var(--ink); border-bottom-right-radius: 4px; }
@@ -438,39 +385,26 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 8px;
 .chat .step.on { opacity: 1; transform: none; }
 
 /* screenshots */
-.shot-main { perspective: 1600px; margin-bottom: 40px; }
-.frame { border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden; background: var(--surface); box-shadow: 0 40px 100px -30px rgba(0,0,0,.8); }
-.frame-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
-.frame-url { flex: 1; max-width: 420px; margin: 0 auto; text-align: center; font: 12px var(--mono); color: var(--ink-dim); background: var(--canvas); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tilt { transform-origin: 50% 100%; }
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .tilt { animation: untilt linear both; animation-timeline: view(); animation-range: entry 5% cover 30%; }
-    @keyframes untilt { from { transform: rotateX(9deg) scale(.96); opacity: .5; } to { transform: none; opacity: 1; } }
-  }
+.gallery { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 900px) { .gallery { grid-template-columns: 196px minmax(0, 1fr); gap: 24px; } }
+.shot-menu { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+.shot-group + .shot-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.shot-group > span { display: block; padding-inline: 8px; margin-bottom: 4px; color: var(--ink-dim); font-size: 12px; font-weight: 600; }
+.shot-group .tab { display: block; width: 100%; text-align: left; }
+.shot-group .tab[aria-selected="true"] { background: color-mix(in oklab, var(--accent) 10%, var(--surface)); color: var(--accent-deep); box-shadow: none; }
+.shot-picker { display: none; }
+@media (max-width: 899px) {
+  .shot-menu { display: none; }
+  .shot-picker { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 600; }
+  .shot-picker select { flex: 1; max-width: 25em; min-width: 0; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 10px; }
 }
-.gallery { display: grid; gap: 24px; align-items: start; }
-@media (min-width: 980px) { .gallery { grid-template-columns: 1fr 300px; gap: 32px; } }
-.gallery .tabs { margin-bottom: 16px; }
-.viewer { aspect-ratio: 16 / 10; overflow: hidden; position: relative; }
-.viewer img { width: 100%; height: 100%; object-fit: cover; object-position: top; transition: opacity .25s; }
-/* Phones: the desktop captures are mostly empty side margin at this width, so crop
-   ~12% off each side to make the UI readable, show more of each screen, and wrap
-   the tab row instead of hiding tabs behind a scroll with no scrollbar. */
-@media (max-width: 720px) {
-  .viewer { aspect-ratio: 4 / 3; }
-  .viewer img, .shot-main .frame > img { width: 130%; max-width: none; margin-left: -15%; }
-  .gallery .tabs { flex-wrap: wrap; }
-}
-.viewer::after { content: ""; position: absolute; inset: auto 0 0 0; height: 30%; background: linear-gradient(transparent, var(--surface)); pointer-events: none; }
-.viewer-cap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 14px; color: var(--ink-muted); font-size: 14px; }
-.viewer-cap a { color: var(--ink-dim); font-size: 13px; text-decoration: none; white-space: nowrap; }
-.viewer-cap a:hover { color: var(--accent); }
-.phone { width: min(280px, 100%); margin-inline: auto; border: 1px solid var(--line-strong); border-radius: 36px; padding: 10px; background: var(--surface-2); box-shadow: 0 40px 80px -30px rgba(0,0,0,.8); }
-.phone-screen { border-radius: 27px; overflow: hidden; aspect-ratio: 9 / 18.5; background: var(--canvas); }
-.phone-screen img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.phone-cap { text-align: center; color: var(--ink-dim); font-size: 13px; margin-top: 14px; }
-
+.shot-panel { margin: 0; }
+.shot-panel figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
+.shot-panel p { margin: 0; color: var(--ink-muted); font-size: 14px; }
+.shot-route { display: block; margin-bottom: 2px; color: var(--ink); font: 500 13px var(--mono); }
+.full-size { color: var(--accent-deep); font-size: 14px; font-weight: 500; text-underline-offset: 3px; white-space: nowrap; }
+.shot-panel img { width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: var(--r-card); }
+.shot-panel img.phone-shot { max-width: 390px; }
 /* security */
 .sec-grid { display: grid; gap: 12px; }
 @media (min-width: 820px) { .sec-grid { grid-template-columns: repeat(2, 1fr); } }
@@ -548,13 +482,12 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition-duration: .001s !important; }
   .rv, .chat .step { opacity: 1; transform: none; }
-  .link::after, .caret { display: none; }
+  .link::after { display: none; }
 }
 </style>
 </head>
 <body class="no-js">
 <a class="skip" href="#main">Skip to content</a>
-<div class="ambient" aria-hidden="true"></div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -585,7 +518,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
       <a href="#screens">Screens</a>
       <a href="#quickstart">Quickstart</a>
     </nav>
-    <a class="btn btn-sm nav-gh" href="https://github.com/pacnpal/mcpelevator"><svg aria-hidden="true"><use href="#i-gh"/></svg>GitHub<span class="gh-stars" data-stars></span></a>
+    <a class="btn btn-sm nav-gh" href="https://github.com/mcpelevator/mcpelevator"><svg aria-hidden="true"><use href="#i-gh"/></svg>GitHub<span class="gh-stars" data-stars></span></a>
     <details class="menu">
       <summary aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
       <nav class="menu-panel" aria-label="Sections">
@@ -598,7 +531,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
         <a href="#security">Security</a>
         <a href="#quickstart">Quickstart</a>
         <a href="#faq">FAQ</a>
-        <a href="https://github.com/pacnpal/mcpelevator">GitHub</a>
+        <a href="https://github.com/mcpelevator/mcpelevator">GitHub</a>
       </nav>
     </details>
   </div>
@@ -607,41 +540,25 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
 <main id="main">
   <!-- HERO -->
   <div class="hero" id="top">
-    <div class="wrap hero-grid">
-      <div>
-        <a class="eyebrow rv" href="https://github.com/pacnpal/mcpelevator/releases/latest"><span class="dot"></span>Self-hosted, MIT licensed <span class="ver" data-version></span></a>
-        <h1 class="rv" style="--d:.05s">Every MCP server you use. <span class="lift">One place you own.</span></h1>
-        <p class="lede rv" style="--d:.1s">
-          Stop running the same servers in every client and pasting the same API keys into five config files.
-          mcpelevator runs <strong>all of your MCP servers in one self-hosted container</strong>, gives each one an authenticated URL,
-          and lets <strong>roles, ownership and scoped tokens</strong> decide who can see, run and call what.
-        </p>
-        <div class="cta rv" style="--d:.15s">
-          <a class="btn btn-primary" href="#quickstart">Get started <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
-          <a class="btn" href="#access">See access control</a>
-        </div>
-        <ul class="proof rv" style="--d:.2s">
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg>One container, one port</li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg>Admin and member roles</li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg>Scoped tokens</li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg>Secrets encrypted at rest</li>
-        </ul>
-      </div>
-
-      <div class="stage rv" style="--d:.15s">
-        <div class="console" role="img" aria-label="Animated demo: servers launched with npx, uvx, docker, remote, OpenAPI and GraphQL runners go from stopped to starting to running, and each gets its own /s/slug/mcp URL.">
-          <div class="c-bar" aria-hidden="true">
-            <span class="c-dots"><i></i><i></i><i></i></span>
-            <span class="c-title">Servers</span>
-            <span class="who"><span class="avatar">YO</span>you · admin</span>
+    <div class="wrap">
+      <div class="hero-intro">
+        <h1>One console for your <span>MCP servers.</span></h1>
+        <div>
+          <p class="lede">Run your MCP servers in one self-hosted container. Check what’s running, share endpoints with your clients, and choose who can access each server.</p>
+          <div class="cta">
+            <a class="btn btn-primary" href="#quickstart">Get started <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            <a class="btn" href="#screens">Explore the console</a>
           </div>
-          <div class="c-cmd" aria-hidden="true"><span class="badge" id="d-runner">npx</span><code id="d-cmd"></code><span class="caret"></span></div>
-          <ul class="rows" id="d-rows" aria-hidden="true"></ul>
-          <div class="c-url" aria-hidden="true"><span class="lbl">Endpoint</span><code id="d-url" class="empty">waiting for a server…</code></div>
         </div>
-        <div class="float-tag ft-1" aria-hidden="true"><svg><use href="#i-key"/></svg>token scope <b>group:team</b></div>
-        <div class="float-tag ft-2" aria-hidden="true"><span class="pill" data-s="idle">Idle</span> wakes on request</div>
       </div>
+      <figure class="fleet-preview">
+        <picture>
+          <source media="(max-width: 699px)" srcset="screenshots/servers-mobile.png">
+          <source media="(prefers-color-scheme: dark)" srcset="screenshots/servers-dark.png">
+          <img src="screenshots/servers.png" alt="Servers in Workloads, with fleet status, filters and lifecycle actions for each server." width="2880" height="2598" fetchpriority="high">
+        </picture>
+        <figcaption>Workloads / Servers <a class="full-size" id="fleet-full" href="screenshots/servers.png" target="_blank" rel="noopener">Open full size <span aria-hidden="true">↗</span></a></figcaption>
+      </figure>
     </div>
   </div>
 
@@ -745,7 +662,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
       <div class="rbac-cards">
         <div class="rc rv">
           <div class="feat-h"><svg aria-hidden="true"><use href="#i-users"/></svg><h3>Roles and ownership</h3></div>
-          <p>Every server has an owner. Admins see and manage all of them. Members see only their own, and anything else returns 404, the same as a server that doesn't exist, so ids and slugs don't leak. Settings, groups and users are admin-only. An admin can hand a server to someone else without restarting it.</p>
+          <p>Every server has an owner. Admins see and manage all of them. Members see only their own, and anything else returns 404, the same as a server that doesn't exist, so ids and slugs don't leak. Instance settings, groups and users are admin-only. An admin can hand a server to someone else without restarting it.</p>
         </div>
         <div class="rc rv" style="--d:.05s">
           <div class="feat-h"><svg aria-hidden="true"><use href="#i-key"/></svg><h3>Scoped tokens</h3></div>
@@ -820,7 +737,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
       <div class="flow-notes">
         <div class="rv"><h3><span class="num">01</span> Add</h3><p>Paste a launch command, a Docker image, a remote URL, an OpenAPI document or a GraphQL endpoint. Or import a whole <code>mcpServers</code> config, or install from the public MCP registry.</p></div>
         <div class="rv" style="--d:.08s"><h3><span class="num">02</span> Start</h3><p>Each server gets its own bridge process on a loopback port, with a real PID and its own log, so one crash doesn't take the rest down. SQLite holds what you asked for and the supervisor keeps converging to it, even across restarts.</p></div>
-        <div class="rv" style="--d:.16s"><h3><span class="num">03</span> Copy</h3><p>The copy menu has a ready config for Claude Code, Claude Desktop, Claude web and mobile, Codex, ChatGPT, Gemini CLI, VS Code and plain <code>mcpServers</code>. Paste it and you're connected.</p></div>
+        <div class="rv" style="--d:.16s"><h3><span class="num">03</span> Copy</h3><p>Open the server and choose <b>Connect</b> to select your client and copy its recipe. The server’s endpoint and copy menu are also available in Overview.</p></div>
       </div>
     </div>
   </section>
@@ -862,7 +779,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
       <div class="bento">
         <article class="feat span2 rv">
           <div class="feat-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><h3>Supervision that explains itself</h3></div>
-          <p>Desired state in SQLite, converged by a supervisor, Kubernetes-style. Failed starts retry with backoff, and the card shows the last error and the log tail, so you're not guessing.</p>
+          <p>Desired state in SQLite, converged by a supervisor, Kubernetes-style. Failed starts retry with backoff. Open the server to inspect its startup phases, last error and logs.</p>
           <div class="states" aria-label="Lifecycle states">
             <span class="pill" data-s="running">Running</span><span class="pill" data-s="starting">Starting</span><span class="pill" data-s="unhealthy">Unhealthy</span><span class="pill" data-s="failed">Failed</span><span class="pill" data-s="idle">Idle</span><span class="pill" data-s="stopped">Stopped</span>
           </div>
@@ -1003,37 +920,52 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
   </section>
 
   <!-- SCREENS -->
-  <section id="screens">
+  <section id="screens" aria-labelledby="screens-heading">
     <div class="wrap">
-      <div class="sec-head rv">
-        <p class="kicker">Screens</p>
-        <h2>A quiet panel that only gets loud when something breaks.</h2>
-        <p class="sub">Dark, dense and calm. Green means live, and everything else stays dim until it needs you. These are real screenshots, regenerated by CI every time the UI changes.</p>
-      </div>
-      <div class="shot-main">
-        <div class="frame tilt">
-          <div class="frame-bar" aria-hidden="true"><span class="c-dots"><i></i><i></i><i></i></span><span class="frame-url">mcp.example.com</span></div>
-          <img src="screenshots/servers.png" width="2880" height="1440" alt="The servers dashboard: six server cards with Running and Stopped pills, runner badges, an Add to client menu and Start or Stop buttons." loading="lazy" decoding="async">
-        </div>
+      <div class="sec-head">
+        <h2 id="screens-heading">Console screenshots</h2>
+        <p class="sub">Find a workload, inspect its activity, or configure who can connect. Explore the same destinations you’ll see in the sidebar.</p>
       </div>
       <div class="gallery">
-        <div class="rv">
-          <div class="tabs" role="tablist" aria-label="Screenshots">
-            <button class="tab" role="tab" aria-selected="true" aria-controls="viewer" data-shot="catalog-browse" data-path="catalog" data-cap="Browse the public MCP directories, filtered by package type.">Catalog</button>
-            <button class="tab" role="tab" aria-selected="false" aria-controls="viewer" data-shot="catalog-search" data-path="catalog?q=" data-cap="Search, pick a version, and install after one review of the launch spec.">Search</button>
-            <button class="tab" role="tab" aria-selected="false" aria-controls="viewer" data-shot="add-server" data-path="servers/new" data-cap="Add a server by hand: npx, uvx, a command, a remote URL, OpenAPI or GraphQL.">Add server</button>
-            <button class="tab" role="tab" aria-selected="false" aria-controls="viewer" data-shot="usage" data-path="usage" data-cap="Calls over time, an activity grid, and a per-tool breakdown.">Usage</button>
-            <button class="tab" role="tab" aria-selected="false" aria-controls="viewer" data-shot="settings" data-path="settings" data-cap="Access tokens, bind mode and the LAN gate.">Settings</button>
+        <label class="shot-picker">Screen <select id="shot-picker"></select></label>
+        <div class="shot-menu" role="tablist" aria-label="Screenshots" aria-orientation="vertical">
+          <div class="shot-group">
+            <span>Workloads</span>
+            <button class="tab" role="tab" id="tab-server-detail" aria-selected="true" aria-controls="viewer" data-shot="server-detail" data-path="/server/{id}" data-cap="Memory’s endpoint, tools and client connection recipes." data-alt="Memory’s Overview with the Ready strip and Connect action.">Server overview</button>
+            <button class="tab" role="tab" id="tab-servers-dark" aria-selected="false" aria-controls="viewer" data-shot="servers-dark" data-path="/" data-cap="Fleet state, tool calls and security posture in Dark." data-alt="Servers table beneath the three fleet overview panels in Dark.">Dark theme</button>
+            <button class="tab" role="tab" id="tab-servers-mobile" aria-selected="false" aria-controls="viewer" data-shot="servers-mobile" data-path="/" data-cap="The Servers table stacks each row’s fields at phone width." data-alt="Servers with expandable overview, filters and stacked rows on a phone.">Phone</button>
+            <button class="tab" role="tab" id="tab-add-server" aria-selected="false" aria-controls="viewer" data-shot="add-server" data-path="/add" data-cap="Choose a runner and configure a server." data-alt="Add server form with runner selection and launch settings.">Add server</button>
+            <button class="tab" role="tab" id="tab-catalog-browse" aria-selected="false" aria-controls="viewer" data-shot="catalog-browse" data-path="/catalog" data-cap="Browse the public MCP directories and review a server before installing." data-alt="Catalog listing with package filters and installation actions.">Catalog</button>
+            <button class="tab" role="tab" id="tab-catalog-search" aria-selected="false" aria-controls="viewer" data-shot="catalog-search" data-path="/catalog" data-cap="Search the catalog for a package or remote server." data-alt="GitHub search results in the catalog.">Catalog search</button>
+            <button class="tab" role="tab" id="tab-groups" aria-selected="false" aria-controls="viewer" data-shot="groups" data-path="/groups" data-cap="Inspect the servers behind a shared group endpoint." data-alt="Groups with the member list expanded.">Groups</button>
           </div>
-          <div class="frame">
-            <div class="frame-bar" aria-hidden="true"><span class="c-dots"><i></i><i></i><i></i></span><span class="frame-url" id="shot-url">mcp.example.com/catalog</span></div>
-            <div class="viewer" id="viewer" role="tabpanel"><img id="shot-img" src="screenshots/catalog-browse.png" alt="Catalog screen" loading="lazy" decoding="async"></div>
+          <div class="shot-group">
+            <span>Access</span>
+            <button class="tab" role="tab" id="tab-tokens" aria-selected="false" aria-controls="viewer" data-shot="tokens" data-path="/tokens" data-cap="Choose the scope for a bearer token." data-alt="Tokens page with a form for creating a scoped token.">Tokens</button>
+            <button class="tab" role="tab" id="tab-users" aria-selected="false" aria-controls="viewer" data-shot="users" data-path="/users" data-cap="Manage accounts and local-runner permissions." data-alt="Users page with account roles and a form to create a user.">Users</button>
+            <button class="tab" role="tab" id="tab-sso" aria-selected="false" aria-controls="viewer" data-shot="sso" data-path="/sso" data-cap="Configure an identity provider for the instance." data-alt="Single sign-on configuration with provider registration.">Single sign-on</button>
           </div>
-          <div class="viewer-cap"><span id="shot-cap">Browse the public MCP directories, filtered by package type.</span><a id="shot-full" href="screenshots/catalog-browse.png" target="_blank" rel="noopener">Open full size ↗</a></div>
+          <div class="shot-group">
+            <span>Observability</span>
+            <button class="tab" role="tab" id="tab-usage" aria-selected="false" aria-controls="viewer" data-shot="usage" data-path="/usage" data-cap="Review traffic by time and by tool." data-alt="Usage dashboard showing tool calls, an activity grid and per-tool traffic.">Usage</button>
+            <button class="tab" role="tab" id="tab-activity" aria-selected="false" aria-controls="viewer" data-shot="activity" data-path="/activity" data-cap="Follow lifecycle events back to the affected workload." data-alt="Timestamped events in the Activity list.">Activity</button>
+          </div>
+          <div class="shot-group">
+            <span>Instance</span>
+            <button class="tab" role="tab" id="tab-settings" aria-selected="false" aria-controls="viewer" data-shot="settings" data-path="/instance/network" data-cap="Configure how clients reach the instance." data-alt="Network settings showing Bind mode and LAN access.">Network</button>
+            <button class="tab" role="tab" id="tab-instance-server-auth" aria-selected="false" aria-controls="viewer" data-shot="instance-server-auth" data-path="/instance/server-auth" data-cap="Choose the default authentication for server endpoints." data-alt="Server auth settings showing the default provider and OAuth controls.">Server auth</button>
+            <button class="tab" role="tab" id="tab-instance-runtime" aria-selected="false" aria-controls="viewer" data-shot="instance-runtime" data-path="/instance/runtime" data-cap="Manage idle shutdown and runner settings." data-alt="Runtime settings with idle shutdown and runner controls.">Runtime</button>
+            <button class="tab" role="tab" id="tab-settings-plugins" aria-selected="false" aria-controls="viewer" data-shot="settings-plugins" data-path="/instance/plugins" data-cap="Install and manage instance plugins." data-alt="Plugins page with installation methods including GitHub.">Plugins</button>
+          </div>
         </div>
-        <div class="rv" style="--d:.1s">
-          <div class="phone"><div class="phone-screen"><img src="screenshots/servers-mobile.png" width="780" height="2860" alt="The servers dashboard at phone width." loading="lazy" decoding="async"></div></div>
-          <p class="phone-cap">Built for check-ins from your phone.</p>
+        <div id="viewer" role="tabpanel" aria-labelledby="tab-server-detail">
+          <figure class="shot-panel">
+            <figcaption>
+              <div><code class="shot-route" id="shot-route">/server/{id}</code><p id="shot-cap">Memory’s endpoint, tools and client connection recipes.</p></div>
+              <a class="full-size" id="shot-full" href="screenshots/server-detail.png" target="_blank" rel="noopener">Open full size <span aria-hidden="true">↗</span></a>
+            </figcaption>
+            <img id="shot-img" src="screenshots/server-detail.png" alt="Memory’s Overview with the Ready strip and Connect action." width="2880" height="2200" loading="lazy" decoding="async">
+          </figure>
         </div>
       </div>
     </div>
@@ -1062,8 +994,8 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
         <p><strong>Authorization, not isolation.</strong> Local runners execute as the mcpelevator process user and can read its data directory, including other servers' settings. Roles split up who manages what. They don't sandbox servers from each other. Only give the local-runner permission to people you'd trust with the machine.</p>
       </div>
       <div class="sec-links rv">
-        <a class="lnk" href="https://github.com/pacnpal/mcpelevator/blob/main/docs/security.md">Threat model →</a>
-        <a class="lnk" href="https://github.com/pacnpal/mcpelevator/blob/main/docs/claude-web-exposure.md">Exposing it to Claude safely →</a>
+        <a class="lnk" href="https://github.com/mcpelevator/mcpelevator/blob/main/docs/security.md">Threat model →</a>
+        <a class="lnk" href="https://github.com/mcpelevator/mcpelevator/blob/main/docs/claude-web-exposure.md">Exposing it to Claude safely →</a>
       </div>
     </div>
   </section>
@@ -1097,15 +1029,15 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
               <button class="tab" role="tab" aria-selected="false" aria-controls="p-dev" id="t-dev">From source</button>
             </div>
             <div class="panel" id="p-docker" role="tabpanel" aria-labelledby="t-docker">
-              <div class="code"><pre id="c-docker"><span class="p">$ </span>git clone https://github.com/pacnpal/mcpelevator
+              <div class="code"><pre id="c-docker"><span class="p">$ </span>git clone https://github.com/mcpelevator/mcpelevator
 <span class="p">$ </span>cd mcpelevator
 <span class="p">$ </span>docker compose up -d --build
 <span class="c"># open http://127.0.0.1:8080</span></pre><button class="copy" type="button" data-copy="#c-docker" aria-label="Copy commands"><svg aria-hidden="true"><use href="#i-copy"/></svg></button></div>
-              <p class="note">The Docker runner is off by default. The compose file shows both ways to give it a daemon, including an isolated Docker-in-Docker sidecar.</p>
+              <p class="note">To run image-packaged servers, enable the Docker runner in <b>Instance → Runtime</b>. The Compose file includes both daemon options, including an isolated Docker-in-Docker sidecar.</p>
             </div>
             <div class="panel" id="p-unraid" role="tabpanel" aria-labelledby="t-unraid" hidden>
               <p style="margin-top:14px">Install <b>mcpelevator</b> from Community Applications. The template lives in <a class="lnk" href="https://github.com/pacnpal/unraid-templates">pacnpal/unraid-templates</a> and comes set up for a headless box: host networking so the LAN gate sees real client IPs, appdata at <code>/mnt/user/appdata/mcpelevator</code>, and LAN access on from the first boot.</p>
-              <p class="note">Full walkthrough: <a class="lnk" href="https://github.com/pacnpal/mcpelevator/blob/main/docs/unraid.md">docs/unraid.md</a>.</p>
+              <p class="note">Full walkthrough: <a class="lnk" href="https://github.com/mcpelevator/mcpelevator/blob/main/docs/unraid.md">docs/unraid.md</a>.</p>
             </div>
             <div class="panel" id="p-dev" role="tabpanel" aria-labelledby="t-dev" hidden>
               <p style="margin-top:14px">Two terminals, each starting at the repository root.</p>
@@ -1138,7 +1070,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
           <span class="qs-n" aria-hidden="true">3</span>
           <div class="qs-card">
             <h3>Add your servers</h3>
-            <p>Three ways in. All of them work from the UI too.</p>
+            <p>For a manual setup or JSON import, open <b>Workloads → Servers</b> and choose <b>Add server</b>.</p>
             <div class="tabs" role="tablist" aria-label="How to add a server">
               <button class="tab" role="tab" aria-selected="true" aria-controls="p-add-api" id="t-add-api">One server</button>
               <button class="tab" role="tab" aria-selected="false" aria-controls="p-add-import" id="t-add-import">Import a config</button>
@@ -1160,7 +1092,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
               <p class="note">Takes a standard <code>{"mcpServers": {…}}</code> file, stdio or remote. Imported servers start disabled so you can review them, mark keys as secret, then enable.</p>
             </div>
             <div class="panel" id="p-add-cat" role="tabpanel" aria-labelledby="t-add-cat" hidden>
-              <p style="margin-top:14px">Open <b>Browse</b>, search the MCP Registry or Glama, filter by npm, PyPI, OCI or remote, pick a version, fill in the keys it asks for, and install. Every install shows you the launch spec before it runs anything.</p>
+              <p style="margin-top:14px">Open <b>Workloads → Catalog</b>, search the MCP Registry or Glama, filter by npm, PyPI, OCI or remote, pick a version, fill in the keys it asks for, and install. Every install shows you the launch spec before it runs anything.</p>
             </div>
           </div>
         </li>
@@ -1184,7 +1116,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
 <span class="p">$ </span>curl -X POST http://127.0.0.1:8080/api/tokens \
     -H "Authorization: Bearer $T" -H 'content-type: application/json' \
     -d '{<span class="k">"name"</span>: <span class="s">"laptop"</span>, <span class="k">"scope"</span>: <span class="s">"group:team"</span>}'</pre><button class="copy" type="button" data-copy="#c-group" aria-label="Copy commands"><svg aria-hidden="true"><use href="#i-copy"/></svg></button></div>
-            <p class="note">Pass a list of server ids instead of <code>"*"</code> to pick members by hand. Everything here is also in <b>Settings</b>.</p>
+            <p class="note">In the console, set the default in <b>Instance → Server auth</b>, choose members in <b>Workloads → Groups</b>, and create the scoped token in <b>Access → Tokens</b>.</p>
           </div>
         </li>
 
@@ -1236,9 +1168,9 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
 }</pre><button class="copy" type="button" data-copy="#c-remote" aria-label="Copy config"><svg aria-hidden="true"><use href="#i-copy"/></svg></button></div>
               </div>
             </div>
-            <p class="note">You rarely write these by hand. Every server's copy menu has the right snippet for:</p>
+            <p class="note">To copy a recipe in the console, open the server and choose <b>Connect</b>. Available clients include</p>
             <ul class="clients"><li>Claude Code</li><li>Claude Desktop</li><li>Claude web &amp; mobile</li><li>Codex</li><li>ChatGPT</li><li>Gemini CLI</li><li>VS Code</li><li>mcpServers</li></ul>
-            <p class="note" style="margin-top:12px">claude.ai web and mobile connectors only speak OAuth. The <a class="lnk" href="https://github.com/pacnpal/mcpelevator/blob/main/docs/claude-web-exposure.md">exposure guide</a> has three tested recipes, including Cloudflare Access.</p>
+            <p class="note" style="margin-top:12px">claude.ai web and mobile connectors only speak OAuth. The <a class="lnk" href="https://github.com/mcpelevator/mcpelevator/blob/main/docs/claude-web-exposure.md">exposure guide</a> has three tested recipes, including Cloudflare Access.</p>
           </div>
         </li>
       </ol>
@@ -1278,7 +1210,7 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
       <p class="sub rv" style="--d:.05s">One container on hardware you already own, with every MCP server you use behind it and access you decide.</p>
       <div class="cta rv" style="--d:.1s">
         <a class="btn btn-primary" href="#quickstart">Get started <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
-        <a class="btn" href="https://github.com/pacnpal/mcpelevator"><svg aria-hidden="true"><use href="#i-gh"/></svg>Star on GitHub</a>
+        <a class="btn" href="https://github.com/mcpelevator/mcpelevator"><svg aria-hidden="true"><use href="#i-gh"/></svg>Star on GitHub</a>
       </div>
     </div>
   </section>
@@ -1291,8 +1223,8 @@ footer { border-top: 1px solid var(--line); padding: 40px 0 44px; color: var(--i
       <p>Self-hosted control plane for MCP servers. MIT licensed. Protocol bridging by <a href="https://gofastmcp.com">FastMCP</a>.</p>
     </div>
     <div><h4>Product</h4><ul><li><a href="#consolidate">Consolidate</a></li><li><a href="#access">Access control</a></li><li><a href="#features">Features</a></li><li><a href="#quickstart">Quickstart</a></li></ul></div>
-    <div><h4>Docs</h4><ul><li><a href="https://github.com/pacnpal/mcpelevator#readme">README</a></li><li><a href="https://github.com/pacnpal/mcpelevator/blob/main/docs/security.md">Security model</a></li><li><a href="https://github.com/pacnpal/mcpelevator/blob/main/docs/claude-web-exposure.md">Exposing to Claude</a></li><li><a href="https://github.com/pacnpal/mcpelevator/blob/main/docs/unraid.md">Unraid</a></li></ul></div>
-    <div><h4>Project</h4><ul><li><a href="https://github.com/pacnpal/mcpelevator">GitHub</a></li><li><a href="https://github.com/pacnpal/mcpelevator/releases">Releases</a></li><li><a href="https://github.com/pacnpal/mcpelevator/issues">Issues</a></li><li><a href="https://github.com/pacnpal/mcpelevator/blob/main/LICENSE">License</a></li></ul></div>
+    <div><h4>Docs</h4><ul><li><a href="https://github.com/mcpelevator/mcpelevator#readme">README</a></li><li><a href="https://github.com/mcpelevator/mcpelevator/blob/main/docs/security.md">Security model</a></li><li><a href="https://github.com/mcpelevator/mcpelevator/blob/main/docs/claude-web-exposure.md">Exposing to Claude</a></li><li><a href="https://github.com/mcpelevator/mcpelevator/blob/main/docs/unraid.md">Unraid</a></li></ul></div>
+    <div><h4>Project</h4><ul><li><a href="https://github.com/mcpelevator/mcpelevator">GitHub</a></li><li><a href="https://github.com/mcpelevator/mcpelevator/releases">Releases <span data-version></span></a></li><li><a href="https://github.com/mcpelevator/mcpelevator/issues">Issues</a></li><li><a href="https://github.com/mcpelevator/mcpelevator/blob/main/LICENSE">License</a></li></ul></div>
   </div>
 </footer>
 
@@ -1303,11 +1235,14 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// nav: border on scroll, highlight the section in view, close the mobile menu on pick
-const nav = $('#nav');
+const fleetImage = $('.fleet-preview img');
+const linkFleetImage = () => { $('#fleet-full').href = fleetImage.currentSrc || fleetImage.src; };
+fleetImage.addEventListener('load', linkFleetImage);
+linkFleetImage();
+
+// Highlight the section in view and close the mobile menu on selection.
 const navLinks = $$('.nav-links a');
 addEventListener('scroll', () => {
-  nav.classList.toggle('scrolled', scrollY > 8);
   if (scrollY < 300) navLinks.forEach(a => a.classList.remove('on'));
 }, { passive: true });
 const navObs = new IntersectionObserver(es => es.forEach(e => {
@@ -1366,13 +1301,28 @@ $$('[role=tablist]').forEach(list => {
   });
 });
 
-function showShot(t) {
-  const src = 'screenshots/' + t.dataset.shot + '.png', img = $('#shot-img');
-  img.style.opacity = 0;
-  img.onload = () => { img.style.opacity = 1; };
-  setTimeout(() => { img.src = src; img.alt = t.textContent + ' screen'; }, reduce ? 0 : 150);
-  $('#shot-full').href = src; $('#shot-cap').textContent = t.dataset.cap;
-  $('#shot-url').textContent = 'mcp.example.com/' + t.dataset.path;
+// The phone picker shares the desktop gallery's screens and selection.
+const shotPicker = $('#shot-picker');
+for (const group of $$('.shot-group')) {
+  const options = document.createElement('optgroup');
+  options.label = $('span', group).textContent;
+  for (const tab of $$('[role=tab]', group)) options.append(new Option(tab.textContent, tab.id));
+  shotPicker.append(options);
+}
+shotPicker.addEventListener('change', () => document.getElementById(shotPicker.value).click());
+
+function showShot(tab) {
+  const { shot, cap, path, alt } = tab.dataset;
+  const src = 'screenshots/' + shot + '.png';
+  const img = $('#shot-img');
+  img.alt = alt;
+  img.src = src;
+  img.classList.toggle('phone-shot', shot === 'servers-mobile');
+  $('#shot-full').href = src;
+  $('#shot-cap').textContent = cap;
+  $('#shot-route').textContent = path;
+  $('#viewer').setAttribute('aria-labelledby', tab.id);
+  shotPicker.value = tab.id;
 }
 
 // RBAC demo
@@ -1438,57 +1388,13 @@ new IntersectionObserver(async ([e], o) => {
 }, { threshold: .35 }).observe($('#chat'));
 
 // GitHub stars + latest release (best effort, fine if rate-limited)
-fetch('https://api.github.com/repos/pacnpal/mcpelevator').then(r => r.ok && r.json()).then(j => {
+fetch('https://api.github.com/repos/mcpelevator/mcpelevator').then(r => r.ok && r.json()).then(j => {
   if (j && j.stargazers_count) $('[data-stars]').textContent = '★ ' + j.stargazers_count;
 }).catch(() => {});
-fetch('https://api.github.com/repos/pacnpal/mcpelevator/releases/latest').then(r => r.ok && r.json()).then(j => {
+fetch('https://api.github.com/repos/mcpelevator/mcpelevator/releases/latest').then(r => r.ok && r.json()).then(j => {
   if (j && j.tag_name) $('[data-version]').textContent = j.tag_name;
 }).catch(() => {});
 
-// hero demo: servers go stopped -> starting -> running and get a URL
-const demo = [
-  { name: 'Memory', slug: 'memory', runner: 'npx', cmd: 'npx -y @modelcontextprotocol/server-memory' },
-  { name: 'Time', slug: 'time', runner: 'uvx', cmd: 'uvx mcp-server-time' },
-  { name: 'GitHub', slug: 'github', runner: 'docker', cmd: 'ghcr.io/github/github-mcp-server' },
-  { name: 'Hugging Face', slug: 'hf-co', runner: 'remote', cmd: 'https://hf.co/mcp' },
-  { name: 'Petstore', slug: 'petstore', runner: 'openapi', cmd: 'https://petstore3.swagger.io/api/v3/openapi.json' },
-  { name: 'Countries', slug: 'countries', runner: 'graphql', cmd: 'https://countries.trevorblades.com/' },
-];
-const label = { stopped: 'Stopped', starting: 'Starting', running: 'Running', idle: 'Idle' };
-const rowsEl = $('#d-rows'), cmdEl = $('#d-cmd'), urlEl = $('#d-url'), runEl = $('#d-runner');
-rowsEl.innerHTML = demo.map(s => `<li class="row"><span class="row-name">${s.name}</span><span class="row-meta"><span>${s.slug}</span><span class="badge">${s.runner}</span></span><span class="pill" data-s="stopped">Stopped</span></li>`).join('');
-const rows = $$('.row', rowsEl);
-const setState = (i, s) => { const p = $('.pill', rows[i]); p.dataset.s = s; p.textContent = label[s]; };
-async function type(text) {
-  cmdEl.textContent = '';
-  if (reduce) { cmdEl.textContent = text; return; }
-  for (const ch of text) { cmdEl.textContent += ch; await sleep(text.length > 30 ? 18 : 34); }
-}
-(async function loop() {
-  for (;;) {
-    for (let i = 0; i < demo.length; i++) {
-      const s = demo[i];
-      rows.forEach((r, j) => r.classList.toggle('active', j === i));
-      runEl.textContent = s.runner;
-      await type(s.cmd); await sleep(350);
-      setState(i, 'starting'); await sleep(reduce ? 600 : 1100);
-      setState(i, 'running');
-      urlEl.classList.remove('empty');
-      urlEl.innerHTML = `https://mcp.example.com/s/<span class="slug">${s.slug}</span>/mcp`;
-      await sleep(1700);
-    }
-    // nobody called the first two in a while: idle them, then wake one on a request
-    rows.forEach(r => r.classList.remove('active'));
-    setState(0, 'idle'); await sleep(500); setState(1, 'idle'); await sleep(1600);
-    rows[0].classList.add('active');
-    cmdEl.textContent = 'POST /s/memory/mcp  tools/call'; runEl.textContent = 'wake';
-    urlEl.innerHTML = 'https://mcp.example.com/s/<span class="slug">memory</span>/mcp';
-    setState(0, 'starting'); await sleep(900); setState(0, 'running'); await sleep(2000);
-    demo.forEach((_, i) => setState(i, 'stopped'));
-    urlEl.classList.add('empty'); urlEl.textContent = 'waiting for a server…';
-    await sleep(600);
-  }
-})();
 </script>
 </body>
 </html>
