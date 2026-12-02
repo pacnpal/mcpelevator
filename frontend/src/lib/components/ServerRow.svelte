@@ -55,6 +55,7 @@
 		startup ? formatCountdown(startup.next_retry_at ?? startup.deadline_at) : null
 	);
 
+	const endpointParts = $derived(server.urls.mcp?.match(/^(https?:\/\/[^/]+)(\/.*)$/));
 	const detailHref = $derived(`/server/${server.id}`);
 
 	function closeMenu() {
@@ -146,8 +147,10 @@
 				<a href={detailHref} class="block break-words font-semibold text-ink hover:underline">{server.name}</a>
 				{#if server.urls.mcp}
 					<div class="mt-1 flex min-w-0 items-center gap-2">
-						<code class="min-w-0 break-all text-xs" title={server.urls.mcp}>{server.urls.mcp}</code>
-						<span class="shrink-0 whitespace-nowrap"><CopyButton value={server.urls.mcp} label="MCP" text="Copy" /></span>
+						<code class="flex min-w-0 flex-1 text-xs" title={server.urls.mcp}>
+							{#if endpointParts}<span class="truncate">{endpointParts[1]}</span>{/if}<span class="max-w-full shrink-0 truncate">{endpointParts?.[2] ?? server.urls.mcp}</span>
+						</code>
+						<span class="shrink-0"><CopyButton value={server.urls.mcp} label="MCP" iconOnly /></span>
 					</div>
 				{:else}
 					<span class="text-xs">MCP off</span>
@@ -156,8 +159,34 @@
 			</div>
 		</div>
 	</td>
-	<td>
-		<StatePill state={startup ? 'starting' : server.state} />
+	<td class="runtime">
+		{#if startup || server.last_error}
+			<details class="state-details group">
+				<summary class="inline-flex cursor-pointer list-none items-center gap-1 rounded-full hover:text-ink">
+					<StatePill state={server.state} startupStatus={startup} />
+					<span class="sr-only"> {startup ? 'Startup details' : 'Error details'}</span>
+					<svg class="size-3.5 shrink-0 group-open:rotate-180" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+						<path d="m5 8 5 5 5-5" />
+					</svg>
+				</summary>
+				{#if startup}
+					<div class="mt-2 grid gap-1">
+						<StartupFloors status={startup} compact />
+						{#if startupElapsed || startupCountdown}
+							<p class="flex flex-wrap gap-x-2 text-xs tabular-nums">
+								{#if startupElapsed}<span>{startupElapsed} elapsed</span>{/if}
+								{#if startupCountdown}<span>{startup.next_retry_at ? `retry in ${startupCountdown}` : `${startupCountdown} until timeout`}</span>{/if}
+							</p>
+						{/if}
+						{#if startup.message}<p class="text-xs">{startup.message}</p>{/if}
+					</div>
+				{:else}
+					<p class="mt-2 text-xs text-state-failed">{server.last_error}</p>
+				{/if}
+			</details>
+		{:else}
+			<StatePill state={server.state} />
+		{/if}
 		{#if server.state === 'idle' && !startup}
 			<span class="mt-1 flex items-start gap-1 text-xs text-ink-muted">
 				<svg class="size-4 shrink-0 text-state-idle" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
@@ -165,17 +194,6 @@
 				</svg>
 				parked · wakes on the next request
 			</span>
-		{/if}
-		{#if startup}
-			<StartupFloors status={startup} compact />
-			{#if startupElapsed || startupCountdown}
-				<p class="mt-1 text-xs">{startupElapsed ? `${startupElapsed} elapsed` : ''}
-					{#if startupCountdown} {startup.next_retry_at ? `retry in ${startupCountdown}` : `${startupCountdown} until timeout`}{/if}
-				</p>
-			{/if}
-			{#if startup.message}<p class="mt-1 break-words text-xs">{startup.message}</p>{/if}
-		{:else if server.last_error}
-			<p class="mt-1 break-words text-xs text-state-failed">{server.last_error}</p>
 		{/if}
 	</td>
 	<td><span class="mobile-label">Runner</span><RunnerBadge runner={server.runner} /></td>
@@ -397,11 +415,14 @@
 	td:first-child { padding-inline-start: 1rem; }
 	td:last-child { padding-inline-end: 1rem; }
 	.identity { width: 34%; max-width: 0; }
+	.runtime { width: 25%; max-width: 0; }
 	.mobile-label { display: none; }
+	.state-details summary::-webkit-details-marker { display: none; }
 	@container servers (max-width: 54rem) {
 		.server-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem 1rem; padding: 1rem; }
 		td, td:first-child, td:last-child { padding: 0; }
-		.identity { grid-column: 1 / -1; width: auto; max-width: none; }
+		.identity, .runtime { width: auto; max-width: none; }
+		.identity { grid-column: 1 / -1; }
 		.mobile-label { display: inline; margin-right: 0.4rem; font-size: 0.75rem; }
 		.row-actions { grid-column: 1 / -1; }
 	}

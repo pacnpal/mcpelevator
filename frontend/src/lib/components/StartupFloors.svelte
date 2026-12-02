@@ -11,16 +11,13 @@
 </script>
 
 <div class="indicator" class:compact>
-	<p class="caption">
-		<strong class:retrying>{startupPhaseLabel(status.phase)}</strong>
-		{#if progress.current >= 0}<span class="sr-only">, {progress.position}</span>{/if}
-		{#if progress.attempt}
-			<span class="attempt">
-				{#if compact && !retrying}<span aria-hidden="true">attempt {status.attempt}/{status.max_attempts}</span><span class="sr-only">{progress.attempt}</span>
-				{:else}Attempt {status.attempt} of {status.max_attempts}{/if}
-			</span>
-		{/if}
-	</p>
+	{#if !compact || progress.position || progress.attempt}
+		<p class="caption">
+			{#if !compact}<strong class:retrying>{startupPhaseLabel(status.phase)}</strong>{/if}
+			{#if progress.position}<span class="sr-only">{compact ? progress.position : `, ${progress.position}`}</span>{/if}
+			{#if progress.attempt}<span class="attempt">Attempt {status.attempt} of {status.max_attempts}</span>{/if}
+		</p>
+	{/if}
 	{#if progress.floors.length}
 		<ol aria-label="Startup floors">
 			{#each progress.floors as floor, i (floor)}
@@ -45,7 +42,7 @@
 		font: 600 .75rem/1.2 var(--font-mono, monospace); }
 	li.past { border-color: transparent; background: var(--color-surface-2); color: var(--color-ink-dim); }
 	li[aria-current="step"] { color: var(--color-accent-ink); background: var(--color-accent); border-color: var(--color-accent); }
-	.compact { gap: .25rem; margin-top: .25rem; }
+	.compact { gap: .25rem; }
 	.compact .caption { font-size: .75rem; gap: .1rem .35rem; }
 	.compact ol { gap: .125rem; }
 	.compact li { padding: .125rem .2rem; gap: .1rem; font-size: .6875rem; }

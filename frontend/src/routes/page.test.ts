@@ -167,7 +167,7 @@ it('reports clipboard failure without claiming the endpoint was copied', async (
 		const button = row.querySelector<HTMLButtonElement>('button[aria-label="Copy MCP URL"]')!;
 		button.focus();
 		button.click();
-		await vi.waitFor(() => expect(button.textContent).toContain('Copy failed'));
+		await vi.waitFor(() => expect(row.querySelector('[aria-live="polite"]')?.textContent).toContain('Could not copy MCP URL'));
 		expect(legacyCopy).toHaveBeenCalledWith('copy');
 		expect(row.textContent).not.toContain('MCP URL copied');
 		expect(row.textContent).toContain('http://localhost/s/files/mcp');
